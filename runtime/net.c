@@ -1,5 +1,6 @@
 /* HTTP requests over libcurl: "fetch ... into page" and "send ... to ...". */
 #include <curl/curl.h>
+#include <pthread.h>
 #include <string.h>
 
 #include "plain_rt.h"
@@ -9,12 +10,11 @@ static size_t on_data(char *p, size_t size, size_t n, void *ud) {
     return size * n;
 }
 
+static void net_start(void) { curl_global_init(CURL_GLOBAL_DEFAULT); }
+
 static char *request(const char *url, const char *body, const char *type) {
-    static int ready;
-    if (!ready) {
-        curl_global_init(CURL_GLOBAL_DEFAULT);
-        ready = 1;
-    }
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, net_start);
     url = nz(url);
     Buf resp = {0}, header = {0};
     CURL *c = curl_easy_init();

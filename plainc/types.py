@@ -15,7 +15,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval, spec_words, Lambda, Apply, IsKind)
+                   FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
+                   lambdas_in, walk_stmts)
 from .errors import EngError
 
 
@@ -256,6 +257,7 @@ class Checker:
         self.calls = []           # (caller sig name or None, callee sig, in_handler, line, file)
         self.persist = None
         self.handlers = False
+        self.parallel = []        # (work done at the same time, line, file), checked once types are known
 
     def signature(self, sig):
         self.params[sig.name] = [self.new() for _ in sig.params]
@@ -497,6 +499,22 @@ class Checker:
             return FnT(self.expr(e.body), params)
         if isinstance(e, Apply):
             return self.apply(e)
+        if isinstance(e, Parallel):
+            el = self.new()
+            it = self.expr(e.items)
+            self.eq(it, ListT(el), lambda: f'I can only go through a list here, and "{english(e.items)}" is {words(it)}.')
+            out = el
+            for lam in (e.value, e.keep):
+                if lam is None:
+                    continue
+                ft = self.expr(lam)
+                self.eq(ft.args[1], el, "")
+                if lam is e.keep:
+                    self.eq(ft.args[0], BOOL, lambda: f'"{english(lam.body)}" is not a yes/no question.')
+                else:
+                    out = ft.args[0]
+            self.parallel.append((e, self.line, self.file))
+            return ListT(out)
         if isinstance(e, Nothing):
             t = self.new()
             self.when_known(t, lambda c: c.name.startswith("Kind:") or self.fail(
@@ -1078,6 +1096,88 @@ class Checker:
                       self.persist.line, self.persist.file)
 
 
+SIDE_EFFECTS = {Print: "say something", Reply: "reply", WriteFile: "write to a file", DeleteFile: "delete a file",
+                Ask: "ask the user", Persist: "save the memory", Exit: "stop the program"}
+CHANGES = (Assign, AddTo, RemoveValue, RemoveAt, RemoveKey, Sort, Reverse)
+
+
+def root_var(x):
+    """The name a target belongs to: the guests for item 2 of the guests."""
+    while True:
+        if isinstance(x, Var):
+            return x
+        if isinstance(x, Index):
+            x = x.container
+        elif isinstance(x, Lookup):
+            x = x.table
+        elif isinstance(x, Field):
+            x = x.obj
+        else:
+            return None
+
+
+def check_parallel(checker, prog):
+    """Work done at the same time may only work out values: nothing it does may be seen outside of it.
+    So it may not print, ask, write files or run commands, and it may not change names, lists, tables or
+    things that existed before it started."""
+    pure = {}           # function name -> what it does that is seen outside, or ""
+
+    def in_expr(e):
+        for x in walk_expr(e):
+            if isinstance(x, Builtin) and x.name in ("run", "run_output"):
+                return "run a command"
+            if isinstance(x, Call):
+                why = in_func(x.func)
+                if why:
+                    return f'{why} in "{x.func.display}"'
+            if isinstance(x, Apply):
+                why = in_values()
+                if why:
+                    return why
+        return ""
+
+    def in_values():
+        """A function value could be any of those written in the program."""
+        if "" not in pure:
+            pure[""] = ""
+            for lam in lambdas_in(prog):
+                pure[""] = in_expr(lam.body)
+                if pure[""]:
+                    break
+        return pure[""]
+
+    def in_func(sig):
+        if sig.name in pure:
+            return pure[sig.name]
+        pure[sig.name] = ""       # a function that calls itself is judged by the rest of its body
+        why = ""
+        for st in walk_stmts(sig.body):
+            if type(st) in SIDE_EFFECTS:
+                why = SIDE_EFFECTS[type(st)]
+            elif isinstance(st, CHANGES):
+                target = st.target if isinstance(st, (Assign, AddTo)) else (st.table if isinstance(st, RemoveKey)
+                                                                            else st.items)
+                v = root_var(target)
+                if v is not None and (v.scope != "local" or v.name in sig.params):
+                    why = f'change "{english(target)}"'
+            if not why:
+                for e in stmt_exprs(st):
+                    why = in_expr(e)
+                    if why:
+                        break
+            if why:
+                break
+        pure[sig.name] = why
+        return why
+
+    for e, line, file in checker.parallel:
+        for lam in (e.value, e.keep):
+            why = in_expr(lam.body) if lam is not None else ""
+            if why:
+                raise EngError(f'Work done at the same time may only work out values, but here it would {why}. '
+                               f'Do that after the work is done, with the values it gives back.', line, file)
+
+
 def walk(body):
     for s in body:
         yield s
@@ -1146,6 +1246,7 @@ def check(prog, funcs):
     c.block([s for s in prog if isinstance(s, Handler)])
     c.solve()
     c.check_bot_calls()
+    check_parallel(c, prog)
     # backends see one function per generic use, with known types
     prog[:] = [s for s in prog if not (isinstance(s, FuncDef) and s.sig.name in generic)] + \
         [FuncDef(i) for i in c.instances]

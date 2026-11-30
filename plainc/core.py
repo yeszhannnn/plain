@@ -224,6 +224,18 @@ class Apply:
     def __str__(self): return f"Apply({self.fn}, {_args(self.args)})"
 
 @dataclass(eq=False)
+class Parallel:
+    """E for every x in L [where C], at the same time: each item worked out in its own thread.
+
+    value and keep are function values of the item (None: keep the item itself / keep every item)."""
+    items: object
+    value: object = None
+    keep: object = None
+    def __str__(self):
+        return (f"Parallel({self.items}" + (f", {self.value}" if self.value is not None else "") +
+                (f", where {self.keep}" if self.keep is not None else "") + ")")
+
+@dataclass(eq=False)
 class Msg:
     def __str__(self): return "Message"
 
@@ -561,6 +573,14 @@ def english(e, top=True):
                f"{english(e.key)}"
     if isinstance(e, IsKind):
         return f"{english(e.expr)} is a {e.kind.name}"
+    if isinstance(e, Parallel):
+        lam = e.value if e.value is not None else e.keep
+        base = f"every {lam.params[0]} in {english(e.items)}"
+        if e.value is not None:
+            base = f"{english(e.value.body)} for {base}"
+        if e.keep is not None:
+            base += f" where {english(e.keep.body)}"
+        return base + " at the same time"
     if isinstance(e, Lambda):
         s = f"a function that turns {' and '.join(e.params)} into {english(e.body)}"
         return s if top else f"({s})"
@@ -606,6 +626,8 @@ def children(e):
         return [outer for _, outer in e.captures] + [e.body]
     if isinstance(e, Apply):
         return [e.fn] + list(e.args)
+    if isinstance(e, Parallel):
+        return [e.items] + [x for x in (e.value, e.keep) if x is not None]
     return []
 
 

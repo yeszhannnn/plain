@@ -15,7 +15,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
-                   Lambda, Apply, IsKind)
+                   Lambda, Apply, IsKind, Parallel)
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
@@ -317,6 +317,8 @@ class Interpreter:
             return FnVal(e, {inner.name: self.ev(outer) for inner, outer in e.captures})
         if isinstance(e, Apply):
             return self.apply(e)
+        if isinstance(e, Parallel):
+            return self.parallel(e)
         if isinstance(e, New):
             fields = {f: zero(t) for f, _, t in KINDS[e.kind.name]}
             types = {f: t for f, _, t in KINDS[e.kind.name]}
@@ -552,6 +554,21 @@ class Interpreter:
         args = [self.ev(a) for a in e.args]
         if fv is None:
             self.fail(f'"{english(e.fn)}" holds no function yet.')
+        return self.call_value(fv, args)
+
+    def parallel(self, e):
+        """Work that is checked to change nothing outside it, so one item after another gives the same
+        result as the native threads."""
+        items = list(self.ev(e.items))
+        value = self.ev(e.value) if e.value is not None else None
+        keep = self.ev(e.keep) if e.keep is not None else None
+        out = []
+        for item in items:
+            if keep is None or self.call_value(keep, [item]):
+                out.append(item if value is None else self.call_value(value, [item]))
+        return out
+
+    def call_value(self, fv, args):
         lam = fv.lam
         ft = self.T(lam)
         frame = {name: zero(t) for name, t in self.local_types.get(lam.name, {}).items()}

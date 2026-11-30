@@ -131,6 +131,7 @@ pub struct Checker {
     handlers: bool,
     types: HashMap<usize, Ty>, // expression id -> type
     parent: HashMap<String, String>, // kind -> its parent ("" for none), for kinds with a parent or children
+    parallel: Vec<(E, u32, String)>,  // work done at the same time, checked once types are known
 }
 
 impl Checker {
@@ -160,6 +161,7 @@ impl Checker {
             handlers: false,
             types: HashMap::new(),
             parent: HashMap::new(),
+            parallel: Vec::new(),
         };
         let children: HashSet<String> = kinds.values().filter(|k| !k.parent.is_empty()).map(|k| k.parent.clone()).collect();
         for k in kinds.values() {
@@ -846,6 +848,34 @@ impl Checker {
                 }
                 let r = self.expr(body)?;
                 Ok(fn_t(r, ps))
+            }
+            Ex::Parallel { items, value, keep } => {
+                let el = self.new();
+                let it = self.expr(items)?;
+                let (items2, it2) = (items.clone(), it.clone());
+                self.eq(
+                    &it,
+                    &list_t(el.clone()),
+                    Rc::new(move |c| format!("I can only go through a list here, and \"{}\" is {}.", en(&items2), c.words(&it2, false))),
+                )?;
+                let mut out = el.clone();
+                for (lam, is_keep) in [(value, false), (keep, true)] {
+                    let Some(lam) = lam else { continue };
+                    let ft = self.expr(lam)?;
+                    let (ret, param) = (ft.arg(0).clone(), ft.arg(1).clone());
+                    self.eq(&param, &el, m(""))?;
+                    if is_keep {
+                        let body = match &lam.k {
+                            Ex::Lambda { body, .. } => en(body),
+                            _ => String::new(),
+                        };
+                        self.eq(&ret, &boolean(), Rc::new(move |_| format!("\"{}\" is not a yes/no question.", body)))?;
+                    } else {
+                        out = ret;
+                    }
+                }
+                self.parallel.push((e.clone(), self.line, self.file.clone()));
+                Ok(list_t(out))
             }
             Ex::Apply { func, args } => {
                 let f = self.expr(func)?;
@@ -2003,6 +2033,134 @@ impl Checker {
     }
 }
 
+/// Work done at the same time may only work out values: nothing it does may be seen outside of it. So it may
+/// not print, ask, write files or run commands, and it may not change names, lists, tables or things that
+/// existed before it started.
+fn check_parallel(c: &Checker, prog: &[S]) -> Res<()> {
+    struct P<'a> {
+        prog: &'a [S],
+        pure: HashMap<String, String>, // function name -> what it does that is seen outside, or ""
+    }
+    fn root_var(x: &E) -> Option<VarRef> {
+        let mut x = x.clone();
+        loop {
+            let next = match &x.k {
+                Ex::Var(v) => return Some(v.clone()),
+                Ex::Index { container, .. } => container.clone(),
+                Ex::Lookup { table, .. } => table.clone(),
+                Ex::Field { obj, .. } => obj.clone(),
+                _ => return None,
+            };
+            x = next;
+        }
+    }
+    impl P<'_> {
+        fn in_expr(&mut self, e: &E) -> String {
+            let mut all = Vec::new();
+            walk_expr(e, &mut all);
+            for x in &all {
+                match &x.k {
+                    Ex::Builtin(n, _) if n == "run" || n == "run_output" => return "run a command".into(),
+                    Ex::Call { func, .. } => {
+                        let sig = func.borrow().clone();
+                        let why = self.in_func(&sig);
+                        if !why.is_empty() {
+                            return format!("{} in \"{}\"", why, sig.display);
+                        }
+                    }
+                    Ex::Apply { .. } => {
+                        let why = self.in_values();
+                        if !why.is_empty() {
+                            return why;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            String::new()
+        }
+        /// A function value could be any of those written in the program.
+        fn in_values(&mut self) -> String {
+            if !self.pure.contains_key("") {
+                self.pure.insert(String::new(), String::new());
+                for lam in lambdas_in(self.prog) {
+                    if let Ex::Lambda { body, .. } = &lam.k {
+                        let why = self.in_expr(body);
+                        self.pure.insert(String::new(), why.clone());
+                        if !why.is_empty() {
+                            break;
+                        }
+                    }
+                }
+            }
+            self.pure[""].clone()
+        }
+        fn in_func(&mut self, sig: &Sig) -> String {
+            if let Some(w) = self.pure.get(&sig.name) {
+                return w.clone();
+            }
+            self.pure.insert(sig.name.clone(), String::new()); // a function that calls itself is judged by the rest
+            let mut why = String::new();
+            for st in walk(&sig.body.borrow()) {
+                why = match &st.k {
+                    St::Print(_) => "say something".into(),
+                    St::Reply { .. } => "reply".into(),
+                    St::WriteFile { .. } => "write to a file".into(),
+                    St::DeleteFile(_) => "delete a file".into(),
+                    St::Ask { .. } => "ask the user".into(),
+                    St::Persist(_) => "save the memory".into(),
+                    St::Exit => "stop the program".into(),
+                    St::Assign { target, .. }
+                    | St::AddTo { target, .. }
+                    | St::RemoveValue { items: target, .. }
+                    | St::RemoveAt { items: target, .. }
+                    | St::RemoveKey { table: target, .. }
+                    | St::Sort { items: target, .. }
+                    | St::Reverse(target) => match root_var(target) {
+                        Some(v) if v.scope != "local" || sig.params.contains(&v.name) => format!("change \"{}\"", en(target)),
+                        _ => String::new(),
+                    },
+                    _ => String::new(),
+                };
+                if why.is_empty() {
+                    for e in stmt_exprs(&st) {
+                        why = self.in_expr(&e);
+                        if !why.is_empty() {
+                            break;
+                        }
+                    }
+                }
+                if !why.is_empty() {
+                    break;
+                }
+            }
+            self.pure.insert(sig.name.clone(), why.clone());
+            why
+        }
+    }
+    let mut p = P { prog, pure: HashMap::new() };
+    for (e, line, file) in &c.parallel {
+        if let Ex::Parallel { value, keep, .. } = &e.k {
+            for lam in [value, keep].into_iter().flatten() {
+                if let Ex::Lambda { body, .. } = &lam.k {
+                    let why = p.in_expr(body);
+                    if !why.is_empty() {
+                        return Err(EngError::new(
+                            format!(
+                                "Work done at the same time may only work out values, but here it would {}. Do that after the work is done, with the values it gives back.",
+                                why
+                            ),
+                            *line,
+                            file,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn walk_no_funcs(body: &[S]) -> Vec<S> {
     let mut out = Vec::new();
     walk_stmts(body, false, &mut out);
@@ -2089,6 +2247,7 @@ pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
     c.block(&handlers)?;
     c.solve()?;
     c.check_bot_calls()?;
+    check_parallel(&c, prog)?;
     // backends see one function per generic use, with known types
     prog.retain(|s| !matches!(&s.k, St::FuncDef(sig) if generic.contains(&sig.name)));
     for i in &c.instances {

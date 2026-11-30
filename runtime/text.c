@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#define GC_THREADS
 #include <gc.h>
 
 #include "plain_rt.h"

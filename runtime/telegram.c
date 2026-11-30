@@ -1,6 +1,7 @@
 /* Telegram Bot API over libcurl, per-user memory for "their ..." and saving memory to disk.
  * Built only for bots (programs with "when someone sends ..."). */
 #include <curl/curl.h>
+#define GC_THREADS
 #include <gc.h>
 #include <stdio.h>
 #include <stdlib.h>

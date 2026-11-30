@@ -1304,21 +1304,92 @@ impl<'a> Parser<'a> {
         let frame = self.frames.borrow_mut().pop().unwrap();
         self.last_var = saved;
         let cands = ustr(got?);
+        let params: Vec<String> = names.keys().cloned().collect();
+        Ok(cands.into_iter().map(|e| (Self::lambda_of(&frame, params.clone(), e), toks.len())).collect())
+    }
+
+    /// A function value from what was read in frame: it copies the outside names its body uses.
+    fn lambda_of(frame: &FnFrame, params: Vec<String>, e: E) -> E {
+        let mut all = Vec::new();
+        walk_expr(&e, &mut all);
+        let mut used: Vec<String> = Vec::new();
+        for x in &all {
+            if let Ex::Var(v) = &x.k {
+                if v.func == frame.name && frame.caps.contains_key(&v.name) && !used.contains(&v.name) {
+                    used.push(v.name.clone());
+                }
+            }
+        }
+        let captures = used.iter().map(|u| frame.caps[u].clone()).collect();
+        ex(Ex::Lambda { name: frame.name.clone(), params, body: e, captures })
+    }
+
+    /// Read toks as the body of a function value of one value, tok: what is worked out for each item.
+    /// read: 0 a value (glued with "and then"), 1 a condition.
+    fn in_frame(&mut self, name: &str, tok: &Tok, toks: &[Tok], read: u8) -> Res<Vec<E>> {
+        let mut names = IndexMap::new();
+        names.insert(tok.value.clone(), tok.text.clone());
+        let copy: Rc<Vec<Tok>> = Rc::new(toks.to_vec());
+        self.keep.push(copy.clone());
+        self.frames.borrow_mut().push(FnFrame { name: name.to_string(), names, caps: IndexMap::new() });
+        let saved = self.last_var.clone();
+        let got = if read == 0 { self.glued_full(&copy) } else { self.conds(&copy) };
+        let frame = self.frames.borrow_mut().pop().unwrap();
+        self.last_var = saved;
+        let cands = ustr(got?);
+        Ok(cands.into_iter().map(|e| Self::lambda_of(&frame, vec![tok.value.clone()], e)).collect())
+    }
+
+    /// A value, or several glued with "and then".
+    fn glued_full(&mut self, toks: &[Tok]) -> Res<Vec<E>> {
+        Ok(self
+            .print_args(toks, 0)?
+            .into_iter()
+            .filter(|(_, j)| *j == toks.len())
+            .map(|(parts, _)| if parts.len() == 1 { parts[0].clone() } else { ex(Ex::Concat(parts)) })
+            .collect())
+    }
+
+    /// E for every x in L [where C], at the same time / every x in L where C, at the same time
+    fn parallel_values(&mut self, toks: &[Tok]) -> Res<Vec<E>> {
+        let n0 = self.file_ids.len();
+        let fid = *self.file_ids.entry(self.file.clone()).or_insert(n0);
+        let name = format!("fn.{}.{}.{}", fid, self.line, toks[toks.len() - 1].pos);
+        let body = strip_commas(&toks[..toks.len() - 1]);
+        let n = body.len();
+        let wheres = top_positions(body, &["WHERE"]);
         let mut res = Vec::new();
-        for e in cands {
-            let mut all = Vec::new();
-            walk_expr(&e, &mut all);
-            let mut used: Vec<String> = Vec::new();
-            for x in &all {
-                if let Ex::Var(v) = &x.k {
-                    if v.func == name && frame.caps.contains_key(&v.name) && !used.contains(&v.name) {
-                        used.push(v.name.clone());
+        if n > 5 && body[0].is_word(&["every", "each"]) && body[1].kind == "WORD" && body[2].is_word(&["in"]) && !wheres.is_empty() {
+            let items = self.expr_full(&body[3..wheres[0]])?;
+            if !items.is_empty() {
+                let keeps = self.in_frame(&format!("{}.k", name), &body[1], &body[wheres[0] + 1..], 1)?;
+                for it in &items {
+                    for k in &keeps {
+                        res.push(ex(Ex::Parallel { items: it.clone(), value: None, keep: Some(k.clone()) }));
                     }
                 }
             }
-            let captures = used.iter().map(|u| frame.caps[u].clone()).collect();
-            let lam = ex(Ex::Lambda { name: name.clone(), params: names.keys().cloned().collect(), body: e, captures });
-            res.push((lam, toks.len()));
+        }
+        let fe = top_positions(body, &["FOREACH"]);
+        if !fe.is_empty() && fe[0] > 0 && fe[0] + 3 < n && body[fe[0] + 1].kind == "WORD" && body[fe[0] + 2].is_word(&["in"]) {
+            let p = fe[0];
+            let end = wheres.iter().copied().find(|&w| w > p).unwrap_or(n);
+            let items = self.expr_full(&body[p + 3..end])?;
+            if !items.is_empty() {
+                let values = self.in_frame(&name, &body[p + 1], &body[..p], 0)?;
+                let keeps: Vec<Option<E>> = if end < n {
+                    self.in_frame(&format!("{}.k", name), &body[p + 1], &body[end + 1..], 1)?.into_iter().map(Some).collect()
+                } else {
+                    vec![None]
+                };
+                for it in &items {
+                    for v in &values {
+                        for k in &keeps {
+                            res.push(ex(Ex::Parallel { items: it.clone(), value: Some(v.clone()), keep: k.clone() }));
+                        }
+                    }
+                }
+            }
         }
         Ok(res)
     }
@@ -1832,6 +1903,9 @@ impl<'a> Parser<'a> {
     /// Expressions that take a whole phrase: every X in L where ..., E for every X in L,
     /// X in L with the largest K.
     fn whole_values(&mut self, toks: &[Tok]) -> Res<Vec<E>> {
+        if toks.last().is_some_and(|t| t.kind == "PARALLEL") {
+            return self.parallel_values(toks);
+        }
         let mut res = Vec::new();
         let n = toks.len();
         let wheres = top_positions(toks, &["WHERE"]);
@@ -2157,6 +2231,11 @@ impl<'a> Parser<'a> {
     }
 
     fn for_each(&mut self, toks: &[Tok]) -> Res<S> {
+        if toks.iter().any(|t| t.kind == "PARALLEL") {
+            return self.err(
+                "Only a value can be worked out at the same time, not a group of commands. Write it like: set pages to the page at link for every link in links, at the same time.",
+            );
+        }
         let cut = top_positions(toks, &["COMMA"]).first().copied();
         let head = sl(toks, 0, cut.unwrap_or(toks.len()));
         let usage = "Write it like: for every guest in the guests, or: for every n from 1 to 10.";

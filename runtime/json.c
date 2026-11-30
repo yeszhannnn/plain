@@ -6,7 +6,7 @@
 
 #include "json.h"
 
-static const char *jp;
+static _Thread_local const char *jp;
 
 void jfree(J *j) {
     if (!j) return;

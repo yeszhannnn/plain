@@ -1,5 +1,7 @@
-/* Start-up, errors, printing, numbers, input and command-line arguments. */
+/* Start-up, errors, printing, numbers, input and command-line arguments, work done at the same time. */
+#define GC_THREADS
 #include <gc.h>
+#include <pthread.h>
 #include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
@@ -13,12 +15,13 @@
 
 #include "plain_rt.h"
 
-int pl_line;
-const char *pl_file = "";
+/* Each thread has its own place in the program, its own "try" blocks and its own last error. */
+_Thread_local int pl_line;
+_Thread_local const char *pl_file = "";
 
 static int g_argc;
 static char **g_argv;
-static unsigned long long rng_state;
+static _Thread_local unsigned long long rng_state;
 
 void pl_init(int argc, char **argv) {
     GC_set_all_interior_pointers(1);   /* texts that grow in place are pointed to past their header */
@@ -39,8 +42,12 @@ typedef struct Trap {
     struct Trap *prev;
 } Trap;
 
-static Trap *traps;
-static char *last_error = "";
+static _Thread_local Trap *traps;
+/* The garbage collector does not look into thread-local memory, so what a thread keeps there lives in
+   memory it does look at: static memory for the main thread, uncollectable cells for the others. */
+static char *main_error = "";
+static _Thread_local char **error_cell;
+#define last_error (*(error_cell ? error_cell : &main_error))
 
 void *pl_try_push(void) {
     Trap *t = GC_MALLOC(sizeof *t);
@@ -186,7 +193,7 @@ int64_t *pl_as_kind(int64_t *o, int32_t id, const char *what) {
 
 char *pl_kind_name(int64_t *o) { return pl_strdup(o ? kinds[o[0]].name : "nothing"); }
 
-static int format_depth;
+static _Thread_local int format_depth;
 
 const char *pl_format(Buf *b, int64_t v, const char *d) {
     char tmp[64];
@@ -263,7 +270,9 @@ char *pl_to_text(int64_t v, const char *desc) {
     return buf_take(&b);
 }
 
-static Buf out, cat;   /* cat: text being glued for "and then" values */
+static Buf out, main_cat;   /* cat: text being glued for "and then" values */
+static _Thread_local Buf *cat_buf;
+#define cat (*(cat_buf ? cat_buf : &main_cat))
 
 static void piece_value(Buf *b, int64_t v, const char *desc) {
     Buf tmp = {0};
@@ -579,4 +588,96 @@ List *pl_arguments(void) {
     List *l = pl_list_new();
     for (int i = 1; i < g_argc; i++) pl_list_add(l, (int64_t)(intptr_t)pl_strdup(g_argv[i]));
     return l;
+}
+
+/* ── "E for every x in L, at the same time": every item in its own thread, results in order ── */
+
+typedef int64_t (*SlotFn)(void *env, int64_t item);
+
+typedef struct {
+    List *items;
+    int64_t n;
+    void *venv, *kenv;
+    SlotFn vfn, kfn;          /* the value of an item; whether to keep it ("where"); either may be missing */
+    int64_t *vals;
+    char *keep;
+    int64_t next, err_at;     /* the next item to work on; the first item that failed */
+    char *err;
+    int err_line, line;
+    const char *err_file, *file;
+    unsigned long long seed;
+    pthread_mutex_t mu;
+} Job;
+
+static void *par_worker(void *arg) {
+    Job *j = arg;
+    cat_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
+    error_cell = GC_MALLOC_UNCOLLECTABLE(sizeof(char *));
+    *error_cell = "";
+    rng_state = j->seed ^ (unsigned long long)(uintptr_t)cat_buf;
+    for (;;) {
+        int64_t i = __atomic_fetch_add(&j->next, 1, __ATOMIC_SEQ_CST);
+        if (i >= j->n) break;
+        if (i > __atomic_load_n(&j->err_at, __ATOMIC_SEQ_CST)) continue;   /* an earlier item failed */
+        pl_line = j->line;
+        pl_file = j->file;
+        Trap t;
+        t.prev = NULL;
+        traps = &t;
+        if (setjmp(t.jb) == 0) {
+            int64_t item = j->items->items[i];
+            int64_t k = j->kfn ? j->kfn(j->kenv, item) : 1;
+            j->keep[i] = (char)(k & 1);
+            if (k & 1) j->vals[i] = j->vfn ? j->vfn(j->venv, item) : item;
+        } else {
+            pthread_mutex_lock(&j->mu);
+            if (i < j->err_at) {
+                __atomic_store_n(&j->err_at, i, __ATOMIC_SEQ_CST);
+                j->err = last_error;
+                j->err_line = pl_line;
+                j->err_file = pl_file;
+            }
+            pthread_mutex_unlock(&j->mu);
+        }
+        traps = NULL;
+    }
+    GC_FREE(cat_buf);
+    GC_FREE(error_cell);
+    cat_buf = NULL;
+    error_cell = NULL;
+    return NULL;
+}
+
+List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, const char *out_desc) {
+    Job *j = GC_MALLOC(sizeof *j);
+    j->items = items;
+    j->n = items->len;
+    j->venv = venv, j->vfn = vfn, j->kenv = kenv, j->kfn = kfn;
+    j->vals = GC_MALLOC((j->n ? j->n : 1) * sizeof(int64_t));
+    j->keep = GC_MALLOC_ATOMIC(j->n ? j->n : 1);
+    j->err_at = INT64_MAX;
+    j->line = pl_line;
+    j->file = pl_file;
+    j->seed = rng_state ^ 0x9E3779B97F4A7C15ULL;
+    pthread_mutex_init(&j->mu, NULL);
+    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    int64_t nt = cores > 0 ? cores * 4 : 4;   /* waiting for the network is common: more threads than cores */
+    if (nt > 64) nt = 64;
+    if (nt > j->n) nt = j->n;
+    pthread_t threads[64];
+    int64_t started = 0;
+    for (int64_t k = 0; k < nt; k++)
+        if (pthread_create(&threads[started], NULL, par_worker, j) == 0) started++;
+    if (j->n && !started) par_worker(j);      /* no threads to be had: do the work here */
+    for (int64_t k = 0; k < started; k++) pthread_join(threads[k], NULL);
+    pthread_mutex_destroy(&j->mu);
+    if (j->err_at != INT64_MAX) {
+        pl_line = j->err_line;
+        pl_file = j->err_file;
+        pl_fail("%s", j->err);
+    }
+    List *out = pl_list_of(out_desc);
+    for (int64_t i = 0; i < j->n; i++)
+        if (j->keep[i]) pl_list_add(out, j->vals[i]);
+    return out;
 }

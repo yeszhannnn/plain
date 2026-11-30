@@ -289,6 +289,41 @@ class KindsOfKinds(unittest.TestCase):
                 engc.compile_source(text)
 
 
+class AtTheSameTime(unittest.TestCase):
+    WORK = ("to find the steps of a start\n  set n to start.\n  set steps to 0.\n"
+            "  as long as n is more than 1\n    if n mod 2 is 0, halve n.\n    otherwise set n to 3 * n + 1.\n"
+            "    add 1 to steps.\n  that's all.\n  give back steps.\nthat's all.\n")
+
+    def test_values_in_order_and_filters(self):
+        text = self.WORK + ("set starts to 27, 97, 871 and 6171.\nset k to 10.\n"
+                            "say the steps of s for every s in starts, at the same time.\n"
+                            "say s * k for every s in starts where s is more than 100 at the same time.\n"
+                            "say every s in starts where s mod 2 is 1 in parallel.\n"
+                            "say (w in uppercase and then \"!\") for every w in (\"a\" and \"b\") at the same time.\n")
+        expected = "111, 118, 178 and 261\n8710 and 61710\n27, 97, 871 and 6171\nA! and B!\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_first_error_by_position(self):
+        text = ("set xs to 5, 0, 7 and 0.\n"
+                "try to say 10 / x for every x in xs at the same time, and if that fails, say \"caught:\" and then the error.\n"
+                "say 10 / x for every x in xs at the same time.\n")
+        a, b = interpreted(text), native(text)
+        self.assertEqual(a, b)
+        self.assertEqual(a[0], "caught: Division by zero.\n")
+        self.assertEqual(a[1], "prog.eng, line 3:\nDivision by zero.\n")
+
+    def test_work_must_not_change_anything(self):
+        for body in ("  say number.\n", "  add number to seen.\n", "  run \"true\".\n", "  set total to 1.\n"):
+            text = ("set seen to an empty list.\nset total to 0.\nto find the noisy of a number\n" + body +
+                    "  give back number.\nthat's all.\nsay the noisy of n for every n in (1 and 2) at the same time.\n")
+            with self.subTest(body=body), self.assertRaises(EngError) as e:
+                engc.compile_source(text)
+            self.assertIn("Work done at the same time may only work out values", e.exception.message)
+        with self.assertRaises(EngError):
+            engc.compile_source("for every n in (1 and 2) at the same time, say n.\n")
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -472,7 +507,11 @@ class Web(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                if self.path == "/weather":
+                if self.path.startswith("/slow/"):
+                    import time
+                    time.sleep(0.3)
+                    self.reply(200, self.path[6:].encode())
+                elif self.path == "/weather":
                     self.reply(200, json.dumps({"latitude": 43.25, "current_weather": {
                         "temperature": 21.44, "windspeed": 7.2, "weathercode": 0}}).encode())
                 else:
@@ -509,6 +548,20 @@ class Web(unittest.TestCase):
                 self.assertEqual(p.stdout, expected)
                 p = subprocess.run([exe, self.url + path], capture_output=True, text=True)
                 self.assertEqual(p.stdout, expected)
+
+    def test_fetch_at_the_same_time(self):
+        text = (f'to find the page at an address\n  fetch the address into page.\n  give back page.\nthat\'s all.\n'
+                f'set links to ("{self.url}/slow/a" and "{self.url}/slow/b").\n'
+                f'add "{self.url}/slow/c" to links.\nadd "{self.url}/slow/d" to links.\n'
+                f'set pages to the page at link for every link in links, at the same time.\nsay pages.\n'
+                f'try to say the page at link for every link in ("{self.url}/missing" and "{self.url}/slow/x") at the same time, '
+                f'and if that fails, say the error.\n')
+        expected = f"a, b, c and d\nThe request to {self.url}/missing failed with status 404.\n"
+        self.assertEqual(interpreted(text)[0], expected)
+        import time
+        start = time.time()
+        self.assertEqual(native(text)[0], expected)
+        self.assertLess(time.time() - start, 4 * 0.3 + 2.5)   # the four slow pages load at the same time
 
     def test_send(self):
         text = (f'a order has a dish and a count.\nset o to a new order with dish "plov" and count 2.\n'
@@ -621,6 +674,11 @@ BAD_PROGRAMS = [
     "an animal has a name.\na dog is a kind of animal that has a name.\n",
     "an animal has a name.\na dog is a kind of animal.\na cat is a kind of animal.\nset c to a new cat.\nsay (c as a dog).\n",
     "an animal has a name.\na dog is a kind of animal.\na car has a model.\nset x to a new dog.\nset x to a new car.\n",
+    "to find the noisy of a number\n  say number.\n  give back number.\nthat's all.\n"
+    "say the noisy of n for every n in (1 and 2) at the same time.\n",
+    "set seen to an empty list.\nto find the marked of a number\n  add number to seen.\n  give back 1.\nthat's all.\n"
+    "say the marked of n for every n in (1 and 2) at the same time.\n",
+    "for every n in (1 and 2) at the same time, say n.\n",
 ]
 
 

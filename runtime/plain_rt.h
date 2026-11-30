@@ -25,8 +25,8 @@ typedef struct {
 
 typedef struct Map Map;
 
-extern int pl_line;
-extern const char *pl_file;
+extern _Thread_local int pl_line;
+extern _Thread_local const char *pl_file;
 
 void *pl_alloc(size_t n);
 char *pl_alloc_text(size_t n);

@@ -708,6 +708,13 @@
     "APPLY": [
       "applied to",
       "called with"
+    ],
+    "PARALLEL": [
+      "at same time",
+      "all at same time",
+      "in parallel",
+      "all at once",
+      "simultaneously"
     ]
   },
   "symbols": {

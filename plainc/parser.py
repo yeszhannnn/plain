@@ -14,7 +14,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    ListLit, Logic, Lookup, Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
-                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind)
+                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -799,14 +799,56 @@ class Parser:
         finally:
             self.frames.pop()
             self.last_var = saved
+        return [(self.lambda_of(frame, list(names), e), len(toks)) for e in cands]
+
+    @staticmethod
+    def lambda_of(frame, params, e):
+        """A function value from what was read in frame: it copies the outside names its body uses."""
+        used = []
+        for x in walk_expr(e):
+            if isinstance(x, Var) and x.func == frame["name"] and x.name in frame["caps"] and x.name not in used:
+                used.append(x.name)
+        return Lambda(frame["name"], params, e, [frame["caps"][n] for n in used])
+
+    def in_frame(self, name, tok, toks, read):
+        """Read toks as the body of a function value of one value, tok: what is worked out for each item."""
+        frame = {"name": name, "names": {tok.value: tok.text}, "caps": {}}
+        saved = self.last_var
+        self.frames.append(frame)
+        try:
+            cands = unique(read(list(toks)))
+        finally:
+            self.frames.pop()
+            self.last_var = saved
+        return [self.lambda_of(frame, [tok.value], e) for e in cands]
+
+    def parallel_values(self, toks):
+        """E for every x in L [where C], at the same time / every x in L where C, at the same time"""
+        fid = self.file_ids.setdefault(self.file, len(self.file_ids))
+        name = f"fn.{fid}.{self.line}.{toks[-1].pos}"
+        body = strip_commas(toks[:-1])
+        n = len(body)
+        where = top_positions(body, ("WHERE",))
         res = []
-        for e in cands:
-            used = []
-            for x in walk_expr(e):
-                if isinstance(x, Var) and x.func == name and x.name in frame["caps"] and x.name not in used:
-                    used.append(x.name)
-            res.append((Lambda(name, list(names), e, [frame["caps"][n] for n in used]), len(toks)))
+        if n > 5 and is_word(body[0], "every", "each") and body[1].kind == "WORD" and is_word(body[2], "in") and where:
+            items = self.expr_full(body[3:where[0]])
+            if items:
+                keeps = self.in_frame(name + ".k", body[1], body[where[0] + 1:], self.conds)
+                res += [Parallel(it, None, k) for it in items for k in keeps]
+        fe = top_positions(body, ("FOREACH",))
+        if fe and fe[0] > 0 and fe[0] + 3 < n and body[fe[0] + 1].kind == "WORD" and is_word(body[fe[0] + 2], "in"):
+            p = fe[0]
+            end = next((w for w in where if w > p), n)
+            items = self.expr_full(body[p + 3:end])
+            if items:
+                values = self.in_frame(name, body[p + 1], body[:p], self.glued_full)
+                keeps = self.in_frame(name + ".k", body[p + 1], body[end + 1:], self.conds) if end < n else [None]
+                res += [Parallel(it, v, k) for it in items for v in values for k in keeps]
         return res
+
+    def glued_full(self, toks):
+        """A value, or several glued with "and then"."""
+        return [parts[0] if len(parts) == 1 else Concat(parts) for parts, j in self.print_args(toks, 0) if j == len(toks)]
 
     def apply_args(self, toks, i, count=None):
         """The values after "applied to": a, a and b, a, b and c ... The last one is read tightly."""
@@ -1130,6 +1172,8 @@ class Parser:
     def whole_values(self, toks):
         """Expressions that take a whole phrase: every X in L where ..., E for every X in L,
         X in L with the largest K."""
+        if toks and toks[-1].kind == "PARALLEL":
+            return self.parallel_values(toks)
         res = []
         n = len(toks)
         where = [p for p in top_positions(toks, ("WHERE",))]
@@ -1307,6 +1351,9 @@ class Parser:
         return self.at(Repeat(count, [self.sentence(rest)] if rest else []))
 
     def for_each(self, toks):
+        if any(t.kind == "PARALLEL" for t in toks):
+            self.err("Only a value can be worked out at the same time, not a group of commands. Write it like: "
+                     "set pages to the page at link for every link in links, at the same time.")
         cut = next(iter(top_positions(toks, ("COMMA",))), None)
         head = toks[:cut] if cut is not None else toks
         if len(head) < 4 or head[1].kind != "WORD":

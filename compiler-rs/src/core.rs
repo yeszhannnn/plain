@@ -82,6 +82,8 @@ pub enum Ex {
     /// a function that turns x into x times 2; captures: (the name inside, the value outside it)
     Lambda { name: String, params: Vec<String>, body: E, captures: Vec<(E, E)> },
     Apply { func: E, args: Vec<E> },
+    /// E for every x in L [where C], at the same time: function values of the item, worked out in threads
+    Parallel { items: E, value: Option<E>, keep: Option<E> },
     Msg,
     Name,
     MsgNum,
@@ -195,6 +197,12 @@ impl fmt::Display for Expr {
             }
             Ex::Lambda { params, body, .. } => format!("Lambda({}; {})", params.join(", "), body),
             Ex::Apply { func, args: xs } => format!("Apply({}, {})", func, args(xs)),
+            Ex::Parallel { items, value, keep } => format!(
+                "Parallel({}{}{})",
+                items,
+                value.as_ref().map(|v| format!(", {}", v)).unwrap_or_default(),
+                keep.as_ref().map(|k| format!(", where {}", k)).unwrap_or_default()
+            ),
             Ex::Msg => "Message".into(),
             Ex::Name => "SenderName".into(),
             Ex::MsgNum => "MessageNumber".into(),
@@ -535,6 +543,25 @@ pub fn english(e: &Expr, top: bool) -> String {
             english(key, true)
         ),
         Ex::IsKind(x, k) => format!("{} is a {}", english(x, true), k.name),
+        Ex::Parallel { items, value, keep } => {
+            let lam = value.as_ref().or(keep.as_ref()).unwrap();
+            let param = match &lam.k {
+                Ex::Lambda { params, .. } => params[0].clone(),
+                _ => String::new(),
+            };
+            let body_of = |l: &E| match &l.k {
+                Ex::Lambda { body, .. } => english(body, true),
+                _ => String::new(),
+            };
+            let mut base = format!("every {} in {}", param, english(items, true));
+            if let Some(v) = value {
+                base = format!("{} for {}", body_of(v), base);
+            }
+            if let Some(k) = keep {
+                base = format!("{} where {}", base, body_of(k));
+            }
+            base + " at the same time"
+        }
         Ex::Lambda { params, body, .. } => wrap(format!("a function that turns {} into {}", params.join(" and "), english(body, true))),
         Ex::Apply { func, args: xs } => wrap(format!(
             "{} applied to {}",
@@ -615,6 +642,7 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             captures: captures.iter().map(|(i, o)| (c(i), c(o))).collect(),
         },
         Ex::Apply { func, args } => Ex::Apply { func: c(func), args: cs(args) },
+        Ex::Parallel { items, value, keep } => Ex::Parallel { items: c(items), value: co(value), keep: co(keep) },
         Ex::Msg => Ex::Msg,
         Ex::Name => Ex::Name,
         Ex::MsgNum => Ex::MsgNum,
@@ -719,6 +747,12 @@ pub fn children(e: &E) -> Vec<E> {
         Ex::Apply { func, args } => {
             let mut v = vec![func.clone()];
             v.extend(args.iter().cloned());
+            v
+        }
+        Ex::Parallel { items, value, keep } => {
+            let mut v = vec![items.clone()];
+            v.extend(value.clone());
+            v.extend(keep.clone());
             v
         }
         _ => vec![],

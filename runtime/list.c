@@ -94,9 +94,9 @@ static void merge_sort(int64_t *a, int64_t *tmp, int64_t n, char kind) {
 }
 
 /* stable sort of positions by their keys; descending keeps equal keys in their old order, like Python */
-static const int64_t *sort_keys;
-static char sort_kind;
-static int sort_desc;
+static _Thread_local const int64_t *sort_keys;
+static _Thread_local char sort_kind;
+static _Thread_local int sort_desc;
 
 static int key_compare(int64_t a, int64_t b) {
     int c = pl_slot_compare(sort_keys[a], sort_keys[b], sort_kind);
