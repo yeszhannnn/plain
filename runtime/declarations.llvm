@@ -70,6 +70,8 @@ declare void @pl_try_pop()
 declare i32 @_setjmp(ptr) returns_twice
 declare ptr @pl_error_text()
 declare void @pl_raise(ptr)
+declare void @pl_raise_kind(ptr, ptr)
+declare ptr @pl_error_kind()
 declare ptr @pl_alloc(i64)
 declare ptr @pl_par_map(ptr, ptr, ptr, ptr, ptr, ptr)
 declare {i64, i64} @pl_exact_add(i64, i64, i64, i64)

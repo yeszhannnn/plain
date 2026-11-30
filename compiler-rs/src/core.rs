@@ -255,6 +255,7 @@ pub struct FuncSig {
     pub origin: Option<Sig>,
     pub member_of: RefCell<String>, // one version of a family ("to describe a dog"): the family's function
     pub dispatch: Option<(usize, Vec<(Sig, Kind)>, Kind)>, // the family's function: what decides, versions in order
+    pub adjective: bool, // "a number is even if ...": used only as "n is even"
 }
 
 // ───────────── statements ─────────────
@@ -282,7 +283,7 @@ pub enum St {
     Sort { items: E, var: Option<E>, key: Option<E>, descending: bool },
     Eval(E),
     Try { body: Body, handler: RefCell<Option<Vec<S>>> },
-    Fail(Vec<E>),
+    Fail(Vec<E>, String), // the error message; the sort of error ("" for none given)
     Reverse(E),
     Ask { prompt: E, target: E },
     CallStmt(E),
@@ -397,7 +398,12 @@ impl Stmt {
                 }
                 v
             }
-            St::Fail(parts) => vec![format!("{}Fail({})", ind, args(parts))],
+            St::Fail(parts, kind) => vec![format!(
+                "{}Fail({}{})",
+                ind,
+                args(parts),
+                if kind.is_empty() { String::new() } else { format!(", as {}", json_str(kind)) }
+            )],
             St::Reverse(e) => vec![format!("{}Reverse({})", ind, e)],
             St::Ask { prompt, target } => vec![format!("{}Ask({}, {})", ind, prompt, target)],
             St::CallStmt(c) => vec![format!("{}{}", ind, c)],
@@ -699,7 +705,7 @@ fn clone_stmt(s: &S, old: &str, new: &str) -> S {
         }
         St::Eval(e) => St::Eval(c(e)),
         St::Try { body, handler } => St::Try { body: cb(body), handler: co(handler) },
-        St::Fail(p) => St::Fail(cs(p)),
+        St::Fail(p, k) => St::Fail(cs(p), k.clone()),
         St::Reverse(e) => St::Reverse(c(e)),
         St::Ask { prompt, target } => St::Ask { prompt: c(prompt), target: c(target) },
         St::CallStmt(e) => St::CallStmt(c(e)),
@@ -804,7 +810,7 @@ pub fn lambdas_in(prog: &[S]) -> Vec<E> {
 pub fn stmt_exprs(s: &Stmt) -> Vec<E> {
     match &s.k {
         St::Assign { target, expr } | St::AddTo { target, expr, .. } => vec![target.clone(), expr.clone()],
-        St::Print(p) | St::Fail(p) => p.clone(),
+        St::Print(p) | St::Fail(p, _) => p.clone(),
         St::WriteFile { path, parts, .. } => {
             let mut v = vec![path.clone()];
             v.extend(parts.iter().cloned());

@@ -965,6 +965,7 @@ impl<'a> Gen<'a> {
                 self.truthy("pl_map_has", &format!("ptr {}, i64 {}", a, s))
             }
             "kind_name" => self.call("ptr", "pl_kind_name", &format!("ptr {}", a)),
+            "error_kind" => self.call("ptr", "pl_error_kind", ""),
             "now" => {
                 let id = self.types.kinds()["moment"].id.get();
                 self.call("ptr", "pl_now", &format!("i32 {}", id))
@@ -1448,9 +1449,14 @@ impl<'a> Gen<'a> {
             St::Eval(e) => {
                 self.expr(e)?;
             }
-            St::Fail(parts) => {
+            St::Fail(parts, kind) => {
                 let g = self.glued(parts)?;
-                self.call("void", "pl_raise", &format!("ptr {}", g));
+                if kind.is_empty() {
+                    self.call("void", "pl_raise", &format!("ptr {}", g));
+                } else {
+                    let k = self.string(kind);
+                    self.call("void", "pl_raise_kind", &format!("ptr {}, ptr {}", g, k));
+                }
                 self.term("unreachable");
             }
             St::Exit => {

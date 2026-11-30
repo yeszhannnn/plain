@@ -649,6 +649,52 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds)
         origin: None,
         member_of: RefCell::new(String::new()),
         dispatch: None,
+        adjective: false,
+    })
+}
+
+/// a number is even if it mod 2 is 0
+pub fn is_adjective_decl(text: &str) -> bool {
+    let w: Vec<String> = text.trim().to_lowercase().split_whitespace().map(String::from).collect();
+    w.len() >= 6
+        && KIND_INTRO.contains(&w[0].as_str())
+        && w[2] == "is"
+        && !["a", "an", "not", "the"].contains(&w[3].as_str())
+        && (w[4] == "if" || w[4] == "when")
+}
+
+fn adjective_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds) -> Res<FuncSig> {
+    let mut toks = canonical(&sentence.text, sentence.line, &sentence.file, lx)?;
+    if !toks.is_empty() && toks[0].is_word(&["every", "each"]) {
+        toks.remove(0);
+    }
+    if toks.len() < 5 || toks[0].kind != "WORD" || toks[1].kind != "IS" || toks[2].kind != "WORD" || toks[3].kind != "IF" {
+        return Err(EngError::new("Write it like: a number is even if it mod 2 is 0.", sentence.line, &sentence.file));
+    }
+    let (what, adj) = (toks[0].value.clone(), toks[2].value.clone());
+    let mut param_kinds = IndexMap::new();
+    if let Some(k) = kinds.by_name.get(&what) {
+        param_kinds.insert(what.clone(), k.clone());
+    }
+    Ok(FuncSig {
+        name: format!("{}_{}", adj, number),
+        display: sentence.text.trim().trim_end_matches('.').to_string(),
+        pattern: vec![
+            Pat::Param(what.clone()),
+            Pat::Lit { kind: "IS".into(), value: "is".into() },
+            Pat::Lit { kind: "WORD".into(), value: adj },
+        ],
+        params: vec![what],
+        returns: true,
+        line: sentence.line,
+        file: sentence.file.clone(),
+        body: body(vec![]),
+        uses_bot: Cell::new(false),
+        param_kinds,
+        origin: None,
+        member_of: RefCell::new(String::new()),
+        dispatch: None,
+        adjective: true,
     })
 }
 
@@ -667,9 +713,9 @@ impl Funcs {
         self.sigs.push(sig);
     }
 
-    /// Versions of a family are called through the family's function.
+    /// Versions of a family are called through the family's function; adjectives only after "is".
     fn callable(&self) -> impl Iterator<Item = &Sig> {
-        self.sigs.iter().filter(|s| s.member_of.borrow().is_empty())
+        self.sigs.iter().filter(|s| s.member_of.borrow().is_empty() && !s.adjective)
     }
 
     fn prefix(&self, tok: &Tok) -> Vec<Sig> {
@@ -775,6 +821,7 @@ fn make_families(funcs: &mut Funcs, kinds: &Kinds) {
             origin: None,
             member_of: RefCell::new(String::new()),
             dispatch: Some((pos, order, root)),
+            adjective: base.adjective,
         });
         funcs.sigs.push(family);
     }
@@ -807,7 +854,7 @@ fn fill_families(funcs: &Funcs) -> Vec<S> {
             text(&format!("\"{}\" has no version for the kind", family_phrase(fam, *pos, root))),
             builtin("kind_name", vec![what]),
             text("."),
-        ]))];
+        ], String::new()))];
         for (member, kind) in order.iter().rev() {
             let args: Vec<E> = fam
                 .params
@@ -861,6 +908,8 @@ struct Parser<'a> {
     arity: HashMap<(String, String, String), usize>, // name -> how many values its function value takes
     sentence_toks: Vec<Tok>,             // the whole sentence being read
     keep: Vec<Rc<Vec<Tok>>>,             // token lists of function bodies (memo keys point into them)
+    multi: Vec<String>,                  // names of several words, in the order they appeared
+    adjectives: IndexMap<String, Vec<Sig>>, // "even" -> the functions that decide it
 }
 
 /// A function value being read: its own names, and the outside names it copies.
@@ -953,6 +1002,9 @@ impl<'a> Parser<'a> {
 
     fn define(&mut self, tok: &Tok) -> E {
         let name = tok.value.clone();
+        if name.contains(' ') && !self.multi.contains(&name) {
+            self.multi.push(name.clone());
+        }
         if self.scope_of(&name).is_none() {
             // A new name changes how words read. plainc never reuses what it read in another slice of the
             // sentence; here slices can share memo keys, so forget what was read before the name existed.
@@ -1038,6 +1090,7 @@ impl<'a> Parser<'a> {
             "EMPTYMAP" => return one(ex(Ex::EmptyMap)),
             "NOTHING" => return one(ex(Ex::Nothing)),
             "ERROR" => return one(ex(Ex::ErrorText)),
+            "ERROR_KIND" => return one(builtin("error_kind", vec![])),
             _ => {}
         }
         if let Some(n) = nullary_builtin(k) {
@@ -1173,6 +1226,15 @@ impl<'a> Parser<'a> {
         for sig in self.funcs.prefix(t) {
             for (a, j) in self.matches(&sig.pattern, toks, i, vec![], true)? {
                 res.push((call(sig.clone(), a), j));
+            }
+        }
+        for name in self.multi.clone() {
+            // names of several words: unit price
+            let words: Vec<&str> = name.split(' ').collect();
+            if words.iter().enumerate().all(|(k, w)| i + k < toks.len() && toks[i + k].kind == "WORD" && toks[i + k].value == *w)
+                && self.scope_of(&name).is_some()
+            {
+                res.push((self.make_var(&name), i + words.len()));
             }
         }
         if t.value.starts_with(USER) && !self.user_vars.contains_key(&t.value) {
@@ -1817,19 +1879,24 @@ impl<'a> Parser<'a> {
         for &k in &cmps {
             let op = cmpop(&toks[k].kind).unwrap();
             // "pet is a dog": the articles are gone, so a kind's name after "is" checks the kind
-            let kind = if k + 2 == toks.len() && (toks[k].kind == "IS" || toks[k].kind == "NE") && toks[k + 1].kind == "WORD" {
-                self.kinds.by_name.get(&toks[k + 1].value).cloned()
-            } else {
-                None
-            };
+            let last_word = k + 2 == toks.len() && (toks[k].kind == "IS" || toks[k].kind == "NE") && toks[k + 1].kind == "WORD";
+            let kind = if last_word { self.kinds.by_name.get(&toks[k + 1].value).cloned() } else { None };
+            let adjs: Vec<Sig> = if last_word { self.adjectives.get(&toks[k + 1].value).cloned().unwrap_or_default() } else { vec![] }; // "n is even"
             let ls = self.expr_full(&toks[..k])?;
             for l in ls {
+                let mut tests: Vec<E> = Vec::new();
                 if let Some(kd) = &kind {
-                    let test = ex(Ex::IsKind(l.clone(), kd.clone()));
+                    tests.push(ex(Ex::IsKind(l.clone(), kd.clone())));
+                }
+                for sig in &adjs {
+                    tests.push(call(sig.clone(), vec![l.clone()]));
+                }
+                let any = !tests.is_empty();
+                for test in tests {
                     res.push(if toks[k].kind == "IS" { test } else { logic("not", vec![test]) });
                 }
                 for r in self.expr_full(&toks[k + 1..])? {
-                    if kind.is_some() && matches!(r.k, Ex::Text(_)) {
+                    if any && matches!(r.k, Ex::Text(_)) {
                         continue;
                     }
                     res.push(cmp(op, l.clone(), r));
@@ -2035,6 +2102,16 @@ impl<'a> Parser<'a> {
                 return Ok(vec![Target::Field(field(self.make_var(base), fld, &fld.replace('_', " ")))]);
             }
         }
+        if toks.len() > 1
+            && toks.iter().all(|t| t.kind == "WORD" && !t.value.contains('.') && !["of", "in", "with"].contains(&t.value.as_str()))
+            && !(INDEX_WORDS.contains(&toks[0].value.as_str())
+                || SLICE_WORDS.contains(&toks[0].value.as_str())
+                || ["first", "last", "file", "new", "every", "each"].contains(&toks[0].value.as_str()))
+        {
+            let value = toks.iter().map(|t| t.value.clone()).collect::<Vec<_>>().join(" ");
+            let text = toks.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+            res.push(Target::Var(Tok::word(&value, &text)));
+        }
         if toks.len() == 1 && (toks[0].kind == "WORD" || toks[0].kind == "IT") {
             let mut t = toks[0].clone();
             if t.kind == "IT" {
@@ -2157,9 +2234,17 @@ impl<'a> Parser<'a> {
             return Ok(Node::OnError(Some(self.inline(rest)?)));
         }
         if k == "FAIL" {
+            let mut kind = String::new();
+            let mut toks = toks;
+            if toks.len() > 3 && toks[toks.len() - 2].is_word(&["as"]) && toks[toks.len() - 1].kind == "STR" {
+                // fail with "..." as "payment"
+                kind = toks[toks.len() - 1].value.clone();
+                toks = &toks[..toks.len() - 2];
+            }
+            let n = toks.len();
             let c: Vec<Vec<E>> = self.print_args(toks, 1)?.into_iter().filter(|(_, j)| *j == n).map(|(p, _)| p).collect();
             let parts = self.choose(c, "the error message", &toks[1..], |ps| join_str(ps), |ps| join_str(ps))?;
-            return Ok(Node::Stmt(self.at(St::Fail(parts))));
+            return Ok(Node::Stmt(self.at(St::Fail(parts, kind))));
         }
         if k == "IF" || k == "WHILE" {
             let cut = top_positions(toks, &["COMMA", "THEN"]).first().copied();
@@ -2496,6 +2581,17 @@ impl<'a> Parser<'a> {
         }
         if cands.is_empty() {
             if sep == "TO" {
+                let tos = top_positions(toks, &["TO"]);
+                let head = if tos.is_empty() { toks } else { &toks[..tos[0]] };
+                if head.is_empty() {
+                    return self.err("Something is missing before \"to\". Remember that \"a\", \"an\" and \"the\" are left out of every sentence, so they can't be names. Write it like: set age to 18.");
+                }
+                if head.len() == 1 && head[0].kind != "WORD" && head[0].kind != "IT" {
+                    return self.err(format!(
+                        "\"{}\" is a word the language already uses, so it can't be a name. Pick another name for this value.",
+                        head[0].text
+                    ));
+                }
                 return self.err("Write it like: set age to 18.");
             }
             return Ok(None);
@@ -2910,6 +3006,12 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             funcs.add(sig);
         }
     }
+    for s in &sentences {
+        if is_adjective_decl(&s.text) && !is_kind_decl(&s.text) {
+            let sig = adjective_header(s, lx, funcs.sigs.len(), &kinds)?;
+            funcs.add(sig);
+        }
+    }
     make_families(&mut funcs, &kinds);
     let root: RefCell<Vec<S>> = RefCell::new(Vec::new());
     {
@@ -2933,7 +3035,16 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             arity: HashMap::new(),
             sentence_toks: Vec::new(),
             keep: Vec::new(),
+            multi: Vec::new(),
+            adjectives: IndexMap::new(),
         };
+        for sig in &funcs.sigs {
+            if sig.adjective && sig.member_of.borrow().is_empty() {
+                if let Pat::Lit { value, .. } = &sig.pattern[2] {
+                    p.adjectives.entry(value.clone()).or_default().push(sig.clone());
+                }
+            }
+        }
         let mut stack: Vec<Frame> = Vec::new();
 
         fn current(stack: &[Frame]) -> Place {
@@ -2945,6 +3056,21 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             p.file = item.file.clone();
             if is_kind_decl(&item.text) {
                 stack.clear();
+                p.exit_function();
+                continue;
+            }
+            if let Some(sig) = funcs.by_header.get(&(item.file.clone(), item.line)).filter(|s| s.adjective).cloned() {
+                stack.clear();
+                p.exit_function();
+                root.borrow_mut().push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(sig.clone()) }));
+                p.enter_function(&sig);
+                p.last_var = Some(sig.params[0].clone()); // "it" is the thing being described
+                let toks = canonical(&item.text, item.line, &item.file, lx)?;
+                let cut = toks.iter().position(|t| t.kind == "IF").unwrap();
+                p.memo.clear();
+                p.sentence_toks = toks.clone();
+                let cond = p.one_cond(&toks[cut + 1..])?;
+                sig.body.borrow_mut().push(p.at(St::Return(Some(cond))));
                 p.exit_function();
                 continue;
             }

@@ -716,6 +716,10 @@
       "all at once",
       "simultaneously"
     ],
+    "ERROR_KIND": [
+      "error kind",
+      "kind of error"
+    ],
     "CUR_usd": [
       "dollar",
       "dollars",

@@ -43,6 +43,7 @@ typedef struct Trap {
 } Trap;
 
 static _Thread_local Trap *traps;
+static _Thread_local const char *error_kind = "failure";   /* what sort of thing went wrong; always a constant */
 /* The garbage collector does not look into thread-local memory, so what a thread keeps there lives in
    memory it does look at: static memory for the main thread, uncollectable cells for the others. */
 static char *main_error = "";
@@ -62,16 +63,16 @@ void pl_try_pop(void) {
 
 char *pl_error_text(void) { return last_error; }
 
-void pl_fail(const char *fmt, ...) {
+static void fail_with(const char *kind, const char *fmt, va_list ap) __attribute__((noreturn));
+
+static void fail_with(const char *kind, const char *fmt, va_list ap) {
     char msg[4096];
-    va_list ap;
-    va_start(ap, fmt);
     vsnprintf(msg, sizeof msg, fmt, ap);
-    va_end(ap);
     if (traps) {
         Trap *t = traps;
         traps = t->prev;
         last_error = pl_strdup(msg);
+        error_kind = kind;
         longjmp(t->jb, 1);
     }
     fflush(stdout);
@@ -79,10 +80,27 @@ void pl_fail(const char *fmt, ...) {
     exit(1);
 }
 
+void pl_fail(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fail_with("failure", fmt, ap);
+}
+
+void pl_fail_kind(const char *kind, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fail_with(kind, fmt, ap);
+}
+
+char *pl_error_kind(void) { return (char *)error_kind; }
+
+/* "fail with ... as "payment"" */
+void pl_raise_kind(const char *text, const char *kind) { pl_fail_kind(nz(kind), "%s", nz(text)); }   /* kind: a constant */
+
 void pl_raise(const char *text) { pl_fail("%s", nz(text)); }
 
 /* "f applied to x" where f was never given a function */
-void pl_no_function(const char *what) { pl_fail("\"%s\" holds no function yet.", what); }
+void pl_no_function(const char *what) { pl_fail_kind("function", "\"%s\" holds no function yet.", what); }
 
 void *pl_alloc(size_t n) { return GC_MALLOC(n ? n : 1); }
 char *pl_alloc_text(size_t n) { return GC_MALLOC_ATOMIC(n ? n : 1); }
@@ -168,7 +186,7 @@ int64_t *pl_obj_new(int32_t id) {
 }
 
 static int64_t *object(int64_t *o, int32_t id) {
-    if (!o) pl_fail("There is no %s here: it is nothing.", kinds[id].name);
+    if (!o) pl_fail_kind("nothing", "There is no %s here: it is nothing.", kinds[id].name);
     return o;
 }
 
@@ -185,8 +203,8 @@ int32_t pl_is_kind(int64_t *o, int32_t id) {
 /* "pet as a dog" */
 int64_t *pl_as_kind(int64_t *o, int32_t id, const char *what) {
     if (!pl_is_kind(o, id)) {
-        if (!o) pl_fail("\"%s\" is nothing, not a %s.", what, kinds[id].name);
-        pl_fail("\"%s\" is a %s, not a %s.", what, kinds[o[0]].name, kinds[id].name);
+        if (!o) pl_fail_kind("kind", "\"%s\" is nothing, not a %s.", what, kinds[id].name);
+        pl_fail_kind("kind", "\"%s\" is a %s, not a %s.", what, kinds[o[0]].name, kinds[id].name);
     }
     return o;
 }
@@ -371,19 +389,19 @@ int64_t pl_zero_slot(const char *desc) {
 /* ── numbers ── */
 
 int64_t pl_div(int64_t a, int64_t b) {
-    if (b == 0) pl_fail("Division by zero.");
+    if (b == 0) pl_fail_kind("math", "Division by zero.");
     if (b == -1) return (int64_t)(0 - (uint64_t)a);
     return a / b;
 }
 
 int64_t pl_rem(int64_t a, int64_t b) {
-    if (b == 0) pl_fail("Division by zero.");
+    if (b == 0) pl_fail_kind("math", "Division by zero.");
     if (b == -1) return 0;
     return a % b;
 }
 
 int64_t pl_ipow(int64_t a, int64_t b) {
-    if (b < 0) pl_fail("A whole number to a negative power is a fraction. Use a decimal, for example 2.0.");
+    if (b < 0) pl_fail_kind("math", "A whole number to a negative power is a fraction. Use a decimal, for example 2.0.");
     uint64_t r = 1, x = (uint64_t)a;
     while (b) {
         if (b & 1) r *= x;
@@ -394,19 +412,19 @@ int64_t pl_ipow(int64_t a, int64_t b) {
 }
 
 double pl_fdiv(double a, double b) {
-    if (b == 0) pl_fail("Division by zero.");
+    if (b == 0) pl_fail_kind("math", "Division by zero.");
     return a / b;
 }
 
 double pl_fmod(double a, double b) {
-    if (b == 0) pl_fail("Division by zero.");
+    if (b == 0) pl_fail_kind("math", "Division by zero.");
     return fmod(a, b);
 }
 
 double pl_fpow(double a, double b) { return pow(a, b); }
 
 double pl_sqrt(double x) {
-    if (x < 0) pl_fail("I can't take the square root of a negative number.");
+    if (x < 0) pl_fail_kind("math", "I can't take the square root of a negative number.");
     return sqrt(x);
 }
 
@@ -458,13 +476,13 @@ int pl_match_decimal(const char *s, double *out) {
 
 int64_t pl_text_to_int(const char *s) {
     int64_t v;
-    if (!pl_match_int(s, &v)) pl_fail("\"%s\" is not a whole number.", nz(s));
+    if (!pl_match_int(s, &v)) pl_fail_kind("number", "\"%s\" is not a whole number.", nz(s));
     return v;
 }
 
 double pl_text_to_float(const char *s) {
     double v;
-    if (!pl_match_decimal(s, &v)) pl_fail("\"%s\" is not a number.", nz(s));
+    if (!pl_match_decimal(s, &v)) pl_fail_kind("number", "\"%s\" is not a number.", nz(s));
     return v;
 }
 
@@ -491,7 +509,7 @@ double pl_random_float(double lo, double hi) {
 }
 
 double pl_log(double x) {
-    if (x <= 0) pl_fail("I can't take the logarithm of zero or a negative number.");
+    if (x <= 0) pl_fail_kind("math", "I can't take the logarithm of zero or a negative number.");
     return log(x);
 }
 
@@ -564,7 +582,7 @@ static char *read_answer(const char *prompt) {
     Buf b = {0};
     int c;
     while ((c = getchar()) != EOF && c != '\n') buf_putc(&b, (char)c);
-    if (c == EOF && b.n == 0) pl_fail("There is no more input to read.");
+    if (c == EOF && b.n == 0) pl_fail_kind("input", "There is no more input to read.");
     if (b.n && b.p[b.n - 1] == '\r') b.p[--b.n] = 0;
     return buf_take(&b);
 }
@@ -606,6 +624,7 @@ typedef struct {
     char *keep;
     int64_t next, err_at;     /* the next item to work on; the first item that failed */
     char *err;
+    const char *err_kind;
     int err_line, line;
     const char *err_file, *file;
     unsigned long long seed;
@@ -637,6 +656,7 @@ static void *par_worker(void *arg) {
             if (i < j->err_at) {
                 __atomic_store_n(&j->err_at, i, __ATOMIC_SEQ_CST);
                 j->err = last_error;
+                j->err_kind = error_kind;
                 j->err_line = pl_line;
                 j->err_file = pl_file;
             }
@@ -677,7 +697,7 @@ List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, co
     if (j->err_at != INT64_MAX) {
         pl_line = j->err_line;
         pl_file = j->err_file;
-        pl_fail("%s", j->err);
+        pl_fail_kind(j->err_kind, "%s", j->err);
     }
     List *out = pl_list_of(out_desc);
     for (int64_t i = 0; i < j->n; i++)
@@ -692,7 +712,7 @@ typedef struct {
 } Exact;
 
 static Exact exact_make(__int128 n, __int128 d) {
-    if (d == 0) pl_fail("Division by zero.");
+    if (d == 0) pl_fail_kind("math", "Division by zero.");
     if (d < 0) n = -n, d = -d;
     __int128 a = n < 0 ? -n : n, b = d;
     while (b) {
@@ -702,7 +722,7 @@ static Exact exact_make(__int128 n, __int128 d) {
     }
     if (a > 1) n /= a, d /= a;
     if (n >= ((__int128)1 << 63) || -n >= ((__int128)1 << 63) || d >= ((__int128)1 << 63))
-        pl_fail("This amount of money is too large.");
+        pl_fail_kind("money", "This amount of money is too large.");
     Exact e = {(int64_t)n, (int64_t)d};
     return e;
 }
@@ -729,7 +749,7 @@ int64_t pl_exact_round(int64_t n, int64_t d, int32_t mode) {
 }
 
 Exact pl_money_average(List *l) {
-    if (!l || l->len == 0) pl_fail("There is no average of an empty list.");
+    if (!l || l->len == 0) pl_fail_kind("list", "There is no average of an empty list.");
     __int128 s = 0;
     for (int64_t i = 0; i < l->len; i++) s += l->items[i];
     return exact_make(s, l->len);

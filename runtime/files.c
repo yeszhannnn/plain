@@ -7,7 +7,7 @@
 
 char *pl_file_read(const char *path) {
     FILE *f = fopen(nz(path), "rb");
-    if (!f) pl_fail("I can't read the file \"%s\".", nz(path));
+    if (!f) pl_fail_kind("file", "I can't read the file \"%s\".", nz(path));
     Buf b = {0};
     char chunk[65536];
     size_t n;
@@ -18,7 +18,7 @@ char *pl_file_read(const char *path) {
 
 void pl_file_write(const char *path, const char *text, int32_t append) {
     FILE *f = fopen(nz(path), append ? "ab" : "wb");
-    if (!f) pl_fail("I can't write to the file \"%s\".", nz(path));
+    if (!f) pl_fail_kind("file", "I can't write to the file \"%s\".", nz(path));
     text = nz(text);
     size_t n = strlen(text);
     fwrite(text, 1, n, f);
@@ -32,5 +32,5 @@ int32_t pl_file_exists(const char *path) {
 }
 
 void pl_file_delete(const char *path) {
-    if (pl_file_exists(path) && remove(nz(path)) != 0) pl_fail("I can't delete the file \"%s\".", nz(path));
+    if (pl_file_exists(path) && remove(nz(path)) != 0) pl_fail_kind("file", "I can't delete the file \"%s\".", nz(path));
 }

@@ -411,7 +411,9 @@ class Try:
 @dataclass(eq=False)
 class Fail:
     parts: list
-    def dump(self, ind): return [f"{ind}Fail({_args(self.parts)})"]
+    kind: str = ""            # fail with "..." as "payment": the sort of error, for "the error kind"
+    def dump(self, ind):
+        return [f"{ind}Fail({_args(self.parts)}{', as ' + json.dumps(self.kind) if self.kind else ''})"]
 
 @dataclass(eq=False)
 class Reverse:
@@ -463,6 +465,7 @@ class FuncSig:
     param_kinds: dict = field(default_factory=dict)   # parameter -> KindInfo ("to describe a book")
     origin: object = None     # for a copy of a generic function: the function it was made from
     member_of: str = ""       # one version of a family ("to describe a dog"): the name of the family's function
+    adjective: bool = False   # "a number is even if ...": used only as "n is even"
     dispatch: object = None   # the family's function: (place of the value that decides, versions in order)
 
 

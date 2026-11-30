@@ -145,6 +145,31 @@ def is_kind_decl(text):
                                                                    is_kind_of(words))
 
 
+def is_adjective_decl(text):
+    """a number is even if it mod 2 is 0"""
+    w = text.strip().lower().split()
+    return len(w) >= 6 and w[0] in KIND_INTRO and w[2] == "is" and w[3] not in ("a", "an", "not", "the") and \
+        w[4] in ("if", "when")
+
+
+def adjective_header(sentence, lx, number, kinds):
+    def fail(msg):
+        raise EngError(msg, sentence.line, sentence.file)
+    toks = canonical(sentence.text, sentence.line, sentence.file, lx)
+    if toks and is_word(toks[0], "every", "each"):
+        toks = toks[1:]
+    if len(toks) < 5 or toks[0].kind != "WORD" or toks[1].kind != "IS" or toks[2].kind != "WORD" or \
+            toks[3].kind != "IF":
+        fail("Write it like: a number is even if it mod 2 is 0.")
+    what, adj = toks[0], toks[2]
+    sig = FuncSig(f"{adj.value}_{number}", sentence.text.strip().rstrip("."), [("param", what.value),
+                  ("lit", "IS", "is"), ("lit", "WORD", adj.value)], [what.value], True, sentence.line, sentence.file)
+    sig.adjective = True
+    if what.value in kinds.by_name:
+        sig.param_kinds = {what.value: kinds.by_name[what.value]}
+    return sig
+
+
 class Kinds:
     def __init__(self):
         self.by_name = {}         # "book" -> KindInfo
@@ -416,8 +441,8 @@ class Funcs:
         self.by_header[(sig.file, sig.line)] = sig
 
     def callable(self):
-        """Versions of a family are called through the family's function."""
-        return [s for s in self.sigs if not s.member_of]
+        """Versions of a family are called through the family's function; adjectives only after "is"."""
+        return [s for s in self.sigs if not s.member_of and not s.adjective]
 
     def prefix(self, tok):
         return [s for s in self.callable() if s.returns and s.pattern[0][0] == "lit" and lit_match(s.pattern[0], tok)]
@@ -467,6 +492,7 @@ def make_families(funcs, kinds):
                 family.param_kinds[p] = base.param_kinds[p]
         order = sorted(zip(members, at), key=lambda c: -kinds.depth(c[1]))
         family.dispatch = (pos, order, root)
+        family.adjective = base.adjective
         for m in members:
             m.member_of = name
         funcs.sigs.append(family)
@@ -530,6 +556,8 @@ class Parser:
         self.sentence_toks = []  # the whole sentence being read
         self.file_ids = {}      # file -> number, for the names of function values
         self.arity = {}         # name -> how many values the function value in it takes
+        self.multi = []         # names of several words, in the order they appeared
+        self.adjectives = {}    # "even" -> the functions that decide it
 
     def err(self, msg):
         raise EngError(msg, self.line, self.file)
@@ -571,6 +599,8 @@ class Parser:
 
     def define(self, tok):
         name = tok.value
+        if " " in name and name not in self.multi:
+            self.multi.append(name)
         if self.scope_of(name) is None:
             if self.frames:
                 self.frames[-1]["names"][name] = tok.text
@@ -645,6 +675,8 @@ class Parser:
             return [(Nothing(), i + 1)]
         if k == "ERROR":
             return [(ErrorText(), i + 1)]
+        if k == "ERROR_KIND":
+            return [(Builtin("error_kind", []), i + 1)]
         if k in NULLARY_BUILTINS:
             return [(Builtin(NULLARY_BUILTINS[k], []), i + 1)]
         if k == "PI":
@@ -719,6 +751,11 @@ class Parser:
             return []
 
         res = [(Call(sig, args), j) for sig in self.funcs.prefix(t) for args, j in self.match(sig.pattern, toks, i)]
+        for name in self.multi:            # names of several words: unit price
+            words = name.split(" ")
+            if all(i + k < len(toks) and toks[i + k].kind == "WORD" and toks[i + k].value == w
+                   for k, w in enumerate(words)) and self.scope_of(name) is not None:
+                res.append((self.make_var(name), i + len(words)))
         if t.value.startswith(USER):
             self.user_vars.setdefault(t.value, t.text)   # every user starts with zero / empty
         known = self.scope_of(t.value) is not None
@@ -1112,14 +1149,14 @@ class Parser:
         cmps = top_positions(toks, CMPOPS)
         for k in cmps:
             # "pet is a dog": the articles are gone, so a kind's name after "is" checks the kind
-            kind = self.kinds.by_name.get(toks[-1].value) if k == len(toks) - 2 and toks[k].kind in ("IS", "NE") \
-                and toks[-1].kind == "WORD" else None
+            last_word = k == len(toks) - 2 and toks[k].kind in ("IS", "NE") and toks[-1].kind == "WORD"
+            kind = self.kinds.by_name.get(toks[-1].value) if last_word else None
+            adjs = self.adjectives.get(toks[-1].value, []) if last_word else []    # "n is even"
             for l in self.expr_full(toks[:k]):
-                if kind is not None:
-                    test = IsKind(l, kind)
-                    res.append(test if toks[k].kind == "IS" else Logic("not", [test]))
+                tests = ([IsKind(l, kind)] if kind is not None else []) + [Call(sig, [l]) for sig in adjs]
+                res += [test if toks[k].kind == "IS" else Logic("not", [test]) for test in tests]
                 res += [Cmp(CMPOPS[toks[k].kind], l, r) for r in self.expr_full(toks[k + 1:])
-                        if not (kind is not None and isinstance(r, Text))]
+                        if not (tests and isinstance(r, Text))]
         if not cmps and last not in ("KNOWN", "UNKNOWN", "ISNUMBER", "ISNOTNUMBER", "EXISTS", "ISNOTHING",
                                      "ISSOMETHING"):
             res += self.expr_full(toks)    # a yes/no value on its own: "if ready"
@@ -1243,6 +1280,10 @@ class Parser:
                 and toks[0].value.partition(".")[2] in self.kinds.fields:
             base, _, fld = toks[0].value.partition(".")
             return [("field", Field(self.make_var(base), fld, fld.replace("_", " ")))]
+        if len(toks) > 1 and all(t.kind == "WORD" and "." not in t.value and t.value not in ("of", "in", "with")
+                                 for t in toks) and \
+                toks[0].value not in INDEX_WORDS | SLICE_WORDS | {"first", "last", "file", "new", "every", "each"}:
+            res.append(("var", Tok("WORD", " ".join(t.value for t in toks), " ".join(t.text for t in toks))))
         if len(toks) == 1 and toks[0].kind in ("WORD", "IT"):
             t = toks[0]
             if t.kind == "IT":
@@ -1305,9 +1346,12 @@ class Parser:
             rest = strip_commas(toks[1:])
             return ErrorMark(self.sentence(rest) if rest else None)
         if k == "FAIL":
+            kind = ""
+            if len(toks) > 3 and is_word(toks[-2], "as") and toks[-1].kind == "STR":    # fail with "..." as "payment"
+                kind, toks = toks[-1].value, toks[:-2]
             parts = self.choose([ps for ps, j in self.print_args(toks, 1) if j == len(toks)], "the error message",
                                 toks[1:], key=lambda ps: ", ".join(map(str, ps)))
-            return self.at(Fail(parts))
+            return self.at(Fail(parts, kind))
         if k in ("IF", "WHILE"):
             cut = next(iter(top_positions(toks, ("COMMA", "THEN"))), None)
             node = If if k == "IF" else While
@@ -1507,6 +1551,13 @@ class Parser:
                     cands += [(target, v) for v in unique(self.value_cands(toks[pos + 1:]))]
         if not cands:
             if sep == "TO":
+                head = toks[:top_positions(toks, ("TO",))[0]] if top_positions(toks, ("TO",)) else toks
+                if not head:
+                    self.err('Something is missing before "to". Remember that "a", "an" and "the" are left out of '
+                             'every sentence, so they can\'t be names. Write it like: set age to 18.')
+                if len(head) == 1 and head[0].kind not in ("WORD", "IT"):
+                    self.err(f'"{head[0].text}" is a word the language already uses, so it can\'t be a name. '
+                             f'Pick another name for this value.')
                 self.err('Write it like: set age to 18.')
             return None
         target, v = self.choose(cands, "this", toks, key=lambda c: f"{describe(c[0])}|{c[1]}",
@@ -1683,8 +1734,14 @@ def parse_program(src, file="", lx=None):
     for s in sentences:
         if starts_with_word(s.text, "to"):
             funcs.add(parse_header(s, lx, len(funcs.sigs), kinds))
+    for s in sentences:
+        if is_adjective_decl(s.text) and not is_kind_decl(s.text):
+            funcs.add(adjective_header(s, lx, len(funcs.sigs), kinds))
     make_families(funcs, kinds)
     p = Parser(lx, funcs, kinds)
+    for sig in funcs.sigs:
+        if sig.adjective and not sig.member_of:
+            p.adjectives.setdefault(sig.pattern[2][2], []).append(sig)
     root = []
     stack = []  # frames: [kind, list, single_line, node]
 
@@ -1712,6 +1769,19 @@ def parse_program(src, file="", lx=None):
         p.line, p.file = item.line, item.file
         if is_kind_decl(item.text):
             close_all()
+            continue
+        if (item.file, item.line) in funcs.by_header and funcs.by_header[(item.file, item.line)].adjective:
+            close_all()
+            sig = funcs.by_header[(item.file, item.line)]
+            root.append(FuncDef(sig))
+            p.enter_function(sig)
+            p.last_var = sig.params[0]          # "it" is the thing being described
+            toks = canonical(item.text, item.line, item.file, lx)
+            cut = next(k for k, t in enumerate(toks) if t.kind == "IF")
+            p.memo = {}
+            p.sentence_toks = toks
+            sig.body.append(p.at(Return(p.one_cond(toks[cut + 1:]))))
+            p.exit_function()
             continue
         if starts_with_word(item.text, "to"):
             close_all()

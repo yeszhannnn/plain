@@ -98,11 +98,11 @@ List *pl_letters(const char *s) { return letters(s); }
 char *pl_text_char(const char *s, int64_t i) {
     List *l = letters(s);
     if (i == -1) {
-        if (!l->len) pl_fail("There is no last letter: the text is empty.");
+        if (!l->len) pl_fail_kind("text", "There is no last letter: the text is empty.");
         i = l->len;
     }
     if (i < 1 || i > l->len)
-        pl_fail("There is no letter %lld: the text has %lld letter%s.", (long long)i, (long long)l->len,
+        pl_fail_kind("text", "There is no letter %lld: the text has %lld letter%s.", (long long)i, (long long)l->len,
                 l->len == 1 ? "" : "s");
     return (char *)(intptr_t)l->items[i - 1];
 }
@@ -211,13 +211,13 @@ char *pl_replace(const char *s, const char *a, const char *b) {
 
 int64_t pl_code(const char *s) {
     s = nz(s);
-    if (!*s) pl_fail("There is no letter to take the code of: the text is empty.");
+    if (!*s) pl_fail_kind("text", "There is no letter to take the code of: the text is empty.");
     return decode(&s);
 }
 
 char *pl_char(int64_t code) {
     if (code < 0 || code > 0x10FFFF || (code >= 0xD800 && code <= 0xDFFF))
-        pl_fail("There is no letter with code %lld.", (long long)code);
+        pl_fail_kind("text", "There is no letter with code %lld.", (long long)code);
     Buf b = {0};
     encode(&b, (uint32_t)code);
     return buf_take(&b);
@@ -266,7 +266,7 @@ static void add_text(List *l, const char *s, size_t n) {
 List *pl_split(const char *s, const char *sep) {
     s = nz(s), sep = nz(sep);
     size_t n = strlen(sep);
-    if (!n) pl_fail("I can't split by an empty text.");
+    if (!n) pl_fail_kind("text", "I can't split by an empty text.");
     List *l = pl_list_new();
     const char *hit;
     while ((hit = strstr(s, sep))) {

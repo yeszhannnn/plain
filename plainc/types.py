@@ -954,7 +954,7 @@ class Checker:
         if n == "known":
             self.eq(a0, MapT(ts[1], self.new()), lambda: f'"{sub}" is not a table.')
             return BOOL
-        if n == "kind_name":
+        if n in ("kind_name", "error_kind"):
             return TEXT
         self.fail(f"internal: unknown builtin {n}")
 

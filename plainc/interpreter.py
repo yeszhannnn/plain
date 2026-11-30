@@ -142,6 +142,7 @@ class Interpreter:
             self.local_types.setdefault(func, {})[name] = t
         self.frames = []
         self.error = ""          # text of the last error caught by "try"
+        self.error_kind = "failure"
         self.exit_code = 0       # of the last command started with "run"
         self.users = {}
         KINDS.clear()
@@ -165,6 +166,9 @@ class Interpreter:
     def fail(self, msg):
         raise EngError(msg, self.line, self.file)
 
+    def fail_as(self, kind, msg):
+        raise EngError(msg, self.line, self.file, kind)
+
     def T(self, e):
         return self.types.of(e)
 
@@ -183,11 +187,11 @@ class Interpreter:
         n = len(c)
         if i is None:
             if not n:
-                self.fail("There is no last item: the list is empty." if kind == "list" else
+                self.fail_as("list" if kind == "list" else "text", "There is no last item: the list is empty." if kind == "list" else
                           "There is no last letter: the text is empty.")
             return c[-1]
         if i < 1 or i > n:
-            self.fail(f"There is no item {i}: the list has {n} item{'' if n == 1 else 's'}." if kind == "list" else
+            self.fail_as("list" if kind == "list" else "text", f"There is no item {i}: the list has {n} item{'' if n == 1 else 's'}." if kind == "list" else
                       f"There is no letter {i}: the text has {n} letter{'' if n == 1 else 's'}.")
         return c[i - 1]
 
@@ -199,7 +203,7 @@ class Interpreter:
             table[key] = zero(self.T(e))
             return table[key]
         shown = f'"{key}"' if isinstance(key, str) else str(key)
-        self.fail(f"There is no {english(e.table)} of {shown}.")
+        self.fail_as("table", f"There is no {english(e.table)} of {shown}.")
 
     def store(self, target, value):
         t = self.T(target)
@@ -219,7 +223,7 @@ class Interpreter:
     def obj(self, e):
         o = self.ev(e.obj)
         if o is None:
-            self.fail(f"There is no {e.kind.name} here: it is nothing.")
+            self.fail_as("nothing", f"There is no {e.kind.name} here: it is nothing.")
         return o
 
     # ── expressions ──
@@ -248,7 +252,7 @@ class Interpreter:
         if isinstance(e, RandomItem):
             items = self.ev(e.items)
             if not items:
-                self.fail("I can't pick from an empty list.")
+                self.fail_as("list", "I can't pick from an empty list.")
             return random.choice(items)
         if isinstance(e, Concat):
             return join_parts(fmt(self.ev(x), self.T(x)) for x in e.parts)
@@ -291,14 +295,14 @@ class Interpreter:
         if isinstance(e, FromJson) and getattr(e, "cast", False):
             o = self.ev(e.expr)
             if not self.is_a(o, e.spec[1].name):
-                self.fail(f'"{english(e.expr)}" is {"nothing" if o is None else "a " + o.kind}, '
+                self.fail_as("kind", f'"{english(e.expr)}" is {"nothing" if o is None else "a " + o.kind}, '
                           f'not a {e.spec[1].name}.')
             return o
         if isinstance(e, FromJson):
             try:
                 data = json.loads(self.ev(e.expr))
             except ValueError:
-                self.fail("The text is not valid JSON.")
+                self.fail_as("json", "The text is not valid JSON.")
             return from_data(data, self.T(e))
         if isinstance(e, Comprehension):
             out, el = [], self.T(e).args[0]
@@ -310,7 +314,7 @@ class Interpreter:
         if isinstance(e, BestBy):
             items = list(self.ev(e.items))
             if not items:
-                self.fail(f"There is no {'largest' if e.largest else 'smallest'} item in an empty list.")
+                self.fail_as("list", f"There is no {'largest' if e.largest else 'smallest'} item in an empty list.")
             keys = self.keys(e.var, items, e.key)
             best = 0
             for i in range(1, len(items)):
@@ -345,7 +349,7 @@ class Interpreter:
 
     def exact(self, f):
         if abs(f.numerator) >= 2 ** 63 or f.denominator >= 2 ** 63:
-            self.fail("This amount of money is too large.")
+            self.fail_as("money", "This amount of money is too large.")
         return f
 
     def money_arith(self, e, a, b):
@@ -353,7 +357,7 @@ class Interpreter:
             return wrap(a + b if e.op == "+" else a - b if e.op == "-" else a * b)
         if e.money == "ratio":
             if b == 0:
-                self.fail("Division by zero.")
+                self.fail_as("math", "Division by zero.")
             return a / b
 
         def frac(x, node):
@@ -364,7 +368,7 @@ class Interpreter:
             return Fraction(x)
         x, y = frac(a, e.left), frac(b, e.right)
         if e.op == "/" and y == 0:
-            self.fail("Division by zero.")
+            self.fail_as("math", "Division by zero.")
         return self.exact({"+": lambda: x + y, "-": lambda: x - y, "*": lambda: x * y, "/": lambda: x / y}[e.op]())
 
     def arith(self, e):
@@ -374,18 +378,18 @@ class Interpreter:
         if self.T(e).name == "Float":
             a, b = float(a), float(b)
             if e.op in ("/", "%") and b == 0:
-                self.fail("Division by zero.")
+                self.fail_as("math", "Division by zero.")
             return {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b, "/": lambda: a / b,
                     "%": lambda: math.fmod(a, b), "^": lambda: self.fpow(a, b)}[e.op]()
         if e.op in ("/", "%") and b == 0:
-            self.fail("Division by zero.")
+            self.fail_as("math", "Division by zero.")
         if e.op == "/":
             return self.idiv(a, b)
         if e.op == "%":
             return a - b * self.idiv(a, b)
         if e.op == "^":
             if b < 0:
-                self.fail("A whole number to a negative power is a fraction. Use a decimal, for example 2.0.")
+                self.fail_as("math", "A whole number to a negative power is a fraction. Use a decimal, for example 2.0.")
             r = 1
             for _ in range(min(b, 64) if a in (0, 1, -1) else b):
                 r = wrap(r * a)
@@ -426,17 +430,17 @@ class Interpreter:
             return sum(a, 0.0 if self.T(e).name == "Float" else 0)
         if n == "average":
             if not a:
-                self.fail("There is no average of an empty list.")
+                self.fail_as("list", "There is no average of an empty list.")
             if self.T(e).name.startswith("Exact:"):
                 return self.exact(Fraction(sum(a), len(a)))
             return sum(float(x) for x in a) / len(a)
         if n in ("largest", "smallest"):
             if not a:
-                self.fail(f"There is no {n} item in an empty list.")
+                self.fail_as("list", f"There is no {n} item in an empty list.")
             return max(a) if n == "largest" else min(a)
         if n == "sqrt":
             if a < 0:
-                self.fail("I can't take the square root of a negative number.")
+                self.fail_as("math", "I can't take the square root of a negative number.")
             return math.sqrt(a)
         if n == "abs":
             return abs(a)
@@ -465,7 +469,7 @@ class Interpreter:
             return list(a)
         if n == "split":
             if not args[1]:
-                self.fail("I can't split by an empty text.")
+                self.fail_as("text", "I can't split by an empty text.")
             return a.split(args[1])
         if n == "join":
             el = self.T(e.args[0]).args[0]
@@ -478,7 +482,7 @@ class Interpreter:
             if isinstance(a, str):
                 m = INT_RE.fullmatch(a)
                 if not m:
-                    self.fail(f'"{a}" is not a whole number.')
+                    self.fail_as("number", f'"{a}" is not a whole number.')
                 return int(m.group(1))
             return int(a)
         if n == "to_float":
@@ -487,7 +491,7 @@ class Interpreter:
             if isinstance(a, str):
                 m = DEC_RE.fullmatch(a)
                 if not m:
-                    self.fail(f'"{a}" is not a number.')
+                    self.fail_as("number", f'"{a}" is not a number.')
                 return float(m.group(1))
             return float(a)
         if n == "to_text":
@@ -499,13 +503,15 @@ class Interpreter:
                 with open(a, encoding="utf-8", newline="") as f:
                     return f.read()
             except (OSError, UnicodeDecodeError):
-                self.fail(f'I can\'t read the file "{a}".')
+                self.fail_as("file", f'I can\'t read the file "{a}".')
         if n == "file_exists":
             return os.path.isfile(a)
         if n == "arguments":
             return list(self.argv)
         if n == "known":
             return args[1] in a
+        if n == "error_kind":
+            return self.error_kind
         if n == "kind_name":
             return "nothing" if a is None else a.kind
         if n == "now":
@@ -520,17 +526,17 @@ class Interpreter:
             return getattr(math, n)(a)
         if n == "log":
             if a <= 0:
-                self.fail("I can't take the logarithm of zero or a negative number.")
+                self.fail_as("math", "I can't take the logarithm of zero or a negative number.")
             return math.log(a)
         if n == "random_float":
             return args[0] + (args[1] - args[0]) * random.random()
         if n == "code":
             if not a:
-                self.fail("There is no letter to take the code of: the text is empty.")
+                self.fail_as("text", "There is no letter to take the code of: the text is empty.")
             return ord(a[0])
         if n == "char":
             if a < 0 or a > 0x10FFFF or 0xD800 <= a <= 0xDFFF:
-                self.fail(f"There is no letter with code {a}.")
+                self.fail_as("text", f"There is no letter with code {a}.")
             return chr(a)
         if n == "env":
             return os.environ.get(a, "")
@@ -574,9 +580,9 @@ class Interpreter:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read().decode("utf-8", "replace")
         except urllib.error.HTTPError as err:
-            self.fail(f"The request to {url} failed with status {err.code}.")
+            self.fail_as("network", f"The request to {url} failed with status {err.code}.")
         except (urllib.error.URLError, OSError, ValueError):
-            self.fail(f"I couldn't reach {url}.")
+            self.fail_as("network", f"I couldn't reach {url}.")
 
     def call(self, e):
         sig = e.func
@@ -602,7 +608,7 @@ class Interpreter:
         fv = self.ev(e.fn)
         args = [self.ev(a) for a in e.args]
         if fv is None:
-            self.fail(f'"{english(e.fn)}" holds no function yet.')
+            self.fail_as("function", f'"{english(e.fn)}" holds no function yet.')
         return self.call_value(fv, args)
 
     def parallel(self, e):
@@ -661,14 +667,14 @@ class Interpreter:
                 with open(path, "a" if s.append else "w", encoding="utf-8", newline="") as f:
                     f.write(text)
             except OSError:
-                self.fail(f'I can\'t write to the file "{path}".')
+                self.fail_as("file", f'I can\'t write to the file "{path}".')
         elif isinstance(s, DeleteFile):
             path = self.ev(s.path)
             if os.path.isfile(path):
                 try:
                     os.remove(path)
                 except OSError:
-                    self.fail(f'I can\'t delete the file "{path}".')
+                    self.fail_as("file", f'I can\'t delete the file "{path}".')
         elif isinstance(s, Reply):
             text = join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts)
             self.bot.send(self.ctx["chat"], text, [self.ev(b) for b in s.buttons])
@@ -739,12 +745,13 @@ class Interpreter:
             try:
                 self.run_block(s.body)
             except EngError as err:
-                self.error = err.message
+                self.error, self.error_kind = err.message, err.kind
                 self.run_block(s.handler or [])
         elif isinstance(s, Eval):
             self.ev(s.expr)
         elif isinstance(s, Fail):
-            raise EngError(join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts), self.line, self.file)
+            raise EngError(join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts), self.line, self.file,
+                           s.kind or "failure")
         elif isinstance(s, Reverse):
             self.ev(s.items).reverse()
         elif isinstance(s, Ask):
@@ -785,7 +792,7 @@ class Interpreter:
             self.out.flush()
             line = self.inp.readline()
             if not line:
-                self.fail("There is no more input to read.")
+                self.fail_as("input", "There is no more input to read.")
             line = line.rstrip("\n").rstrip("\r")
             if t.name == "Text":
                 return line

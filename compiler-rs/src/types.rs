@@ -1498,6 +1498,7 @@ impl Checker {
             origin: Some(sig.clone()),
             member_of: RefCell::new(String::new()),
             dispatch: None,
+            adjective: sig.adjective,
         });
         self.signature(&inst);
         self.instances.push(inst.clone());
@@ -1747,7 +1748,7 @@ impl Checker {
                 self.eq(&a0, &map_t(ts[1].clone(), v), Rc::new(move |_| format!("\"{}\" is not a table.", sub3)))?;
                 Ok(boolean())
             }
-            "kind_name" => Ok(text_t()),
+            "kind_name" | "error_kind" => Ok(text_t()),
             _ => self.fail(format!("internal: unknown builtin {}", n)),
         }
     }
@@ -1956,7 +1957,7 @@ impl Checker {
             St::Eval(e) => {
                 self.expr(e)?;
             }
-            St::Fail(parts) => {
+            St::Fail(parts, _) => {
                 for p in parts {
                     self.expr(p)?;
                 }

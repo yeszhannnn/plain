@@ -620,6 +620,8 @@ class Gen:
             return self.truthy("pl_map_has", f"ptr {a}, i64 {self.to_slot(vs[1], ts[1])}")
         if n == "kind_name":
             return self.call("ptr", "pl_kind_name", f"ptr {a}")
+        if n == "error_kind":
+            return self.call("ptr", "pl_error_kind")
         if n == "now":
             return self.call("ptr", "pl_now", f"i32 {self.types.kinds.by_name['moment'].id}")
         if n in ("timestamp", "millis", "exit_code"):
@@ -972,6 +974,10 @@ class Gen:
             f.start(done)
         elif isinstance(s, Eval):
             self.expr(s.expr)
+        elif isinstance(s, Fail) and s.kind:
+            text = self.glued(s.parts)
+            self.call("void", "pl_raise_kind", f"ptr {text}, ptr {self.string(s.kind)}")
+            f.term("unreachable")
         elif isinstance(s, Fail):
             self.call("void", "pl_raise", f"ptr {self.glued(s.parts)}")
             f.term("unreachable")

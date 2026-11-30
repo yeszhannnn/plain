@@ -353,6 +353,36 @@ class Money(unittest.TestCase):
                 engc.compile_source(text)
 
 
+class OwnWords(unittest.TestCase):
+    def test_adjectives_and_long_names(self):
+        text = ("a number is even if it mod 2 is 0.\nan animal has an age.\n"
+                "an animal is old if the age of the animal is more than 10.\n"
+                "set my numbers to 1, 2, 3 and 4.\nsay every n in my numbers where n is not even.\n"
+                "set rex to a new animal with age 12.\nif rex is old, say \"old\".\n"
+                "set unit price to 3.\nadd 1 to unit price.\nsay unit price times 2.\n")
+        expected = "1 and 3\nold\n8\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_error_kinds(self):
+        text = ("try to fail with \"no\" as \"payment\", and if that fails, say the error kind.\n"
+                "try to fail with \"no\", and if that fails, say the error kind.\n"
+                "set xs to 1 and 2.\ntry to say item 5 of xs, and if that fails, say the error kind.\n"
+                "try to read the file \"/nowhere\" into t, and if that fails, say the error kind.\n"
+                "try to say \"x\" as a number, and if that fails, say the error kind.\n"
+                "set e to an empty table.\ntry to say e of \"k\" plus 1, and if that fails, say the error kind.\n")
+        expected = "payment\nfailure\nlist\nfile\nnumber\ntable\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_reserved_words_explained(self):
+        for text, part in (("set double to 5.\n", '"double" is a word the language already uses'),
+                           ("set a to 5.\n", '"a", "an" and "the" are left out')):
+            with self.assertRaises(EngError) as e:
+                engc.compile_source(text)
+            self.assertIn(part, e.exception.message)
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -714,6 +744,9 @@ BAD_PROGRAMS = [
     "say 19.999 dollars.\n",
     "say 5 dollars * 2 dollars.\n",
     "say 5 dollars mod 2.\n",
+    "set double to 5.\n",
+    "set a to 5.\n",
+    "a number is even if it plus.\n",
 ]
 
 

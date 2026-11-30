@@ -34,11 +34,11 @@ void pl_list_add(List *l, int64_t v) {
 
 static int64_t position(List *l, int64_t i) {
     if (i == -1) {
-        if (!l->len) pl_fail("There is no last item: the list is empty.");
+        if (!l->len) pl_fail_kind("list", "There is no last item: the list is empty.");
         return l->len - 1;
     }
     if (i < 1 || i > l->len)
-        pl_fail("There is no item %lld: the list has %lld item%s.", (long long)i, (long long)l->len,
+        pl_fail_kind("list", "There is no item %lld: the list has %lld item%s.", (long long)i, (long long)l->len,
                 l->len == 1 ? "" : "s");
     return i - 1;
 }
@@ -48,7 +48,7 @@ int64_t pl_list_get(List *l, int64_t i) { return l->items[position(l, i)]; }
 /* the compiled code checks item numbers itself and calls this when one is out of range */
 void pl_list_bad_index(List *l, int64_t i) {
     position(l, i);
-    pl_fail("There is no item %lld.", (long long)i);
+    pl_fail_kind("list", "There is no item %lld.", (long long)i);
 }
 void pl_list_set(List *l, int64_t i, int64_t v) { l->items[position(l, i)] = v; }
 
@@ -138,7 +138,7 @@ void pl_list_sort(List *l, const char *desc, int32_t descending) {
 }
 
 int64_t pl_list_best(List *l, List *keys, const char *key_desc, int32_t largest) {
-    if (!l->len) pl_fail("There is no %s item in an empty list.", largest ? "largest" : "smallest");
+    if (!l->len) pl_fail_kind("list", "There is no %s item in an empty list.", largest ? "largest" : "smallest");
     int64_t best = 0;
     for (int64_t i = 1; i < l->len; i++) {
         int c = pl_slot_compare(keys->items[i], keys->items[best], *key_desc);
@@ -167,7 +167,7 @@ List *pl_list_slice(List *l, int64_t a, int64_t b) {
 int64_t pl_random(int64_t lo, int64_t hi);
 
 int64_t pl_list_random(List *l) {
-    if (!l->len) pl_fail("I can't pick from an empty list.");
+    if (!l->len) pl_fail_kind("list", "I can't pick from an empty list.");
     return l->items[pl_random(0, l->len - 1)];
 }
 
@@ -193,14 +193,14 @@ double pl_list_sum_float(List *l) {
 }
 
 double pl_list_average(List *l, const char *desc) {
-    if (!l->len) pl_fail("There is no average of an empty list.");
+    if (!l->len) pl_fail_kind("list", "There is no average of an empty list.");
     double s = 0;
     for (int64_t i = 0; i < l->len; i++) s += as_double(l->items[i], *desc);
     return s / l->len;
 }
 
 int64_t pl_list_extreme(List *l, const char *desc, int32_t largest) {
-    if (!l->len) pl_fail("There is no %s item in an empty list.", largest ? "largest" : "smallest");
+    if (!l->len) pl_fail_kind("list", "There is no %s item in an empty list.", largest ? "largest" : "smallest");
     int64_t best = l->items[0];
     for (int64_t i = 1; i < l->len; i++) {
         int c = pl_slot_compare(l->items[i], best, *desc);

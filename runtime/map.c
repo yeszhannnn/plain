@@ -106,8 +106,8 @@ int64_t pl_map_value_at(Map *m, int64_t key) { return m->vals[find(m, key)]; }
 int64_t pl_map_get(Map *m, int64_t key, const char *what) {
     int64_t e = find(m, key);
     if (e < 0) {
-        if (m->text_keys) pl_fail("There is no %s of \"%s\".", what, nz((const char *)(intptr_t)key));
-        pl_fail("There is no %s of %lld.", what, (long long)key);
+        if (m->text_keys) pl_fail_kind("table", "There is no %s of \"%s\".", what, nz((const char *)(intptr_t)key));
+        pl_fail_kind("table", "There is no %s of %lld.", what, (long long)key);
     }
     return m->vals[e];
 }

@@ -368,7 +368,7 @@ int64_t pl_from_json(const char *text, const char *desc) {
     while (rest && (*rest == ' ' || *rest == '\n' || *rest == '\t' || *rest == '\r')) rest++;
     if (!root || (rest && *rest)) {
         jfree(root);
-        pl_fail("The text is not valid JSON.");
+        pl_fail_kind("json", "The text is not valid JSON.");
     }
     int64_t v = pl_json_read(root, desc);
     jfree(root);

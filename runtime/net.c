@@ -38,8 +38,8 @@ static char *request(const char *url, const char *body, const char *type) {
     curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
     curl_slist_free_all(h);
     curl_easy_cleanup(c);
-    if (rc != CURLE_OK) pl_fail("I couldn't reach %s.", url);
-    if (status >= 400) pl_fail("The request to %s failed with status %ld.", url, status);
+    if (rc != CURLE_OK) pl_fail_kind("network", "I couldn't reach %s.", url);
+    if (status >= 400) pl_fail_kind("network", "The request to %s failed with status %ld.", url, status);
     return buf_take(&resp);
 }
 
