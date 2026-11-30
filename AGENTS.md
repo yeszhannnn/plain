@@ -1,0 +1,303 @@
+# Writing Plain: a guide for AI agents
+
+Plain is a programming language written as plain English sentences. A program is a `.eng` file;
+it runs in an interpreter (`engc.py run`) or compiles to a native binary through LLVM
+(`plain build`, `engc.py build`). Both compilers read a sentence the same way and give the same
+messages.
+
+The one rule that matters most: **the compiler never guesses.** If a sentence can be read in two
+ways, it is an error that lists both readings. You fix it with brackets or by rewriting the
+sentence. So a program that compiles means exactly one thing, and you can check what that thing is.
+
+## How to work
+
+1. Write the program.
+2. Check it: `plain check program.eng --json`, `engc.py check program.eng --json`, or the
+   `plain_check` tool of the MCP server (`engc.py mcp`). The answer is one JSON line:
+   `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
+3. Fix the first problem and check again. Messages say what is wrong in plain words and often how
+   to write it instead.
+4. When it compiles, look at how each sentence was read: `plain explain program.eng`. Brackets show
+   what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
+   is not what you meant, change the sentence.
+5. Run it: `engc.py run program.eng` or `plain run program.eng`.
+
+MCP server: `python3 engc.py mcp` (stdio). Tools: `plain_check`, `plain_explain`, `plain_run`
+(with input, arguments and a time limit) and `plain_guide` (this file). An editor can use
+`python3 engc.py lsp` (Language Server Protocol): problems appear as you type, and hovering over a
+sentence shows how it was read.
+
+## Sentences
+
+- One sentence per line, ending with a period. A long sentence goes on the next line if the line
+  ends with a comma or with `and`, `or`, `with`, `of`, `to`, `by`.
+- Comments are lines that start with `Note:` or `#`.
+- Case does not matter outside quotes. Indentation does not matter.
+- `the`, `a`, `an` are dropped before reading, so they can't be names.
+- Text goes in quotes: `"Hello, world"`. Inside quotes: `\"`, `\\`, `\n`, `\t`.
+
+```plain
+Note: the first program.
+say "Hello, world".
+set name to "Ana".
+say "Hi" and then name and then "!".
+```
+
+`and then` glues parts with one space (none before `. , ! ? ; : )`).
+
+## Values and names
+
+```plain
+set age to 18.
+set price to 2.5.
+set ready to age is 18.
+set guests to "Ana", "Bob" and "Dana".
+set empty guests to an empty list.
+set unit price to 4.50 dollars.
+add 1 to age.
+add "Eve" to guests.
+say the number of items in guests.
+```
+
+- Types are never written: they come from use. A name holds one type forever; `set age to "x"`
+  after `set age to 18` is an error.
+- Whole numbers and decimals are different types. A whole number becomes a decimal where a decimal
+  is needed. `7 / 2` is 3; `7.0 / 2` is 3.5.
+- Names may have several words (`unit price`). A name can't be a word of the language: `double`,
+  `show`, `keep`, `joined`, `is`, `of`. The compiler says so; pick another name.
+- A name can't start with `item`, `items`, `first`, `last`, `file`, `new`, `every`, `each`.
+
+## Arithmetic and grouping
+
+Word operators of different strength need brackets; symbols follow school rules.
+
+```plain
+say (1 plus 2) times 3.
+say 1 + 2 * 3.
+say 10 minus 3 minus 2.
+say the square root of 16.
+say 7 mod 3.
+say 2 to the power of 10.
+say 3.14159 with 2 decimals.
+```
+
+`of` takes the nearest value: `the factorial of n minus 1` is `(the factorial of n) minus 1`.
+Write `the factorial of (n minus 1)` for the other reading. Endings like `rounded`,
+`in uppercase`, `joined with ", "` apply to everything before them.
+
+## Conditions and loops
+
+```plain
+set score to 72.
+if score is more than 50, say "well done".
+otherwise say "try again".
+
+if score is at least 90
+  say "excellent".
+otherwise, if score is at least 50
+  say "good".
+otherwise
+  say "keep going".
+that's all.
+
+for every n from 1 to 5, say n squared.
+for every guest in ("Ana" and "Bob"), say "Welcome," and then guest.
+set n to 27.
+while n is more than 1
+  if n mod 2 is 0, set n to n divided by 2.
+  otherwise set n to (3 times n) plus 1.
+that's all.
+repeat 3 times: say "hi"
+```
+
+Comparisons: `is`, `is not`, `is more than`, `is less than`, `is at least`, `is at most`,
+`contains`, `starts with`. Join conditions with `and`, `or`, `not` (`and` binds tighter).
+A group (`if`, `while`, `for every`, `repeat`, `to …`) without a comma is closed by `that's all`.
+`stop the loop` and `skip to the next one` work inside loops.
+
+## Lists and tables
+
+```plain
+set scores to 72, 45, 90 and 38.
+sort scores from highest to lowest.
+say item 1 of scores.
+say the sum of scores and then the average of scores.
+set passed to every s in scores where s is at least 50.
+set doubled to s times 2 for every s in scores.
+say the largest of scores.
+
+the price of "coffee" is 900.
+set the price of "tea" to 600.
+for every drink in the price, say drink and then the price of drink.
+if the price of "juice" is unknown, say "no juice".
+```
+
+A list inside a condition or as a function's value goes in brackets: `the sum of (1, 2 and 3)`.
+Lists start at item 1.
+
+## Your own commands and functions
+
+```plain
+to greet someone, say "Hi," and then someone.
+greet "Ana".
+
+to find the area of a width and a height, give back the width times the height.
+say the area of 3 and 4.
+
+to find the factorial of a number
+  if the number is at most 1, give back 1.
+  give back the number times the factorial of (the number minus 1).
+that's all.
+say the factorial of 10.
+
+a number is even if it mod 2 is 0.
+say every n in (1, 2, 3 and 4) where n is even.
+```
+
+- The parameters are the words after `a`, `an`, `some`, and `someone`/`something`. The other words
+  are the fixed part of the phrase; a call is the same phrase with values.
+- `to find …` gives back a value with `give back`. A function whose body does not need a certain
+  type is generic: each use gets its own copy.
+- The first word of a definition must be your own word (`to show …` is not allowed: `show` prints).
+
+## Kinds of things
+
+```plain
+an animal has a name and an age (number).
+a dog is a kind of animal that has a breed.
+a cat is a kind of animal.
+
+to describe an animal, say the name of the animal and then "is an animal.".
+to describe a dog, say the name of the dog and then "is a" and then the breed of the dog.
+
+set pets to (a new dog with name "Rex" and breed "beagle") and (a new cat with name "Tom").
+for every pet in pets, describe pet.
+set rex to item 1 of pets.
+if rex is a dog, say the breed of (rex as a dog).
+```
+
+Field types come from use; write them in brackets when a field is only read (from JSON, for
+example): `number`, `decimal`, `text`, `yes/no`, a kind's name, `a list of …`, `a table of …`.
+Versions of one command for different kinds run by the real kind of the thing.
+
+## Functions as values
+
+```plain
+set doubler to a function that turns x into x times 2.
+set adder to a function that takes x and y and gives back x plus y.
+say doubler applied to 21.
+say adder applied to 2 and 3.
+say (a function that turns x into x plus 1) applied to 3.
+```
+
+The body runs to the end of the sentence or the closing bracket. Names from outside are copied
+when the function is made.
+
+## Errors
+
+```plain
+try to say 10 divided by 0, and if that fails, say "failed:" and then the error.
+
+try the following.
+  fail with "Card declined" as "payment".
+if something goes wrong
+  say the error kind and then ":" and then the error.
+that's all.
+```
+
+`the error kind` is `math`, `list`, `table`, `file`, `network`, `json`, `number`, `money`,
+`python`, `database`, … or your own kind from `fail with … as "…"`.
+
+## Money
+
+```plain
+set price to 1999 tenge.
+set tax to (price * 0.15) rounded.
+say price + tax.
+say (19.99 dollars / 3) rounded down.
+```
+
+Money is exact. Anything that could give part of a cent must be `rounded`, `rounded up` or
+`rounded down` before it is kept, printed or compared; the compiler enforces it. Different
+currencies never mix.
+
+## Work at the same time
+
+```plain
+to find the steps of a start
+  set n to start.
+  set count to 0.
+  while n is more than 1
+    if n mod 2 is 0, set n to n divided by 2.
+    otherwise set n to (3 times n) plus 1.
+    add 1 to count.
+  that's all.
+  give back count.
+that's all.
+set starts to 27, 97 and 871.
+say the steps of s for every s in starts, at the same time.
+```
+
+Each item is worked out in its own thread; results keep their order. The compiler checks the work
+changes nothing outside itself (no printing, no changing shared names), so the result is always
+the same as one at a time.
+
+## Files, JSON, the network
+
+```plain
+write "first line" to the file "out.txt".
+add "next line" to the file "out.txt".
+for every line in the lines of the file "out.txt", say line.
+delete the file "out.txt".
+
+a book has a title and a year (number).
+set dune to a new book with title "Dune" and year 1965.
+set data to dune as json.
+set copy to data as a book.
+say the title of copy.
+```
+
+`fetch "https://…" into page.` reads a page; `send x to "https://…"` posts JSON.
+
+## Sites and databases
+
+```plain
+when someone opens "/"
+  reply "<h1>Notes</h1>".
+that's all.
+
+when someone posts to "/add"
+  run the query "insert into notes (text) values (?)" on "notes.db" with the form field "text".
+  go to "/".
+that's all.
+```
+
+Values reach SQL only through `?` and `with …`. `rows as a list of notes` reads the result into
+your kind. `x as html` escapes text; `the file "page.html" filled with values` fills `{{name}}`.
+
+## C and Python
+
+```plain
+set cube root to the C function "cbrt" from "m" taking a decimal and giving back a decimal.
+say cube root applied to 27.0.
+set median to the Python function "statistics.median" taking a list of decimals and giving back a decimal.
+say median applied to (3.0, 1.0 and 7.0).
+```
+
+C takes and gives back numbers, decimals, text and yes/no. Python values travel as JSON; the
+answer is checked against the declared type.
+
+## Common mistakes
+
+| You wrote | The problem | Write instead |
+|---|---|---|
+| `say 1 plus 2 times 3.` | two readings | `say 1 plus (2 times 3).` |
+| `set double to 5.` | `double` is a word of the language | another name: `set factor to 5.` |
+| `set a to 5.` | `a` is dropped before reading | a real word: `set amount to 5.` |
+| `say the sum of 1, 2 and 3.` | the list is read as several values | `say the sum of (1, 2 and 3).` |
+| `set p to 10 dollars * 0.15.` | money must be rounded | `set p to (10 dollars * 0.15) rounded.` |
+| `say f applied to x plus 1.` | compiles, but means `(f applied to x) plus 1` | `say f applied to (x plus 1).` |
+| `set n to 3 times n plus 1.` | two readings | `set n to (3 times n) plus 1.` |
+| `for every x in xs at the same time, say x.` | parallel work can't print | compute the values in parallel, then print |
+
+The full reference is `SPEC.md`; every synonym is in `lexicon.json`.

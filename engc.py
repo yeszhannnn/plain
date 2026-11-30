@@ -6,6 +6,10 @@ Usage:
     engc.py build FILE [-o OUT]       compile to a native executable (LLVM + clang)
     engc.py ir    FILE                print the LLVM IR       (alias: --emit-llvm)
     engc.py core  FILE                print the Core IR       (alias: --dump-core)
+    engc.py explain FILE              show how each sentence was read, with brackets
+    engc.py check FILE [--json]       only check the program
+    engc.py mcp                       serve the tools to AI agents (Model Context Protocol, stdio)
+    engc.py lsp                       serve editors (Language Server Protocol, stdio)
 
 Telegram bots (programs with "when someone sends ...") read the token from the
 TELEGRAM_BOT_TOKEN environment variable.
@@ -19,7 +23,7 @@ sys.path.insert(0, HERE)
 
 from plainc import interpreter  # noqa: E402
 from plainc.core import dump_program, is_bot  # noqa: E402
-from plainc.errors import EngError  # noqa: E402
+from plainc.errors import AmbiguityError, EngError  # noqa: E402
 from plainc.parser import parse_program  # noqa: E402
 from plainc.types import check  # noqa: E402
 
@@ -60,17 +64,52 @@ def build(program, output):
 ALIASES = {"--emit-llvm": "ir", "--dump-core": "core"}
 
 
+def check_report(path, error=None):
+    """The result of checking, as one line of JSON (compiler-rs prints the same)."""
+    import json
+    name = os.path.basename(path)
+    if error is None:
+        return json.dumps({"ok": True, "file": name}, ensure_ascii=False)
+    return json.dumps({"ok": False, "file": os.path.basename(error.file or path), "line": error.line or 0,
+                       "message": error.message, "ambiguous": isinstance(error, AmbiguityError)}, ensure_ascii=False)
+
+
 def main(argv):
+    as_json = "--json" in argv
+    argv = [a for a in argv if a != "--json"]
+    if argv[:1] == ["mcp"]:
+        from plainc import mcp
+        mcp.serve()
+        return 0
+    if argv[:1] == ["lsp"]:
+        from plainc import lsp
+        lsp.serve()
+        return 0
     if len(argv) < 2:
         print(__doc__.strip())
         return 2
     cmd, path = ALIASES.get(argv[0], argv[0]), argv[1]
+    if cmd == "check" and as_json:
+        try:
+            compile_file(path)
+            print(check_report(path))
+            return 0
+        except EngError as e:
+            print(check_report(path, e))
+        except FileNotFoundError:
+            print(check_report(path, EngError(f"I can't find the file {path}.", 0, path)))
+        return 1
     try:
         program = compile_file(path)
         if cmd == "run":
             run(program, argv[2:])
         elif cmd == "core":
             print(dump_program(program.prog))
+        elif cmd == "check":
+            print(f"{os.path.basename(path)}: no problems found.")
+        elif cmd == "explain":
+            from plainc.explain import explain
+            print(explain(program.prog, program.types, program.file))
         elif cmd == "ir":
             print(emit_llvm(program), end="")
         elif cmd == "build":

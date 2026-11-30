@@ -1,6 +1,7 @@
 //! plain: compiler for Plain, a programming language written as plain English.
 
 mod core;
+mod explain;
 mod llvm;
 mod parser;
 mod pyfmt;
@@ -17,9 +18,10 @@ const USAGE: &str = "plain: compiler for Plain, a programming language written a
 Usage:
     plain run   FILE [ARGS...]      build the program and run it right away
     plain build FILE [-o OUT]       compile to a native executable (LLVM + clang)
-    plain check FILE                only check the program, build nothing
+    plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
+    plain explain FILE              show how each sentence was read, with brackets
 
 Telegram bots (programs with \"when someone sends ...\") read the token from the
 TELEGRAM_BOT_TOKEN environment variable.";
@@ -39,7 +41,9 @@ fn compile(path: &str) -> Result<Program, EngError> {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let all: Vec<String> = std::env::args().skip(1).collect();
+    let as_json = all.iter().any(|a| a == "--json");
+    let args: Vec<String> = all.into_iter().filter(|a| a != "--json").collect();
     if args.len() < 2 {
         println!("{}", USAGE);
         exit(2);
@@ -58,14 +62,35 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "check", "ir", "core"].contains(&cmd) {
+    if !["run", "build", "check", "ir", "core", "explain"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
+    }
+    if cmd == "check" && as_json {
+        let name = pyfmt::basename(path);
+        match compile(path) {
+            Ok(_) => {
+                println!("{{\"ok\": true, \"file\": {}}}", pyfmt::json_str(&name));
+                exit(0)
+            }
+            Err(e) => {
+                let file = if e.file.is_empty() { name } else { pyfmt::basename(&e.file) };
+                println!(
+                    "{{\"ok\": false, \"file\": {}, \"line\": {}, \"message\": {}, \"ambiguous\": {}}}",
+                    pyfmt::json_str(&file),
+                    e.line,
+                    pyfmt::json_str(&e.message),
+                    e.ambiguity
+                );
+                exit(1)
+            }
+        }
     }
     let program = compile(path).unwrap_or_else(|e| report(e));
     match cmd {
         "check" => println!("{}: no problems found.", pyfmt::basename(path)),
         "core" => println!("{}", core::dump_program(&program.prog)),
+        "explain" => println!("{}", explain::explain(&program.prog, &program.types, &program.file)),
         "ir" => print!("{}", llvm::emit(&program.prog, &program.types, &program.file).unwrap_or_else(|e| report(e))),
         "build" => {
             let out = match args.iter().position(|a| a == "-o") {

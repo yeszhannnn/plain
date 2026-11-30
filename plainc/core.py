@@ -185,7 +185,8 @@ def spec_words(spec):
 def spec_phrase(spec):
     """The type in words, as one value: a number, text, a book, a list of decimals."""
     if spec[0] in ("list", "table"):
-        return spec_words(spec)
+        inner = spec[1][1].name + "s" if spec[1][0] == "kind" else spec_words(spec[1])
+        return f"a {spec[0]} of {inner}"
     if spec[0] == "kind":
         return ("an " if spec[1].name[0] in "aeiou" else "a ") + spec[1].name
     if spec[0] == "money":
@@ -540,6 +541,68 @@ CMP_WORDS = {">": "is more than", "<": "is less than", ">=": "is at least", "<="
              "!=": "is not", "==": "is", "~=": "is", "contains": "contains", "starts": "starts with"}
 
 
+# How builtins are written: "{0} rounded", "the square root of {0}" (compiler-rs has the same table).
+BUILTIN_FORMS = {
+    "squared": "{0} squared",
+    "round": "{0} rounded",
+    "round_up": "{0} rounded up",
+    "round_down": "{0} rounded down",
+    "upper": "{0} in uppercase",
+    "lower": "{0} in lowercase",
+    "trim": "{0} trimmed",
+    "to_int": "{0} as a number",
+    "to_float": "{0} as a decimal",
+    "to_text": "{0} as text",
+    "to_json": "{0} as json",
+    "html": "{0} as html",
+    "fill": "{0} filled with {1}",
+    "join": "{0} joined with {1}",
+    "split": "{0} split by {1}",
+    "replace": "{0} with {1} replaced by {2}",
+    "repeat_text": "{0} repeated {1} times",
+    "pad": "{0} padded to {1}",
+    "pad_left": "{0} padded on the left to {1}",
+    "decimals": "{0} with {1} decimals",
+    "position": "the position of {0} in {1}",
+    "length": "the length of {0}",
+    "sum": "the sum of {0}",
+    "average": "the average of {0}",
+    "largest": "the largest of {0}",
+    "smallest": "the smallest of {0}",
+    "sqrt": "the square root of {0}",
+    "abs": "the absolute value of {0}",
+    "words": "the words of {0}",
+    "lines": "the lines of {0}",
+    "letters": "the letters of {0}",
+    "sin": "the sine of {0}",
+    "cos": "the cosine of {0}",
+    "tan": "the tangent of {0}",
+    "log": "the logarithm of {0}",
+    "code": "the code of {0}",
+    "char": "the letter with code {0}",
+    "env": "the environment variable {0}",
+    "form_value": "the form field {0}",
+    "now": "the current time",
+    "timestamp": "the current timestamp",
+    "millis": "the current time in milliseconds",
+    "exit_code": "the exit code",
+    "request_path": "the request path",
+    "arguments": "the arguments",
+    "error_kind": "the error kind",
+    "file_text": "the file {0}",
+    "file_exists": "the file {0} exists",
+    "is_number": "{0} is a number",
+    "known": "{0} of {1} is known",
+    "fetch": "the page at {0}",
+    "post": "{0} sent to {1}",
+    "redirect": "go to {0}",
+    "run": "run {0}",
+    "run_output": "the output of running {0}",
+    "random_float": "a random decimal from {0} to {1}",
+    "kind_name": "the kind name of {0}",
+}
+
+
 def english(e, top=True):
     if isinstance(e, Num):
         return str(e.value)
@@ -571,9 +634,18 @@ def english(e, top=True):
     if isinstance(e, RandomItem):
         return f"one of {english(e.items)}"
     if isinstance(e, Concat):
-        return " and then ".join(english(x) for x in e.parts)
+        s = " and then ".join(english(x) for x in e.parts)
+        return s if top else f"({s})"
     if isinstance(e, ListLit):
-        return ", ".join(english(x) for x in e.items)
+        s = ", ".join(english(x, len(e.items) < 2) for x in e.items)
+        return s if top or len(e.items) < 2 else f"({s})"
+    if isinstance(e, EmptyMap):
+        return "an empty table"
+    if isinstance(e, IsNum):
+        return "the message is a number"
+    if isinstance(e, FromJson):
+        s = f"{english(e.expr, False)} as {spec_phrase(e.spec)}"
+        return s if top else f"({s})"
     if isinstance(e, Index):
         return f"the last item of {english(e.container)}" if e.index is None else \
             f"item {english(e.index)} of {english(e.container)}"
@@ -592,11 +664,26 @@ def english(e, top=True):
         s = " ".join(out)
         return s if top else f"({s})"
     if isinstance(e, Builtin):
-        return f"{e.name.replace('_', ' ')} of {', '.join(english(a, False) for a in e.args)}"
+        if e.name == "db_query" and len(e.args) >= 2:
+            s = f"the query {english(e.args[1], False)} on {english(e.args[0], False)}"
+            if len(e.args) > 2:
+                s += " with " + ", ".join(english(a, False) for a in e.args[2:])
+            return s if top else f"({s})"
+        form = BUILTIN_FORMS.get(e.name)
+        if form is not None and form.count("{") == len(e.args):
+            s = form.format(*[english(a, False) for a in e.args])
+            return s if top or not e.args else f"({s})"
+        if len(e.args) == 1:
+            return f"{e.name.replace('_', ' ')} of {english(e.args[0], False)}"
+        return f"{e.name.replace('_', ' ')} of ({', '.join(english(a) for a in e.args)})"
     if isinstance(e, Field):
         return f"the {e.display or e.field} of {english(e.obj, False)}"
     if isinstance(e, New):
-        return f"a new {e.kind.display}"
+        if not e.inits:
+            return f"a new {e.kind.display}"
+        given = [f"{e.kind.field_display.get(k, k)} {english(v, False)}" for k, v in e.inits]
+        s = f"a new {e.kind.display} with " + (", ".join(given[:-1]) + " and " + given[-1] if len(given) > 1 else given[0])
+        return s if top else f"({s})"
     if isinstance(e, Nothing):
         return "nothing"
     if isinstance(e, ErrorText):
@@ -605,10 +692,12 @@ def english(e, top=True):
         base = f"every {english(e.var)} in {english(e.items)}"
         if e.expr is not None:
             base = f"{english(e.expr)} for {base}"
-        return base + (f" where {english(e.cond)}" if e.cond is not None else "")
+        s = base + (f" where {english(e.cond)}" if e.cond is not None else "")
+        return s if top else f"({s})"
     if isinstance(e, BestBy):
+        key = english(e.key)
         return f"the {english(e.var)} in {english(e.items)} with the {'largest' if e.largest else 'smallest'} " \
-               f"{english(e.key)}"
+               f"{key[4:] if key.startswith('the ') else key}"
     if isinstance(e, IsKind):
         return f"{english(e.expr)} is a {e.kind.name}"
     if isinstance(e, ToMoney):

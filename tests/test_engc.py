@@ -791,6 +791,107 @@ class Speed(unittest.TestCase):
         self.assertEqual(a[1], "prog.eng, line 2:\nThere is no item 3: the list has 2 items.\n")
 
 
+def frame(msg):
+    import json
+    body = json.dumps(msg).encode()
+    return f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+
+
+class Tools(unittest.TestCase):
+    """explain, check --json, the MCP server, the language server and the guide for AI agents."""
+
+    def test_guide_examples(self):
+        import re
+        with open(os.path.join(ROOT, "AGENTS.md"), encoding="utf-8") as f:
+            blocks = re.findall(r"```plain\n(.*?)```", f.read(), re.S)
+        self.assertGreater(len(blocks), 10)
+        for k, text in enumerate(blocks):
+            with self.subTest(block=k, text=text[:60]):
+                engc.compile_source(text)
+                if "when someone" not in text:
+                    out, err, code = interpreted(text, cwd=BUILD, file=f"guide{k}.eng")
+                    self.assertEqual((err, code), ("", 0))
+
+    def test_explain_shows_grouping(self):
+        path = os.path.join(BUILD, "explain.eng")
+        with open(path, "w") as f:
+            f.write("set price to 1999 tenge.\nsay price * 3 and then (price * 0.15) rounded.\n"
+                    "for every n in (1, 2 and 3)\n  if n is 2, say n.\nthat's all.\n")
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "explain", path], capture_output=True,
+                           text=True)
+        self.assertEqual(p.stdout, "   1 | set price to 1999 tenge.\n"
+                                   "   2 | say (price times 3) and then ((price times 0.15) rounded).\n"
+                                   "   3 | for every n in 1, 2, 3:\n   4 |   if n is 2:\n   4 |     say n.\n")
+
+    def test_check_json(self):
+        import json
+        path = os.path.join(BUILD, "checkme.eng")
+        for text, expected in (("say 1.\n", {"ok": True, "file": "checkme.eng"}),
+                               ("say 1 plus 2 times 3.\n", {"ok": False, "file": "checkme.eng", "line": 1,
+                                                            "ambiguous": True})):
+            with open(path, "w") as f:
+                f.write(text)
+            p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "check", path, "--json"],
+                               capture_output=True, text=True)
+            got = json.loads(p.stdout)
+            got.pop("message", None)
+            self.assertEqual(got, expected)
+            self.assertEqual(p.returncode, 0 if expected["ok"] else 1)
+
+    def test_mcp_session(self):
+        import json
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "plain_check", "arguments": {"source": "say 1 plus 2 times 3.\n"}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                 "params": {"name": "plain_run", "arguments": {"source": "ask \"name?\" and remember the answer as "
+                                                                         "name.\nsay \"hi\" and then name.\n",
+                                                               "input": "Ana\n"}}},
+                {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                 "params": {"name": "plain_run", "arguments": {"source": "while 1 is 1, say 1.\n", "seconds": 1}}}]
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "mcp"],
+                           input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True,
+                           timeout=120)
+        replies = {r["id"]: r["result"] for r in map(json.loads, p.stdout.splitlines())}
+        self.assertEqual(sorted(replies), [1, 2, 3, 4, 5])
+        self.assertEqual(replies[1]["serverInfo"]["name"], "plain")
+        self.assertEqual([t["name"] for t in replies[2]["tools"]],
+                         ["plain_check", "plain_explain", "plain_run", "plain_guide"])
+        self.assertTrue(replies[3]["isError"])
+        self.assertIn("2) say (1 plus 2) times 3", replies[3]["content"][0]["text"])
+        self.assertIn("name? hi Ana", replies[4]["content"][0]["text"])
+        self.assertIn("stopped after 1 seconds", replies[5]["content"][0]["text"])
+
+    def test_language_server(self):
+        import json
+        uri = "file://" + os.path.join(BUILD, "lsp.eng")
+        msgs = [{"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}},
+                {"jsonrpc": "2.0", "method": "textDocument/didOpen",
+                 "params": {"textDocument": {"uri": uri, "text": "set x to 5.\nsay x plus 1 times 2.\n"}}},
+                {"jsonrpc": "2.0", "method": "textDocument/didChange",
+                 "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": "set x to 5.\nsay x plus (1 times 2).\n"}]}},
+                {"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
+                 "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 0}}},
+                {"jsonrpc": "2.0", "id": 3, "method": "shutdown"}, {"jsonrpc": "2.0", "method": "exit"}]
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "lsp"],
+                           input=b"".join(frame(m) for m in msgs), capture_output=True, timeout=120)
+        out, got = p.stdout, []
+        while out:
+            head, _, rest = out.partition(b"\r\n\r\n")
+            n = int(head.split(b":")[1])
+            got.append(json.loads(rest[:n]))
+            out = rest[n:]
+        diags = [m["params"]["diagnostics"] for m in got if m.get("method") == "textDocument/publishDiagnostics"]
+        self.assertEqual(len(diags), 2)
+        self.assertEqual(diags[0][0]["range"]["start"]["line"], 1)
+        self.assertIn("2 different things", diags[0][0]["message"])
+        self.assertEqual(diags[1], [])
+        hover = next(m for m in got if m.get("id") == 2)["result"]["contents"]["value"]
+        self.assertIn("say x plus (1 times 2).", hover)
+
+
 BRIDGE_ERRORS = [
     'set f to the C function "strlen" taking a list of numbers and giving back a number.\n',
     'set f to the Python function "math.gcd" taking a colour and giving back a number.\n',
@@ -897,7 +998,7 @@ class RustCompiler(unittest.TestCase):
                        glob.glob(os.path.join(ROOT, "bench", "*.eng")))
         self.assertGreater(len(paths), 30)
         for path in paths:
-            for cmd in ("core", "ir"):
+            for cmd in ("core", "ir", "explain"):
                 with self.subTest(program=os.path.relpath(path, ROOT), cmd=cmd):
                     a, b = self.both(cmd, os.path.basename(path), os.path.dirname(path))
                     self.assertEqual(a, b)
@@ -911,6 +1012,10 @@ class RustCompiler(unittest.TestCase):
                 a, b = self.both("core", path, BUILD)
                 self.assertEqual(a, b)
                 self.assertEqual(b[2], 1)
+                a = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "check", path, "--json"],
+                                   capture_output=True, text=True)
+                b = subprocess.run([PLAIN_RS, "check", path, "--json"], capture_output=True, text=True)
+                self.assertEqual((a.stdout, a.returncode), (b.stdout, b.returncode))
 
     def test_examples_run(self):
         for expected_path in sorted(glob.glob(os.path.join(EX, "*.expected")) + glob.glob(os.path.join(EX, "*", "*.expected"))):

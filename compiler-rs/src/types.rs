@@ -2511,6 +2511,11 @@ pub struct Types {
 }
 
 impl Types {
+    /// A type in words, as in messages: "a whole number", "a list of texts".
+    pub fn words(&self, t: &Ty) -> String {
+        self.c.words(t, false)
+    }
+
     pub fn of(&self, e: &Expr) -> Ty {
         self.c.deep(&self.c.ty(e))
     }

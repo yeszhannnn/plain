@@ -55,7 +55,14 @@ pub fn spec_words(spec: &Spec) -> String {
 /// The type in words, as one value: a number, text, a book, a list of decimals.
 pub fn spec_phrase(spec: &Spec) -> String {
     match spec {
-        Spec::List(_) | Spec::Table(_) => spec_words(spec),
+        Spec::List(inner) | Spec::Table(inner) => format!(
+            "a {} of {}",
+            if matches!(spec, Spec::List(_)) { "list" } else { "table" },
+            match &**inner {
+                Spec::Kind(k) => format!("{}s", k.name),
+                s => spec_words(s),
+            }
+        ),
         Spec::Kind(k) => format!("{} {}", if k.name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }, k.name),
         Spec::Money(c) => format!("money in {}", c),
         Spec::Int => "a whole number".into(),
@@ -505,6 +512,67 @@ pub fn cmp_words(op: &str) -> &'static str {
     }
 }
 
+/// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
+const BUILTIN_FORMS: [(&str, &str); 57] = [
+    ("squared", "{0} squared"),
+    ("round", "{0} rounded"),
+    ("round_up", "{0} rounded up"),
+    ("round_down", "{0} rounded down"),
+    ("upper", "{0} in uppercase"),
+    ("lower", "{0} in lowercase"),
+    ("trim", "{0} trimmed"),
+    ("to_int", "{0} as a number"),
+    ("to_float", "{0} as a decimal"),
+    ("to_text", "{0} as text"),
+    ("to_json", "{0} as json"),
+    ("html", "{0} as html"),
+    ("fill", "{0} filled with {1}"),
+    ("join", "{0} joined with {1}"),
+    ("split", "{0} split by {1}"),
+    ("replace", "{0} with {1} replaced by {2}"),
+    ("repeat_text", "{0} repeated {1} times"),
+    ("pad", "{0} padded to {1}"),
+    ("pad_left", "{0} padded on the left to {1}"),
+    ("decimals", "{0} with {1} decimals"),
+    ("position", "the position of {0} in {1}"),
+    ("length", "the length of {0}"),
+    ("sum", "the sum of {0}"),
+    ("average", "the average of {0}"),
+    ("largest", "the largest of {0}"),
+    ("smallest", "the smallest of {0}"),
+    ("sqrt", "the square root of {0}"),
+    ("abs", "the absolute value of {0}"),
+    ("words", "the words of {0}"),
+    ("lines", "the lines of {0}"),
+    ("letters", "the letters of {0}"),
+    ("sin", "the sine of {0}"),
+    ("cos", "the cosine of {0}"),
+    ("tan", "the tangent of {0}"),
+    ("log", "the logarithm of {0}"),
+    ("code", "the code of {0}"),
+    ("char", "the letter with code {0}"),
+    ("env", "the environment variable {0}"),
+    ("form_value", "the form field {0}"),
+    ("now", "the current time"),
+    ("timestamp", "the current timestamp"),
+    ("millis", "the current time in milliseconds"),
+    ("exit_code", "the exit code"),
+    ("request_path", "the request path"),
+    ("arguments", "the arguments"),
+    ("error_kind", "the error kind"),
+    ("file_text", "the file {0}"),
+    ("file_exists", "the file {0} exists"),
+    ("is_number", "{0} is a number"),
+    ("known", "{0} of {1} is known"),
+    ("fetch", "the page at {0}"),
+    ("post", "{0} sent to {1}"),
+    ("redirect", "go to {0}"),
+    ("run", "run {0}"),
+    ("run_output", "the output of running {0}"),
+    ("random_float", "a random decimal from {0} to {1}"),
+    ("kind_name", "the kind name of {0}"),
+];
+
 pub fn english(e: &Expr, top: bool) -> String {
     let wrap = |s: String| if top { s } else { format!("({})", s) };
     match &e.k {
@@ -527,8 +595,14 @@ pub fn english(e: &Expr, top: bool) -> String {
         Ex::Random(a, b) => format!("a random number from {} to {}", english(a, true), english(b, true)),
         Ex::OneOf(xs) => format!("one of {}", xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(", ")),
         Ex::RandomItem(x) => format!("one of {}", english(x, true)),
-        Ex::Concat(xs) => xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(" and then "),
-        Ex::ListLit(xs) => xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(", "),
+        Ex::Concat(xs) => wrap(xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(" and then ")),
+        Ex::ListLit(xs) => {
+            let s = xs.iter().map(|x| english(x, xs.len() < 2)).collect::<Vec<_>>().join(", ");
+            if top || xs.len() < 2 { s } else { format!("({})", s) }
+        }
+        Ex::EmptyMap => "an empty table".into(),
+        Ex::IsNum => "the message is a number".into(),
+        Ex::FromJson(x, spec, _) => wrap(format!("{} as {}", english(x, false), spec_phrase(spec))),
         Ex::Index { container, index, .. } => match index {
             None => format!("the last item of {}", english(container, true)),
             Some(i) => format!("item {} of {}", english(i, true), english(container, true)),
@@ -550,15 +624,54 @@ pub fn english(e: &Expr, top: bool) -> String {
             }
             wrap(out.join(" "))
         }
-        Ex::Builtin(n, xs) => format!(
-            "{} of {}",
-            n.replace('_', " "),
-            xs.iter().map(|a| english(a, false)).collect::<Vec<_>>().join(", ")
-        ),
+        Ex::Builtin(n, xs) if n == "db_query" && xs.len() >= 2 => {
+            let mut s = format!("the query {} on {}", english(&xs[1], false), english(&xs[0], false));
+            if xs.len() > 2 {
+                s += &format!(" with {}", xs[2..].iter().map(|a| english(a, false)).collect::<Vec<_>>().join(", "));
+            }
+            wrap(s)
+        }
+        Ex::Builtin(n, xs)
+            if BUILTIN_FORMS.iter().any(|(name, form)| name == n && form.matches('{').count() == xs.len()) =>
+        {
+            let form = BUILTIN_FORMS.iter().find(|(name, _)| name == n).unwrap().1;
+            let args: Vec<String> = xs.iter().map(|a| english(a, false)).collect();
+            let mut s = String::new();
+            let mut rest = form;
+            while let Some(open) = rest.find('{') {
+                s.push_str(&rest[..open]);
+                let close = open + rest[open..].find('}').unwrap();
+                s.push_str(&args[rest[open + 1..close].parse::<usize>().unwrap()]);
+                rest = &rest[close + 1..];
+            }
+            s.push_str(rest);
+            if top || xs.is_empty() { s } else { format!("({})", s) }
+        }
+        Ex::Builtin(n, xs) => {
+            if xs.len() == 1 {
+                format!("{} of {}", n.replace('_', " "), english(&xs[0], false))
+            } else {
+                format!("{} of ({})", n.replace('_', " "), xs.iter().map(|a| english(a, true)).collect::<Vec<_>>().join(", "))
+            }
+        }
         Ex::Field { obj, field, display, .. } => {
             format!("the {} of {}", if display.is_empty() { field } else { display }, english(obj, false))
         }
-        Ex::New(k, _) => format!("a new {}", k.display),
+        Ex::New(k, inits) => {
+            if inits.is_empty() {
+                return format!("a new {}", k.display);
+            }
+            let given: Vec<String> = inits
+                .iter()
+                .map(|(f, v)| format!("{} {}", k.field_display.get(f).cloned().unwrap_or_else(|| f.clone()), english(v, false)))
+                .collect();
+            let list = if given.len() > 1 {
+                format!("{} and {}", given[..given.len() - 1].join(", "), given[given.len() - 1])
+            } else {
+                given[0].clone()
+            };
+            wrap(format!("a new {} with {}", k.display, list))
+        }
         Ex::Nothing => "nothing".into(),
         Ex::ErrorText => "the error".into(),
         Ex::Comprehension { var, items, expr, cond } => {
@@ -569,14 +682,17 @@ pub fn english(e: &Expr, top: bool) -> String {
             if let Some(c) = cond {
                 base = format!("{} where {}", base, english(c, true));
             }
-            base
+            wrap(base)
         }
         Ex::BestBy { var, items, key, largest } => format!(
             "the {} in {} with the {} {}",
             english(var, true),
             english(items, true),
             if *largest { "largest" } else { "smallest" },
-            english(key, true)
+            {
+                let k = english(key, true);
+                k.strip_prefix("the ").map(|s| s.to_string()).unwrap_or(k)
+            }
         ),
         Ex::IsKind(x, k) => format!("{} is a {}", english(x, true), k.name),
         Ex::ToMoney { expr, name, .. } => format!("{} {}", english(expr, false), name),
