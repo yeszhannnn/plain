@@ -36,6 +36,7 @@ pub enum Spec {
     Kind(Kind),
     List(Box<Spec>),
     Table(Box<Spec>),
+    Money(String),
 }
 
 pub fn spec_words(spec: &Spec) -> String {
@@ -43,6 +44,7 @@ pub fn spec_words(spec: &Spec) -> String {
         Spec::List(s) => format!("a list of {}", spec_words(s)),
         Spec::Table(s) => format!("a table of {}", spec_words(s)),
         Spec::Kind(k) => k.name.clone(),
+        Spec::Money(c) => format!("money in {}", c),
         Spec::Int => "numbers".into(),
         Spec::Float => "decimals".into(),
         Spec::Text => "texts".into(),

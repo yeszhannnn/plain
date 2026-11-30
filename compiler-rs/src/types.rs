@@ -721,7 +721,7 @@ impl Checker {
         if let Some(f) = &self.func {
             self.direct_bot.insert(f.name.clone());
         } else if !self.in_handler {
-            return self.fail(format!("\"{}\" only exists inside a \"when someone sends ...\" rule.", what));
+            return self.fail(format!("\"{}\" only exists inside a rule: \"when someone sends ...\" or \"when someone opens ...\".", what));
         }
         Ok(())
     }
@@ -749,7 +749,7 @@ impl Checker {
                     if let Some(f) = &self.func {
                         self.direct_bot.insert(f.name.clone());
                     } else if !self.in_handler {
-                        return self.fail(format!("\"{}\" only exists inside a \"when someone sends ...\" rule.", v.display));
+                        return self.fail(format!("\"{}\" only exists inside a rule: \"when someone sends ...\" or \"when someone opens ...\".", v.display));
                     }
                 }
                 Ok(self.var_type(v))
@@ -1157,6 +1157,7 @@ impl Checker {
             Spec::List(s) => list_t(self.from_spec(s)),
             Spec::Table(s) => map_t(text_t(), self.from_spec(s)),
             Spec::Kind(k) => kind_con(k),
+            Spec::Money(c) => money_t(c),
             Spec::Int => int(),
             Spec::Float => float(),
             Spec::Text => text_t(),
@@ -1749,6 +1750,50 @@ impl Checker {
                 Ok(boolean())
             }
             "kind_name" | "error_kind" => Ok(text_t()),
+            "web_is" => Ok(boolean()),
+            "form_value" | "request_path" | "redirect" => {
+                self.bot_word(match n {
+                    "form_value" => "the form field",
+                    "request_path" => "the request path",
+                    _ => "go to",
+                })?;
+                if !args.is_empty() {
+                    self.eq(&a0, &text_t(), needs_text())?;
+                }
+                Ok(if n == "redirect" { int() } else { text_t() })
+            }
+            "html" => {
+                self.rounded(a0)?;
+                Ok(text_t())
+            }
+            "fill" => {
+                let (sub3, a03) = (sub.clone(), a0.clone());
+                self.eq(&a0, &text_t(), Rc::new(move |c| format!("Only text can be filled in, and \"{}\" is {}.", sub3, c.words(&a03, false))))?;
+                let v = self.new();
+                let what = en(&args[1]);
+                self.eq(&ts[1], &map_t(text_t(), v), Rc::new(move |_| format!("\"{}\" must be a table from texts to values.", what)))?;
+                Ok(text_t())
+            }
+            "db_query" => {
+                for t in &ts[..2] {
+                    self.eq(t, &text_t(), m("The query and the database file must be text in quotes."))?;
+                }
+                for t in ts[2..].to_vec() {
+                    self.when_known(
+                        t,
+                        |c, k| {
+                            if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
+                                Ok(())
+                            } else {
+                                c.fail("A value for a query must be a number, text, yes/no or money.")
+                            }
+                        },
+                        None,
+                        false,
+                    )?;
+                }
+                Ok(text_t())
+            }
             _ => self.fail(format!("internal: unknown builtin {}", n)),
         }
     }

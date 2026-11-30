@@ -1,0 +1,286 @@
+/* A small web server for sites written in Plain: "when someone opens "/notes"".
+ * One request at a time; every visitor gets a cookie, and "their ..." is memory per visitor. */
+#define GC_THREADS
+#include <arpa/inet.h>
+#include <gc.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "plain_rt.h"
+
+void pl_users_setup(int n, const char **names, const char **descs);
+void pl_use_user(long long id);
+void pl_memory_save(void);
+extern void (*pl_reply_hook)(const char *text);
+char *pl_error_text(void);
+
+static int server = -1, client = -1, left, handled;
+static char *method, *path;
+static char **keys, **vals;      /* form fields, from the query, the body and the path */
+static int nfields;
+static Buf page;
+static int replies, status;
+static char *location, *cookie;
+
+static void add_field(const char *k, const char *v) {
+    char **k2 = GC_MALLOC((nfields + 1) * sizeof *k2), **v2 = GC_MALLOC((nfields + 1) * sizeof *v2);
+    if (nfields) {
+        memcpy(k2, keys, nfields * sizeof *k2);
+        memcpy(v2, vals, nfields * sizeof *v2);
+    }
+    keys = k2, vals = v2;
+    for (int i = 0; i < nfields; i++)
+        if (!strcmp(keys[i], k)) {
+            vals[i] = pl_strdup(v);    /* a later one wins, like the interpreter's dict */
+            return;
+        }
+    keys[nfields] = pl_strdup(k);
+    vals[nfields++] = pl_strdup(v);
+}
+
+static int hex(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+static char *url_decode(const char *s, size_t n, int plus) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    for (size_t i = 0; i < n; i++) {
+        if (s[i] == '%' && i + 2 < n && hex(s[i + 1]) >= 0 && hex(s[i + 2]) >= 0) {
+            buf_putc(&b, (char)(hex(s[i + 1]) * 16 + hex(s[i + 2])));
+            i += 2;
+        } else buf_putc(&b, plus && s[i] == '+' ? ' ' : s[i]);
+    }
+    return buf_take(&b);
+}
+
+static void add_form(const char *s) {
+    while (s && *s) {
+        const char *end = strchr(s, '&');
+        size_t n = end ? (size_t)(end - s) : strlen(s);
+        const char *eq = memchr(s, '=', n);
+        if (n) {
+            if (eq) add_field(url_decode(s, eq - s, 1), url_decode(eq + 1, n - (eq - s) - 1, 1));
+            else add_field(url_decode(s, n, 1), "");
+        }
+        s = end ? end + 1 : NULL;
+    }
+}
+
+static void on_reply(const char *text) {
+    if (replies++) buf_putc(&page, '\n');
+    buf_puts(&page, text);
+}
+
+void pl_web_start(int n, const char **names, const char **descs) {
+    pl_users_setup(n, names, descs);
+    pl_reply_hook = on_reply;
+    const char *p = getenv("PORT"), *e = getenv("PLAIN_WEB_EXIT_AFTER");
+    left = e ? atoi(e) : 0;
+    server = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_family = AF_INET;
+    a.sin_port = htons(p && *p ? atoi(p) : 8080);
+    a.sin_addr.s_addr = htonl(left ? INADDR_LOOPBACK : INADDR_ANY);
+    if (bind(server, (struct sockaddr *)&a, sizeof a) || listen(server, 64)) {
+        fprintf(stderr, "I can't open port %d for the site. Is something else using it?\n", ntohs(a.sin_port));
+        exit(1);
+    }
+    socklen_t len = sizeof a;
+    getsockname(server, (struct sockaddr *)&a, &len);
+    fprintf(stderr, "The site is running at http://localhost:%d\n", ntohs(a.sin_port));
+    srand((unsigned)time(NULL) ^ (unsigned)getpid());
+}
+
+static void send_all(const char *s, size_t n) {
+    while (n) {
+        ssize_t w = send(client, s, n, MSG_NOSIGNAL);
+        if (w <= 0) return;
+        s += w, n -= (size_t)w;
+    }
+}
+
+static const char *content_type(const char *body) {
+    while (*body == ' ' || *body == '\t' || *body == '\r' || *body == '\n') body++;
+    if (*body == '<') return "text/html; charset=utf-8";
+    if (*body == '{' || *body == '[') return "application/json";
+    return "text/plain; charset=utf-8";
+}
+
+static void respond(void) {
+    if (client < 0) return;
+    const char *body = page.p ? page.p : "";
+    const char *reason = status == 200 ? "OK" : status == 303 ? "See Other" : status == 404 ? "Not Found" : "Internal Server Error";
+    Buf h = {0};
+    char line[160];
+    snprintf(line, sizeof line, "HTTP/1.1 %d %s\r\n", status, reason);
+    buf_puts(&h, line);
+    if (cookie) {
+        buf_puts(&h, "Set-Cookie: plain_id=");
+        buf_puts(&h, cookie);
+        buf_puts(&h, "; Path=/; HttpOnly; SameSite=Lax\r\n");
+    }
+    if (status == 303) {
+        buf_puts(&h, "Location: ");
+        buf_puts(&h, location);
+        buf_puts(&h, "\r\n");
+    } else {
+        buf_puts(&h, "Content-Type: ");
+        buf_puts(&h, status == 200 ? content_type(body) : "text/plain; charset=utf-8");
+        buf_puts(&h, "\r\n");
+    }
+    snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", status == 303 ? 0 : strlen(body));
+    buf_puts(&h, line);
+    send_all(h.p, h.n);
+    if (status != 303) send_all(body, strlen(body));
+    close(client);
+    client = -1;
+    pl_memory_save();
+}
+
+/* Finish the last request (404 if no rule answered it), then wait for the next one. */
+int pl_web_next(void) {
+    if (client >= 0) {
+        if (!handled) {
+            status = 404;
+            page.n = 0;
+            buf_puts(&page, "Not found");
+        }
+        respond();
+        if (left && --left == 0) return 0;
+    }
+    for (;;) {
+        client = accept(server, NULL, NULL);
+        if (client < 0) continue;
+        Buf req = {0};
+        char chunk[8192];
+        char *end = NULL;
+        while (!end) {
+            ssize_t got = recv(client, chunk, sizeof chunk, 0);
+            if (got <= 0) break;
+            buf_put(&req, chunk, (size_t)got);
+            end = strstr(req.p, "\r\n\r\n");
+        }
+        if (!end) {
+            close(client);
+            client = -1;
+            continue;
+        }
+        size_t head = (size_t)(end - req.p) + 4, want = 0;
+        for (char *p = req.p; p < end; p = strstr(p, "\r\n") + 2) {
+            if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
+            if (!strstr(p, "\r\n")) break;
+        }
+        while (req.n < head + want) {
+            ssize_t got = recv(client, chunk, sizeof chunk, 0);
+            if (got <= 0) break;
+            buf_put(&req, chunk, (size_t)got);
+        }
+        /* request line */
+        char *sp = strchr(req.p, ' '), *sp2 = sp ? strchr(sp + 1, ' ') : NULL;
+        if (!sp || !sp2) {
+            close(client);
+            client = -1;
+            continue;
+        }
+        method = pl_alloc_text((size_t)(sp - req.p) + 1);
+        memcpy(method, req.p, (size_t)(sp - req.p));
+        method[sp - req.p] = 0;
+        char *target = pl_alloc_text((size_t)(sp2 - sp));
+        memcpy(target, sp + 1, (size_t)(sp2 - sp - 1));
+        target[sp2 - sp - 1] = 0;
+        char *q = strchr(target, '?');
+        if (q) *q = 0;
+        path = target;
+        nfields = 0;
+        keys = vals = NULL;
+        if (q) add_form(q + 1);
+        char *body = pl_alloc_text(want + 1);
+        memcpy(body, req.p + head, req.n - head < want ? req.n - head : want);
+        body[req.n - head < want ? req.n - head : want] = 0;
+        add_form(body);
+        /* the visitor */
+        long long id = 0;
+        cookie = NULL;
+        for (char *p = req.p; p && p < end; p = strstr(p, "\r\n") ? strstr(p, "\r\n") + 2 : NULL) {
+            if (strncasecmp(p, "Cookie:", 7)) continue;
+            char *c = strstr(p, "plain_id=");
+            if (c && c < end) id = strtoll(c + 9, NULL, 10);
+        }
+        if (id <= 0) {
+            id = ((long long)rand() << 31 ^ (long long)rand()) & 0x3FFFFFFFFFFFFFFFLL;
+            if (!id) id = 1;
+            char tmp[32];
+            snprintf(tmp, sizeof tmp, "%lld", id);
+            cookie = pl_strdup(tmp);
+        }
+        pl_use_user(id);
+        page.n = 0;
+        if (page.p) page.p[0] = 0;
+        replies = 0, status = 200, handled = 0, location = NULL;
+        return 1;
+    }
+}
+
+/* when someone opens "/notes/{id}" */
+int32_t pl_web_is(const char *m, const char *pattern) {
+    if (strcmp(m, method)) return 0;
+    const char *p = pattern, *x = path;
+    while (*p == '/') p++;
+    while (*x == '/') x++;
+    char **nk = NULL, **nv = NULL;
+    int n = 0;
+    for (;;) {
+        const char *pe = strchr(p, '/'), *xe = strchr(x, '/');
+        size_t pn = pe ? (size_t)(pe - p) : strlen(p), xn = xe ? (size_t)(xe - x) : strlen(x);
+        if (pn > 2 && p[0] == '{' && p[pn - 1] == '}') {
+            if (!xn) return 0;
+            char **k2 = GC_MALLOC((n + 1) * sizeof *k2), **v2 = GC_MALLOC((n + 1) * sizeof *v2);
+            if (n) memcpy(k2, nk, n * sizeof *k2), memcpy(v2, nv, n * sizeof *v2);
+            nk = k2, nv = v2;
+            char *k = pl_alloc_text(pn - 1);
+            memcpy(k, p + 1, pn - 2);
+            k[pn - 2] = 0;
+            nk[n] = k;
+            nv[n++] = url_decode(x, xn, 0);
+        } else if (pn != xn || strncmp(p, x, pn)) return 0;
+        if (!pe && !xe) break;
+        if (!pe || !xe) {
+            /* a trailing slash on one side only */
+            const char *rest = pe ? pe + 1 : xe + 1;
+            if (*rest) return 0;
+            break;
+        }
+        p = pe + 1, x = xe + 1;
+    }
+    for (int i = 0; i < n; i++) add_field(nk[i], nv[i]);
+    handled = 1;
+    return 1;
+}
+
+char *pl_form_value(const char *name) {
+    for (int i = 0; i < nfields; i++)
+        if (!strcmp(keys[i], nz(name))) return vals[i];
+    return pl_strdup("");
+}
+
+char *pl_request_path(void) { return pl_strdup(path); }
+
+void pl_redirect(const char *where) { location = pl_strdup(where); status = 303; }
+
+/* a rule failed: tell the visitor, keep serving */
+void pl_web_error(void) {
+    handled = 1;
+    status = 500;
+    fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
+    page.n = 0;
+    buf_puts(&page, "Something went wrong: ");
+    buf_puts(&page, pl_error_text());
+}

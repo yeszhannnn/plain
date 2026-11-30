@@ -26,8 +26,9 @@ CMPOPS = {"GT": ">", "LT": "<", "GE": ">=", "LE": "<=", "NE": "!=", "IS": "==",
 PREFIX_BUILTINS = {"LENGTH": "length", "SUM": "sum", "AVERAGE": "average", "LARGEST": "largest",
                    "SMALLEST": "smallest", "SQRT": "sqrt", "ABS": "abs", "WORDSOF": "words", "LINESOF": "lines",
                    "LETTERSOF": "letters", "CONTENTS": None, "SIN": "sin", "COS": "cos", "TAN": "tan",
-                   "LOG": "log", "CODE_OF": "code", "CHAR_OF_CODE": "char", "ENV": "env"}
-NULLARY_BUILTINS = {"CURRENT_TIME": "now", "TIMESTAMP": "timestamp", "MILLIS": "millis", "EXIT_CODE": "exit_code"}
+                   "LOG": "log", "CODE_OF": "code", "CHAR_OF_CODE": "char", "ENV": "env", "FORM_VALUE": "form_value"}
+NULLARY_BUILTINS = {"CURRENT_TIME": "now", "TIMESTAMP": "timestamp", "MILLIS": "millis", "EXIT_CODE": "exit_code",
+                    "REQUEST_PATH": "request_path"}
 SPEC_WORDS = {"number": ("int",), "numbers": ("int",), "decimal": ("float",), "decimals": ("float",),
               "text": ("text",), "texts": ("text",), "word": ("text",), "words": ("text",)}
 MOMENT_FIELDS = ["year", "month", "day", "hour", "minute", "second", "weekday"]
@@ -325,6 +326,8 @@ def spec_of(toks, kinds):
     if not toks:
         return None
     t = toks[0]
+    if len(toks) == 1 and t.kind.startswith("CUR_"):       # a price (dollars)
+        return ("money", t.kind[4:])
     if t.kind == "LISTOF":
         inner = spec_of(toks[1:], kinds)
         return inner and ("list", inner)
@@ -456,6 +459,10 @@ class Funcs:
 
     def first_words(self):
         return {s.pattern[0][2] for s in self.sigs if s.pattern[0][0] == "lit"}
+
+
+def is_web_rule(s):
+    return isinstance(s.cond, Builtin) and s.cond.name == "web_is"
 
 
 def make_families(funcs, kinds):
@@ -958,6 +965,10 @@ class Parser:
             return [(Builtin(POSTFIX_BUILTINS[k], [a]), j + 1)]
         if k == "JOINED_TOGETHER":
             return [(Builtin("join", [a, Text("")]), j + 1)]
+        if k == "ASHTML":
+            return [(Builtin("html", [a]), j + 1)]
+        if k == "FILLED":
+            return [(Builtin("fill", [a, m]), p) for m, p in self.tight(toks, j + 1)]
         if k == "ASJSON":
             return [(Builtin("to_json", [a]), j + 1)]
         if k in ("PADDED", "PADDED_LEFT"):
@@ -1323,6 +1334,14 @@ class Parser:
         k = toks[0].kind
         if k == "END" and len(toks) == 1:
             return End()
+        if k in ("ON_OPEN", "ON_POST"):           # when someone opens "/notes"
+            if len(toks) < 2 or toks[1].kind != "STR" or not toks[1].value.startswith("/") or \
+                    (len(toks) > 2 and toks[2].kind != "COMMA"):
+                self.err('Write it like: when someone opens "/notes", or: when someone posts to "/notes/add".')
+            cond = Builtin("web_is", [Text("GET" if k == "ON_OPEN" else "POST"), Text(toks[1].value)])
+            if len(toks) == 2:
+                return self.at(Handler(cond))
+            return self.at(Handler(cond, [self.sentence(strip_commas(toks[3:]))]))
         if k == "ON_MESSAGE":
             cut = next((i for i, t in enumerate(toks)
                         if t.kind == "COMMA" and not (i + 1 < len(toks) and toks[i + 1].kind == "STR")), None)
@@ -1504,6 +1523,10 @@ class Parser:
                 ms = 1 if toks[-1].value.startswith("milli") else 1000
                 return self.at(Eval(Builtin("wait", [self.one_expr(toks[1:-1], "how long to wait"), Num(ms)])))
             self.err("Write it like: wait 2 seconds, or: wait 300 milliseconds.")
+        if k == "RUN" and n > 1 and is_word(toks[1], "query"):
+            return self.query_stmt(toks)
+        if k == "REDIRECT":
+            return self.at(Eval(Builtin("redirect", [self.one_expr(toks[1:], "where to go")])))
         if k == "RUN":
             ask = top_positions(toks, ("ANSWER_AS",))
             if ask:
@@ -1542,6 +1565,30 @@ class Parser:
             hint = f' Did you mean "{close[0]}"?' if close else ""
             self.err(f'I don\'t know the word "{toks[0].text}".{hint}')
         self.err(f'I couldn\'t understand this sentence: "{show(toks)}".')
+
+    def query_stmt(self, toks):
+        """run the query "select ..." on "app.db" [with a, b and c] [and remember the rows as rows]"""
+        how = ('Write it like: run the query "select * from notes where id = ?" on "app.db" with id '
+               'and remember the rows as rows.')
+        n = len(toks)
+        ask = top_positions(toks, ("ANSWER_AS",))
+        end = ask[-1] if ask else n
+        if ask and (ask[-1] != n - 2 or toks[-1].kind != "WORD"):
+            self.err(how)
+        on = [p for p in range(2, end) if is_word(toks[p], "on")]
+        if not on:
+            self.err(how)
+        on = on[-1]
+        with_ = next((p for p in range(on + 1, end) if is_word(toks[p], "with")), end)
+        sql = self.one_expr(toks[2:on], "the query")
+        db = self.one_expr(toks[on + 1:with_], "the database")
+        values = [self.one_expr(part, "a value for the query") for part in split_top(toks[with_ + 1:end],
+                                                                                     ("COMMA", "AND")) if part] \
+            if with_ < end else []
+        q = Builtin("db_query", [db, sql] + values)
+        if ask:
+            return self.at(Assign(self.define(toks[-1]), q))
+        return self.at(Eval(q))
 
     def set_stmt(self, toks, sep):
         cands = []
@@ -1803,7 +1850,7 @@ def parse_program(src, file="", lx=None):
                 stack.append(["function", sig.body, item.header_colon, None])
             continue
         toks = canonical(item.text, item.line, item.file, lx)
-        if toks and toks[0].kind == "ON_MESSAGE":
+        if toks and toks[0].kind in ("ON_MESSAGE", "ON_OPEN", "ON_POST"):
             close_all()
         p.sentence_toks = toks
         node = p.sentence(toks)
@@ -1852,6 +1899,11 @@ def parse_program(src, file="", lx=None):
         if is_header(target):
             stack.append(header_frame(target, item.header_colon))
     close_all()
+    rules = [s for s in root if isinstance(s, Handler)]
+    web = [s for s in rules if is_web_rule(s)]
+    if web and len(web) != len(rules):
+        raise EngError("A program can be a site or a bot, not both: use either \"when someone opens ...\" or "
+                       "\"when someone sends ...\".", web[0].line, web[0].file)
     root += fill_families(funcs)
     funcs.kinds = kinds
     funcs.currencies = lx.currencies

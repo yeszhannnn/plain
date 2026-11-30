@@ -198,3 +198,77 @@ def from_data(v, t):
     if name == "Bool":
         return v if isinstance(v, bool) else False
     return v if isinstance(v, str) else ""
+
+
+# ── the web: the same rules as runtime/web.c ──
+
+def html_escape(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;").replace("'", "&#39;")
+
+
+def fill_template(text, values):
+    """{{name}} in the text becomes the value of name, made safe for HTML; unknown names stay as they are."""
+    out, i = [], 0
+    while True:
+        a = text.find("{{", i)
+        b = text.find("}}", a + 2) if a >= 0 else -1
+        if a < 0 or b < 0:
+            out.append(text[i:])
+            return "".join(out)
+        name = text[a + 2:b]
+        if name in values:
+            out.append(text[i:a] + html_escape(values[name]))
+        else:
+            out.append(text[i:b + 2])
+        i = b + 2
+
+
+def url_decode(s, plus=True):
+    raw = s.replace("+", " ") if plus else s
+    out, i = bytearray(), 0
+    data = raw.encode("utf-8")
+    while i < len(data):
+        c = data[i]
+        if c == 0x25 and i + 2 < len(data) + 0 and all(chr(x) in "0123456789abcdefABCDEF" for x in data[i + 1:i + 3]) \
+                and i + 2 < len(data):
+            out.append(int(data[i + 1:i + 3], 16))
+            i += 3
+        else:
+            out.append(c)
+            i += 1
+    return out.decode("utf-8", "replace")
+
+
+def form_fields(text):
+    fields = {}
+    for part in text.split("&"):
+        if not part:
+            continue
+        k, _, v = part.partition("=")
+        fields[url_decode(k)] = url_decode(v)
+    return fields
+
+
+def path_match(pattern, path):
+    """/notes/{id} against /notes/5: the values of the named parts, or None."""
+    ps, xs = pattern.strip("/").split("/"), path.strip("/").split("/")
+    if len(ps) != len(xs):
+        return None
+    got = {}
+    for p, x in zip(ps, xs):
+        if p.startswith("{") and p.endswith("}") and len(p) > 2:
+            if not x:
+                return None
+            got[p[1:-1]] = url_decode(x, plus=False)
+        elif p != x:
+            return None
+    return got
+
+
+def content_type(body):
+    s = body.lstrip(" \t\r\n")
+    if s.startswith("<"):
+        return "text/html; charset=utf-8"
+    if s.startswith(("{", "[")):
+        return "application/json"
+    return "text/plain; charset=utf-8"

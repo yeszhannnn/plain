@@ -24,6 +24,12 @@ RUNTIME_DIR = os.path.join(HERE, "runtime")
 CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c"]
 NET_SOURCES = ["net.c"]
 BOT_SOURCES = ["telegram.c"]
+WEB_SOURCES = ["telegram.c", "web.c"]     # visitors keep "their ..." the same way bot users do
+DB_SOURCES = ["db.c"]
+
+
+def is_web(prog):
+    return any(isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "web_is" for s in prog)
 
 LLT = {"Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void",
        "Function": "ptr"}
@@ -622,6 +628,27 @@ class Gen:
             return self.call("ptr", "pl_kind_name", f"ptr {a}")
         if n == "error_kind":
             return self.call("ptr", "pl_error_kind")
+        if n == "web_is":
+            return self.truthy("pl_web_is", f"ptr {vs[0]}, ptr {vs[1]}")
+        if n == "form_value":
+            return self.call("ptr", "pl_form_value", f"ptr {a}")
+        if n == "request_path":
+            return self.call("ptr", "pl_request_path")
+        if n == "redirect":
+            self.call("void", "pl_redirect", f"ptr {a}")
+            return "0"
+        if n == "html":
+            text = a if at.name == "Text" else self.call("ptr", "pl_to_text", f"i64 {self.to_slot(a, at)}, "
+                                                                              f"ptr {self.desc(at)}")
+            return self.call("ptr", "pl_html", f"ptr {text}")
+        if n == "fill":
+            return self.call("ptr", "pl_fill", f"ptr {a}, ptr {vs[1]}, ptr {self.desc(ts[1].args[1])}")
+        if n == "db_query":
+            values = self.call("ptr", "pl_list_of", f"ptr {self.string('s')}")
+            for v, t2 in zip(vs[2:], ts[2:]):
+                self.call("void", "pl_list_add", f"ptr {values}, i64 {self.to_slot(v, t2)}")
+            descs = self.string(",".join(desc(t2) for t2 in ts[2:]))
+            return self.call("ptr", "pl_db_query", f"ptr {vs[0]}, ptr {vs[1]}, ptr {values}, ptr {descs}")
         if n == "now":
             return self.call("ptr", "pl_now", f"i32 {self.types.kinds.by_name['moment'].id}")
         if n in ("timestamp", "millis", "exit_code"):
@@ -1099,7 +1126,8 @@ class Gen:
 
     def main(self):
         f = self.f = Fn(self, "define i32 @main(i32 %argc, ptr %argv)")
-        f.volatile = any(isinstance(x, Try) for x in walk_stmts([s for s in self.prog if not isinstance(s, FuncDef)]))
+        f.volatile = any(isinstance(x, Try) for x in walk_stmts([s for s in self.prog if not isinstance(s, FuncDef)])) \
+            or is_web(self.prog)
         self.sig = None
         f.emit("call void @pl_init(i32 %argc, ptr %argv)")
         kinds = list(self.types.kinds.by_name.values()) if self.types.kinds else []
@@ -1130,6 +1158,41 @@ class Gen:
         f.term("ret i32 0")
         return f.text()
 
+    def web_loop(self, handlers):
+        """A site: wait for a request, run the first rule that matches it, answer; a failing rule gives 500."""
+        f = self.f
+        poll, stop = f.label("site.wait"), f.label("site.stop")
+        f.start(poll)
+        got = self.truthy("pl_web_next", "")
+        first = f.label("request")
+        f.term(f"br i1 {got}, label %{first}, label %{stop}")
+        f.start(first)
+        jb = self.call("ptr", "pl_try_push")
+        r, c = f.t(), f.t()
+        f.emit(f"{r} = call i32 @_setjmp(ptr {jb}) returns_twice")
+        f.emit(f"{c} = icmp eq i32 {r}, 0")
+        run, failed = f.label("request.run"), f.label("request.failed")
+        f.term(f"br i1 {c}, label %{run}, label %{failed}")
+        f.start(failed)
+        self.call("void", "pl_web_error")
+        f.term(f"br label %{poll}")
+        f.start(run)
+        for h in handlers:          # the first rule that matches wins
+            f.emit(f"store i32 {h.line}, ptr @pl_line")
+            c = self.expr(h.cond)
+            body, nxt = f.label("rule.body"), f.label("rule")
+            f.term(f"br i1 {c}, label %{body}, label %{nxt}")
+            f.start(body)
+            f.tries += 1
+            self.block(h.body)
+            f.tries -= 1
+            self.call("void", "pl_try_pop")
+            f.term(f"br label %{poll}")
+            f.start(nxt)
+        self.call("void", "pl_try_pop")
+        f.term(f"br label %{poll}")
+        f.start(stop)
+
     def bot_loop(self, handlers):
         f = self.f
         users = self.types.variables("user")
@@ -1137,7 +1200,9 @@ class Gen:
         descs = [f"ptr {self.desc(t)}" for _, _, t in users]
         self.extra.append(f"@pl.user_names = private constant [{len(names)} x ptr] [{', '.join(names)}]")
         self.extra.append(f"@pl.user_descs = private constant [{len(descs)} x ptr] [{', '.join(descs)}]")
-        f.emit(f"call void @pl_bot_start(i32 {len(descs)}, ptr @pl.user_names, ptr @pl.user_descs)")
+        web = is_web(self.prog)
+        f.emit(f"call void @pl_{'web' if web else 'bot'}_start(i32 {len(descs)}, ptr @pl.user_names, "
+               f"ptr @pl.user_descs)")
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)
         if persist is not None:
             rows = [f"{{ptr, ptr, ptr}} {{ptr {self.string(name)}, ptr {self.desc(t)}, ptr @g.{san(name)}}}"
@@ -1146,6 +1211,8 @@ class Gen:
                               f"[{', '.join(rows)}]")
             path = self.expr(persist.path)
             f.emit(f"call void @pl_persist(ptr {path}, ptr @pl.persist, i32 {len(rows)})")
+        if web:
+            return self.web_loop(handlers)
         poll, stop = f.label("bot.poll"), f.label("bot.stop")
         f.start(poll)
         got = self.truthy("pl_bot_next", "")
@@ -1231,9 +1298,11 @@ def emit(prog, funcs, types, file=""):
 LTO = ["-flto", "-fuse-ld=lld"] if shutil.which("ld.lld") else []
 
 
-def runtime_objects(bot, net=False):
+def runtime_objects(bot, net=False, web=False, db=False):
     """Compiled runtime, cached by the hash of its sources."""
-    sources = CORE_SOURCES + (NET_SOURCES if net or bot else []) + (BOT_SOURCES if bot else [])
+    sources = CORE_SOURCES + (NET_SOURCES if net or bot or web else []) + (WEB_SOURCES if web else
+                                                                         BOT_SOURCES if bot else []) + \
+        (DB_SOURCES if db else [])
     h = hashlib.sha256()
     for name in sorted(os.listdir(RUNTIME_DIR)):
         if name.endswith((".c", ".h")):
@@ -1262,6 +1331,8 @@ def build(prog, funcs, types, file, output):
         with open(ll, "w", encoding="utf-8") as f:
             f.write(ir)
         net = "call ptr @pl_fetch(" in ir or "call ptr @pl_post(" in ir
-        libs = ["-lgc", "-lm"] + (["-lcurl"] if bot or net else [])
-        subprocess.run(["clang", "-O3", *LTO, "-Wno-override-module", ll] + runtime_objects(bot, net) +
-                       ["-o", output] + libs, check=True)
+        web = is_web(prog)
+        db = "call ptr @pl_db_query(" in ir
+        libs = ["-lgc", "-lm"] + (["-lcurl"] if bot or net or web else []) + (["-lsqlite3"] if db else [])
+        subprocess.run(["clang", "-O3", *LTO, "-Wno-override-module", ll] + runtime_objects(bot and not web, net, web, db)
+                       + ["-o", output] + libs, check=True)

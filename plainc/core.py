@@ -178,6 +178,8 @@ def spec_words(spec):
         return f"a table of {spec_words(spec[1])}"
     if spec[0] == "kind":
         return spec[1].name
+    if spec[0] == "money":
+        return f"money in {spec[1]}"
     return {"int": "numbers", "float": "decimals", "text": "texts", "bool": "yes/no values"}[spec[0]]
 
 @dataclass(eq=False)

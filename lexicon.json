@@ -533,7 +533,8 @@
       "and remember response as",
       "and remember output as",
       "and remember result as",
-      "and keep output as"
+      "and keep output as",
+      "and remember rows as"
     ],
     "READ": [
       "read"
@@ -715,6 +716,38 @@
       "in parallel",
       "all at once",
       "simultaneously"
+    ],
+    "ON_OPEN": [
+      "when someone opens",
+      "when someone visits",
+      "when someone goes to"
+    ],
+    "ON_POST": [
+      "when someone posts to",
+      "when someone submits to",
+      "when someone sends form to"
+    ],
+    "FORM_VALUE": [
+      "form field",
+      "query field",
+      "field from form"
+    ],
+    "REQUEST_PATH": [
+      "request path",
+      "path they opened"
+    ],
+    "REDIRECT": [
+      "go to",
+      "redirect to",
+      "send them to"
+    ],
+    "ASHTML": [
+      "as html",
+      "escaped for html"
+    ],
+    "FILLED": [
+      "filled with",
+      "filled in with"
     ],
     "ERROR_KIND": [
       "error kind",

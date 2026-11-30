@@ -782,3 +782,45 @@ double pl_money_scale(const char *d) {
     for (int i = 0; i < d[1] - '0'; i++) p *= 10;
     return p;
 }
+
+/* ── text for web pages: "x as html", "page filled with values" ── */
+
+char *pl_html(const char *s) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    for (; *s; s++) {
+        switch (*s) {
+        case '&': buf_puts(&b, "&amp;"); break;
+        case '<': buf_puts(&b, "&lt;"); break;
+        case '>': buf_puts(&b, "&gt;"); break;
+        case '"': buf_puts(&b, "&quot;"); break;
+        case '\'': buf_puts(&b, "&#39;"); break;
+        default: buf_putc(&b, *s);
+        }
+    }
+    return buf_take(&b);
+}
+
+/* {{name}} in the text becomes the value of name from the table, made safe for HTML */
+char *pl_fill(const char *text, Map *m, const char *value_desc) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    const char *s = nz(text);
+    for (;;) {
+        const char *a = strstr(s, "{{"), *e = a ? strstr(a + 2, "}}") : NULL;
+        if (!a || !e) {
+            buf_puts(&b, s);
+            return buf_take(&b);
+        }
+        char *name = pl_alloc_text((size_t)(e - a - 2) + 1);
+        memcpy(name, a + 2, (size_t)(e - a - 2));
+        name[e - a - 2] = 0;
+        int64_t key = (int64_t)(intptr_t)name;
+        if (pl_map_has(m, key)) {
+            buf_put(&b, s, (size_t)(a - s));
+            buf_puts(&b, pl_html(pl_to_text(pl_map_value_at(m, key), value_desc)));
+        } else buf_put(&b, s, (size_t)(e + 2 - s));
+        s = e + 2;
+    }
+}
+

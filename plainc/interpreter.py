@@ -19,7 +19,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
-                     text_same, to_data, upper, words_of, wrap, CURRENCY, half_away)
+                     text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
+                     form_fields, path_match, content_type)
 from fractions import Fraction
 from decimal import Decimal
 
@@ -512,6 +513,28 @@ class Interpreter:
             return args[1] in a
         if n == "error_kind":
             return self.error_kind
+        if n == "web_is":
+            if self.ctx["method"] != args[0]:
+                return False
+            got = path_match(args[1], self.ctx["path"])
+            if got is None:
+                return False
+            self.ctx["form"].update(got)
+            return True
+        if n == "form_value":
+            return self.ctx["form"].get(a, "")
+        if n == "request_path":
+            return self.ctx["path"]
+        if n == "redirect":
+            self.ctx["redirect"] = a
+            return 0
+        if n == "html":
+            return html_escape(fmt(a, self.T(e.args[0])))
+        if n == "fill":
+            vt = self.T(e.args[1]).args[1]
+            return fill_template(a, {k: fmt(v, vt) for k, v in args[1].items()})
+        if n == "db_query":
+            return self.db_query(e, args)
         if n == "kind_name":
             return "nothing" if a is None else a.kind
         if n == "now":
@@ -677,7 +700,11 @@ class Interpreter:
                     self.fail_as("file", f'I can\'t delete the file "{path}".')
         elif isinstance(s, Reply):
             text = join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts)
-            self.bot.send(self.ctx["chat"], text, [self.ev(b) for b in s.buttons])
+            buttons = [self.ev(b) for b in s.buttons]
+            if "reply" in self.ctx:                 # a site: the text goes into the page
+                self.ctx["reply"].append(text)
+            else:
+                self.bot.send(self.ctx["chat"], text, buttons)
         elif isinstance(s, Repeat):
             try:
                 for _ in range(self.ev(s.count)):
@@ -807,12 +834,118 @@ class Interpreter:
         try:
             self.run_block([s for s in self.prog if not isinstance(s, (Handler, FuncDef))])
             handlers = [s for s in self.prog if isinstance(s, Handler)]
-            if handlers:
+            if handlers and isinstance(handlers[0].cond, Builtin) and handlers[0].cond.name == "web_is":
+                self.handlers_ = handlers
+                self.serve_web(handlers)
+            elif handlers:
                 self.serve(handlers)
         except ExitSignal:
             pass
         finally:
             self.out.flush()
+
+    def db_query(self, e, args):
+        """A query with its values bound in place of ?, the rows as JSON text (the same as runtime/db.c)."""
+        import sqlite3
+        db, sql = args[0], args[1]
+        values = []
+        for x, v in zip(e.args[2:], args[2:]):
+            t = self.T(x)
+            if t.name.startswith("Money:"):
+                v = v / 10 ** CURRENCY[t.name[6:]]["digits"]
+            elif t.name == "Bool":
+                v = int(v)
+            values.append(v)
+        try:
+            con = sqlite3.connect(db)
+            try:
+                cur = con.execute(sql, values)
+                cols = [c[0] for c in cur.description] if cur.description else []
+                rows = [dict(zip(cols, [None if isinstance(x, bytes) else x for x in r])) for r in cur.fetchall()]
+                con.commit()
+            finally:
+                con.close()
+        except sqlite3.Error as err:
+            self.fail_as("database", f"The database said: {err}.")
+        return json.dumps(rows, ensure_ascii=False, separators=(", ", ": "))
+
+    def serve_web(self, handlers):
+        """A site: every request runs the first rule that matches it. "their ..." belongs to the visitor."""
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        persist = next((s for s in self.prog if isinstance(s, Persist)), None)
+        path = self.ev(persist.path) if persist else None
+        if path:
+            self.load(path)
+        interp = self
+        left = int(os.environ.get("PLAIN_WEB_EXIT_AFTER", "0") or 0)
+
+        class Site(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                self.answer("GET")
+
+            def do_POST(self):
+                self.answer("POST")
+
+            def answer(self, method):
+                n = int(self.headers.get("Content-Length") or 0)
+                body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+                status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
+                data = text.encode("utf-8")
+                self.send_response(status)
+                for k, v in headers:
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close")
+                self.end_headers()
+                self.wfile.write(data)
+                if path:
+                    interp.save(path)
+
+        server = HTTPServer(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
+        print(f"The site is running at http://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
+        try:
+            while True:
+                server.handle_request()
+                if left:
+                    left -= 1
+                    if not left:
+                        return
+        finally:
+            server.server_close()
+
+    def web_request(self, method, target, body, cookie):
+        path, _, query = target.partition("?")
+        sid, new = None, False
+        for part in cookie.split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == "plain_id" and v.isdigit():
+                sid = int(v)
+        if sid is None:
+            sid, new = random.getrandbits(62) + 1, True
+        form = form_fields(query)
+        form.update(form_fields(body))
+        self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,
+                    "text": "", "name": ""}
+        headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
+        try:
+            for h in self.handlers_:
+                self.line, self.file = h.line, h.file
+                if self.ev(h.cond):
+                    self.run_block(h.body)
+                    break
+            else:
+                return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
+        except EngError as err:
+            print(err.report(), file=sys.stderr, flush=True)
+            return 500, headers + [("Content-Type", "text/plain; charset=utf-8")], \
+                f"Something went wrong: {err.message}"
+        if self.ctx["redirect"] is not None:
+            return 303, headers + [("Location", self.ctx["redirect"])], ""
+        text = "\n".join(self.ctx["reply"])
+        return 200, headers + [("Content-Type", content_type(text))], text
 
     def serve(self, handlers):
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)

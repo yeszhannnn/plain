@@ -648,6 +648,49 @@ reply "Pick one" with buttons "Yes", "No" and "Maybe".
 | `TELEGRAM_API_URL` | адрес Bot API, по умолчанию `https://api.telegram.org` |
 | `PLAIN_BOT_EXIT_WHEN_IDLE` | бот завершается, когда новых сообщений нет; для тестов |
 
+## 9.7 Сайты
+
+Программа становится сайтом, если в ней есть правила `when someone opens "/путь"` (GET) или `when someone posts to "/путь"` (POST). Пример целиком — `examples/web/notes.eng`.
+
+```text
+when someone opens "/"
+  reply the file "page.html" filled with values.
+that's all.
+
+when someone posts to "/add"
+  run the query "insert into notes (text) values (?)" on "notes.db" with the form field "text".
+  add 1 to their added.
+  go to "/".
+that's all.
+
+when someone opens "/notes/{id}"
+  reply "Note number" and then the form field "id".
+that's all.
+```
+
+- Правила проверяются сверху вниз, срабатывает первое, у которого совпали метод и путь. Часть пути в фигурных скобках (`{id}`) совпадает с любым словом и доступна как поле формы. Если ни одно правило не подошло, ответ — 404 `Not found`.
+- `reply …` добавляет текст в ответ; несколько `reply` идут через перевод строки. Тип ответа выбирается по первому знаку: `<` — HTML, `{` или `[` — JSON, иначе обычный текст.
+- `go to "/путь"` (также `redirect to`) отвечает перенаправлением 303.
+- `the form field "name"` — значение из строки запроса, из отправленной формы или из части пути; пустой текст, если такого нет. `the request path` — путь запроса.
+- `their …` — память для каждого посетителя: при первом заходе он получает cookie `plain_id`. `remember everything in "site.json"` сохраняет память на диск, как у ботов.
+- Ошибка выполнения в правиле не останавливает сайт: посетитель получает 500 `Something went wrong: …`, сообщение с номером строки пишется в stderr.
+- `x as html` (также `escaped for html`) заменяет `& < > " '` на HTML-сущности. `text filled with values` подставляет вместо `{{name}}` значение `name` из таблицы, уже экранированное для HTML; неизвестные имена остаются как есть.
+- Порт берётся из переменной окружения `PORT`, по умолчанию 8080. Нельзя совмещать в одной программе правила сайта и бота.
+
+### 9.8 База данных
+
+```text
+run the query "create table if not exists notes (id integer primary key, text text)" on "notes.db".
+run the query "insert into notes (text) values (?)" on "notes.db" with the form field "text".
+run the query "select id, text from notes where id = ?" on "notes.db" with id and remember the rows as rows.
+set found to rows as a list of notes.
+```
+
+- Работает с SQLite; файл базы создаётся при первом запросе.
+- Значения подставляются только вместо `?` через `with a, b and c`, никогда склейкой текста, поэтому SQL-инъекция невозможна. Значения могут быть числами, текстом, да/нет и деньгами (деньги записываются как дробное число).
+- Ответ — текст JSON: список строк, каждая строка — объект `{"столбец": значение}`. Его читают прямо в свои виды: `rows as a list of notes`.
+- Ошибка базы — ошибка выполнения вида `database`: `The database said: no such table: x.`
+
 ## 10. Ошибки
 
 Программа с ошибкой компиляции не запускается. Ошибка выполнения останавливает программу с кодом 1, если её не перехватили. Сообщения пишутся по-английски, с файлом и номером строки, и совпадают у `engc.py run`, у бинарника `engc.py build` и у бинарника `plain`.
@@ -741,4 +784,5 @@ set counts to page as a table of numbers.
 
 - пакетного менеджера и отладчика;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
-- HTTPS-сервера: программа может отправлять запросы, но не принимать их.
+- HTTPS прямо в программе: сайт работает по HTTP, HTTPS даёт обратный прокси (nginx, Caddy);
+- нескольких запросов к сайту одновременно: они обрабатываются по одному.

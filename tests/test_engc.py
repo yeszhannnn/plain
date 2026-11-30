@@ -383,6 +383,97 @@ class OwnWords(unittest.TestCase):
             self.assertIn(part, e.exception.message)
 
 
+def browse(command, steps, cwd):
+    """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers."""
+    import http.cookiejar
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER=str(len(steps)), NO_PROXY="127.0.0.1,localhost",
+               no_proxy="127.0.0.1,localhost")
+    p = subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    line = p.stderr.readline()
+    port = line.strip().rsplit(":", 1)[-1]
+    jar = http.cookiejar.CookieJar()
+
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *a, **k):
+            return None
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect,
+                                         urllib.request.ProxyHandler({}))
+    out = []
+    for method, path, form in steps:
+        data = urllib.parse.urlencode(form).encode() if method == "POST" else None
+        try:
+            r = opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=10)
+            out.append((r.status, r.headers.get("Content-Type"), r.read().decode()))
+        except urllib.error.HTTPError as e:
+            out.append((e.code, e.headers.get("Location") or e.headers.get("Content-Type"), e.read().decode()))
+    p.wait(timeout=10)
+    return out
+
+
+class Sites(unittest.TestCase):
+    STEPS = [("GET", "/", {}), ("POST", "/add", {"text": "<b>milk</b>"}), ("POST", "/add", {"text": "tea"}),
+             ("GET", "/", {}), ("GET", "/notes/2", {}), ("GET", "/notes/9", {}), ("GET", "/nowhere", {})]
+
+    def run_site(self, command):
+        folder = os.path.join(EX, "web")
+        db = os.path.join(folder, "notes.db")
+        if os.path.exists(db):
+            os.remove(db)
+        try:
+            return browse(command, self.STEPS, folder)
+        finally:
+            if os.path.exists(db):
+                os.remove(db)
+
+    def test_notes_site_in_every_mode(self):
+        program = os.path.join(EX, "web", "notes.eng")
+        got = self.run_site([sys.executable, os.path.join(ROOT, "engc.py"), "run", program])
+        self.assertEqual(got[1][:2], (303, "/"))
+        self.assertIn("2 notes. You have added 2.", got[3][2])
+        self.assertIn("&lt;b&gt;milk&lt;/b&gt;", got[3][2])
+        self.assertEqual(got[3][1], "text/html; charset=utf-8")
+        self.assertEqual(got[4][2], '{"id": 2, "text": "tea"}')
+        self.assertEqual(got[5][2], "There is no such note.")
+        self.assertEqual(got[6][:3], (404, "text/plain; charset=utf-8", "Not found"))
+        exe = os.path.join(BUILD, "notes-site")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(self.run_site([exe]), got)
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "notes-site-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(self.run_site([exe2]), got)
+
+    def test_failing_rule_answers_500_and_keeps_serving(self):
+        path = os.path.join(BUILD, "boom.eng")
+        with open(path, "w") as f:
+            f.write('set nought to 0.\nwhen someone opens "/boom", reply 1 / nought.\nwhen someone opens "/", reply "ok".\n')
+        steps = [("GET", "/boom", {}), ("GET", "/", {})]
+        a = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", path], steps, BUILD)
+        exe = os.path.join(BUILD, "boom")
+        engc.build(engc.compile_file(path), exe)
+        b = browse([exe], steps, BUILD)
+        self.assertEqual(a, b)
+        self.assertEqual(a[0][2], "Something went wrong: Division by zero.")
+        self.assertEqual(a[1][2], "ok")
+
+    def test_templates_and_html(self):
+        text = ('set page to "<p>{{name}} ({{age}}) {{missing}}</p>".\nset v to an empty table.\n'
+                'set the v of "name" to "<Ann & Bob>".\nset the v of "age" to "7".\nsay page filled with v.\n'
+                'say "a < b" as html.\n')
+        expected = "<p>&lt;Ann &amp; Bob&gt; (7) {{missing}}</p>\na &lt; b\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_site_words_only_in_rules(self):
+        for text in ('say the form field "x".\n', 'go to "/".\n',
+                     'when someone opens "/", reply "a".\nwhen someone sends "/start", reply "b".\n'):
+            with self.subTest(text=text), self.assertRaises(EngError):
+                engc.compile_source(text)
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -747,6 +838,10 @@ BAD_PROGRAMS = [
     "set double to 5.\n",
     "set a to 5.\n",
     "a number is even if it plus.\n",
+    'say the form field "x".\n',
+    'when someone opens "/", reply "a".\nwhen someone sends "/start", reply "b".\n',
+    'when someone opens "notes", reply "a".\n',
+    'run the query "select 1".\n',
 ]
 
 

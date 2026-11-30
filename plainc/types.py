@@ -404,7 +404,7 @@ class Checker:
         if self.func is not None:
             self.direct_bot.add(self.func.name)
         elif not self.in_handler:
-            self.fail(f'"{what}" only exists inside a "when someone sends ..." rule.')
+            self.fail(f'"{what}" only exists inside a rule: "when someone sends ..." or "when someone opens ...".')
 
     # ── expressions ──
 
@@ -426,7 +426,7 @@ class Checker:
                 if self.func is not None:
                     self.direct_bot.add(self.func.name)
                 elif not self.in_handler:
-                    self.fail(f'"{e.display}" only exists inside a "when someone sends ..." rule.')
+                    self.fail(f'"{e.display}" only exists inside a rule: "when someone sends ..." or "when someone opens ...".')
             return self.var_type(e)
         if isinstance(e, (Msg, Name)):
             self.bot_word(english(e))
@@ -609,6 +609,8 @@ class Checker:
             return MapT(TEXT, self.from_spec(spec[1]))
         if spec[0] == "kind":
             return kind_con(spec[1])
+        if spec[0] == "money":
+            return MoneyT(spec[1])
         return {"int": INT, "float": FLOAT, "text": TEXT, "bool": BOOL}[spec[0]]
 
     def each_item(self, var, items):
@@ -955,6 +957,28 @@ class Checker:
             self.eq(a0, MapT(ts[1], self.new()), lambda: f'"{sub}" is not a table.')
             return BOOL
         if n in ("kind_name", "error_kind"):
+            return TEXT
+        if n == "web_is":
+            return BOOL
+        if n in ("form_value", "request_path", "redirect"):
+            self.bot_word({"form_value": "the form field", "request_path": "the request path",
+                           "redirect": "go to"}[n])
+            if args:
+                self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
+            return INT if n == "redirect" else TEXT
+        if n == "html":
+            self.rounded(a0)
+            return TEXT
+        if n == "fill":
+            self.eq(a0, TEXT, lambda: f'Only text can be filled in, and "{sub}" is {words(a0)}.')
+            self.eq(ts[1], MapT(TEXT, self.new()), lambda: f'"{english(e.args[1])}" must be a table from texts to values.')
+            return TEXT
+        if n == "db_query":
+            for t in ts[:2]:
+                self.eq(t, TEXT, "The query and the database file must be text in quotes.")
+            for t in ts[2:]:
+                self.when_known(t, lambda c: c.name in ("Int", "Float", "Text", "Bool") or c.name.startswith("Money:")
+                                or self.fail("A value for a query must be a number, text, yes/no or money."))
             return TEXT
         self.fail(f"internal: unknown builtin {n}")
 

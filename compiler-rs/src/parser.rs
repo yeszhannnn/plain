@@ -61,6 +61,7 @@ fn prefix_builtin(kind: &str) -> Option<Option<&'static str>> {
         "CODE_OF" => "code",
         "CHAR_OF_CODE" => "char",
         "ENV" => "env",
+        "FORM_VALUE" => "form_value",
         _ => return None,
     }))
 }
@@ -71,6 +72,7 @@ fn nullary_builtin(kind: &str) -> Option<&'static str> {
         "TIMESTAMP" => "timestamp",
         "MILLIS" => "millis",
         "EXIT_CODE" => "exit_code",
+        "REQUEST_PATH" => "request_path",
         _ => return None,
     })
 }
@@ -489,6 +491,11 @@ fn spec_of(toks: &[Tok], kinds: &Kinds) -> Option<Spec> {
         return None;
     }
     let t = &toks[0];
+    if toks.len() == 1 {
+        if let Some(code) = t.kind.strip_prefix("CUR_") {
+            return Some(Spec::Money(code.to_string())); // a price (dollars)
+        }
+    }
     if t.kind == "LISTOF" {
         return spec_of(&toks[1..], kinds).map(|s| Spec::List(Box::new(s)));
     }
@@ -742,6 +749,10 @@ impl Funcs {
             })
             .collect()
     }
+}
+
+pub fn is_web_rule(s: &Stmt) -> bool {
+    matches!(&s.k, St::Handler { cond, .. } if matches!(&cond.k, Ex::Builtin(n, _) if n == "web_is"))
 }
 
 /// Definitions with the same words for different kinds ("to describe an animal", "to describe a dog") form a
@@ -1569,6 +1580,12 @@ impl<'a> Parser<'a> {
         if let Some(n) = postfix_builtin(k) {
             return Ok(vec![(builtin(n, vec![a.clone()]), j + 1)]);
         }
+        if k == "ASHTML" {
+            return Ok(vec![(builtin("html", vec![a.clone()]), j + 1)]);
+        }
+        if k == "FILLED" {
+            return Ok(self.tight(toks, j + 1)?.into_iter().map(|(m, p)| (builtin("fill", vec![a.clone(), m]), p)).collect());
+        }
         if k == "JOINED_TOGETHER" {
             return Ok(vec![(builtin("join", vec![a.clone(), text("")]), j + 1)]);
         }
@@ -2194,6 +2211,15 @@ impl<'a> Parser<'a> {
         if k == "END" && n == 1 {
             return Ok(Node::End);
         }
+        if k == "ON_OPEN" || k == "ON_POST" {
+            // when someone opens "/notes"
+            if n < 2 || toks[1].kind != "STR" || !toks[1].value.starts_with('/') || (n > 2 && toks[2].kind != "COMMA") {
+                return self.err("Write it like: when someone opens \"/notes\", or: when someone posts to \"/notes/add\".");
+            }
+            let cond = builtin("web_is", vec![text(if k == "ON_OPEN" { "GET" } else { "POST" }), text(&toks[1].value)]);
+            let body = if n == 2 { vec![] } else { vec![self.inline(strip_commas(&toks[3..]))?] };
+            return Ok(Node::Stmt(self.at(St::Handler { cond, body: RefCell::new(body) })));
+        }
         if k == "ON_MESSAGE" {
             let cut = (0..n).find(|&i| toks[i].kind == "COMMA" && !(i + 1 < n && toks[i + 1].kind == "STR"));
             let cond = self.message_cond(sl(toks, 1, cut.unwrap_or(n)))?;
@@ -2500,6 +2526,13 @@ impl<'a> Parser<'a> {
             }
             return self.err("Write it like: wait 2 seconds, or: wait 300 milliseconds.");
         }
+        if k == "RUN" && n > 1 && toks[1].is_word(&["query"]) {
+            return self.query_stmt(toks);
+        }
+        if k == "REDIRECT" {
+            let e = self.one_expr(&toks[1..], "where to go")?;
+            return Ok(self.at(St::Eval(builtin("redirect", vec![e]))));
+        }
         if k == "RUN" {
             let ask = top_positions(toks, &["ANSWER_AS"]);
             if let Some(&a) = ask.last() {
@@ -2565,6 +2598,37 @@ impl<'a> Parser<'a> {
             return self.err(format!("I don't know the word \"{}\".{}", toks[0].text, hint));
         }
         self.err(format!("I couldn't understand this sentence: \"{}\".", show(toks)))
+    }
+
+    /// run the query "select ..." on "app.db" [with a, b and c] [and remember the rows as rows]
+    fn query_stmt(&mut self, toks: &[Tok]) -> Res<S> {
+        let how = "Write it like: run the query \"select * from notes where id = ?\" on \"app.db\" with id and remember the rows as rows.";
+        let n = toks.len();
+        let ask = top_positions(toks, &["ANSWER_AS"]);
+        let end = ask.last().copied().unwrap_or(n);
+        if !ask.is_empty() && (end != n - 2 || toks[n - 1].kind != "WORD") {
+            return self.err(how);
+        }
+        let Some(on) = (2..end).filter(|&p| toks[p].is_word(&["on"])).next_back() else {
+            return self.err(how);
+        };
+        let with = (on + 1..end).find(|&p| toks[p].is_word(&["with"])).unwrap_or(end);
+        let sql = self.one_expr(&toks[2..on], "the query")?;
+        let db = self.one_expr(&toks[on + 1..with], "the database")?;
+        let mut args = vec![db, sql];
+        if with < end {
+            for part in split_top(&toks[with + 1..end], &["COMMA", "AND"]) {
+                if !part.is_empty() {
+                    args.push(self.one_expr(part, "a value for the query")?);
+                }
+            }
+        }
+        let q = builtin("db_query", args);
+        if !ask.is_empty() {
+            let v = self.define(&toks[n - 1]);
+            return Ok(self.at(St::Assign { target: v, expr: q }));
+        }
+        Ok(self.at(St::Eval(q)))
     }
 
     fn set_stmt(&mut self, toks: &[Tok], sep: &str) -> Res<Option<S>> {
@@ -3100,7 +3164,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
                 continue;
             }
             let toks = canonical(&item.text, item.line, &item.file, lx)?;
-            if !toks.is_empty() && toks[0].kind == "ON_MESSAGE" {
+            if !toks.is_empty() && ["ON_MESSAGE", "ON_OPEN", "ON_POST"].contains(&toks[0].kind.as_str()) {
                 stack.clear();
                 p.exit_function();
             }
@@ -3193,6 +3257,15 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
         }
     }
     let mut root = root.into_inner();
+    let rules: Vec<S> = root.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
+    let web: Vec<S> = rules.iter().filter(|s| is_web_rule(s)).cloned().collect();
+    if !web.is_empty() && web.len() != rules.len() {
+        return Err(EngError::new(
+            "A program can be a site or a bot, not both: use either \"when someone opens ...\" or \"when someone sends ...\".",
+            web[0].line,
+            &web[0].file,
+        ));
+    }
     root.extend(fill_families(&funcs));
     funcs.kinds = kinds;
     funcs.currencies = lx.currencies.clone();

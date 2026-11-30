@@ -14,7 +14,9 @@ use crate::types::{float, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 10] = [
+pub const RUNTIME: [(&str, &str); 12] = [
+    ("web.c", include_str!("../../runtime/web.c")),
+    ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
     ("text.c", include_str!("../../runtime/text.c")),
     ("list.c", include_str!("../../runtime/list.c")),
@@ -966,6 +968,39 @@ impl<'a> Gen<'a> {
             }
             "kind_name" => self.call("ptr", "pl_kind_name", &format!("ptr {}", a)),
             "error_kind" => self.call("ptr", "pl_error_kind", ""),
+            "web_is" => self.truthy("pl_web_is", &format!("ptr {}, ptr {}", vs[0], vs[1])),
+            "form_value" => self.call("ptr", "pl_form_value", &format!("ptr {}", a)),
+            "request_path" => self.call("ptr", "pl_request_path", ""),
+            "redirect" => {
+                self.call("void", "pl_redirect", &format!("ptr {}", a));
+                "0".into()
+            }
+            "html" => {
+                let at = at.unwrap();
+                let text = if atn == "Text" {
+                    a
+                } else {
+                    let s = self.to_slot(a, &at);
+                    let d = self.desc(&at);
+                    self.call("ptr", "pl_to_text", &format!("i64 {}, ptr {}", s, d))
+                };
+                self.call("ptr", "pl_html", &format!("ptr {}", text))
+            }
+            "fill" => {
+                let d = self.desc(ts[1].arg(1));
+                self.call("ptr", "pl_fill", &format!("ptr {}, ptr {}, ptr {}", a, vs[1], d))
+            }
+            "db_query" => {
+                let sd = self.string("s");
+                let values = self.call("ptr", "pl_list_of", &format!("ptr {}", sd));
+                for (v, t2) in vs[2..].iter().zip(ts[2..].iter()) {
+                    let s = self.to_slot(v.clone(), t2);
+                    self.call("void", "pl_list_add", &format!("ptr {}, i64 {}", values, s));
+                }
+                let joined = ts[2..].iter().map(|t2| self.types.desc(t2)).collect::<Vec<_>>().join(",");
+                let descs = self.string(&joined);
+                self.call("ptr", "pl_db_query", &format!("ptr {}, ptr {}, ptr {}, ptr {}", vs[0], vs[1], values, descs))
+            }
             "now" => {
                 let id = self.types.kinds()["moment"].id.get();
                 self.call("ptr", "pl_now", &format!("i32 {}", id))
@@ -1656,7 +1691,7 @@ impl<'a> Gen<'a> {
     fn main(&mut self) -> Res<String> {
         self.f = Fn::new("define i32 @main(i32 %argc, ptr %argv)".into());
         let top: Vec<S> = self.prog.iter().filter(|s| !matches!(s.k, St::FuncDef(_))).cloned().collect();
-        self.f.volatile = walk(&top).iter().any(|s| matches!(s.k, St::Try { .. }));
+        self.f.volatile = walk(&top).iter().any(|s| matches!(s.k, St::Try { .. })) || is_web(&self.prog);
         self.sig = None;
         self.emit("call void @pl_init(i32 %argc, ptr %argv)");
         let kinds: Vec<Kind> = self.types.kinds().values().cloned().collect();
@@ -1710,6 +1745,48 @@ impl<'a> Gen<'a> {
         Ok(self.f.text())
     }
 
+    /// A site: wait for a request, run the first rule that matches it, answer; a failing rule gives 500.
+    fn web_loop(&mut self, handlers: &[S]) -> Res<()> {
+        let (poll, stop) = (self.label("site.wait"), self.label("site.stop"));
+        self.start(&poll);
+        let got = self.truthy("pl_web_next", "");
+        let first = self.label("request");
+        self.term(format!("br i1 {}, label %{}, label %{}", got, first, stop));
+        self.start(&first);
+        let jb = self.call("ptr", "pl_try_push", "");
+        let (r, c) = (self.t(), self.t());
+        self.emit(format!("{} = call i32 @_setjmp(ptr {}) returns_twice", r, jb));
+        self.emit(format!("{} = icmp eq i32 {}, 0", c, r));
+        let (run, failed) = (self.label("request.run"), self.label("request.failed"));
+        self.term(format!("br i1 {}, label %{}, label %{}", c, run, failed));
+        self.start(&failed);
+        self.call("void", "pl_web_error", "");
+        self.term(format!("br label %{}", poll));
+        self.start(&run);
+        for h in handlers {
+            // the first rule that matches wins
+            self.emit(format!("store i32 {}, ptr @pl_line", h.line));
+            let (cond, body) = match &h.k {
+                St::Handler { cond, body } => (cond, body.borrow().clone()),
+                _ => unreachable!(),
+            };
+            let c = self.expr(cond)?;
+            let (b, nxt) = (self.label("rule.body"), self.label("rule"));
+            self.term(format!("br i1 {}, label %{}, label %{}", c, b, nxt));
+            self.start(&b);
+            self.f.tries += 1;
+            self.block(&body)?;
+            self.f.tries -= 1;
+            self.call("void", "pl_try_pop", "");
+            self.term(format!("br label %{}", poll));
+            self.start(&nxt);
+        }
+        self.call("void", "pl_try_pop", "");
+        self.term(format!("br label %{}", poll));
+        self.start(&stop);
+        Ok(())
+    }
+
     fn bot_loop(&mut self, handlers: &[S]) -> Res<()> {
         let users = self.types.variables("user");
         let mut names = Vec::new();
@@ -1722,7 +1799,12 @@ impl<'a> Gen<'a> {
         }
         self.extra.push(format!("@pl.user_names = private constant [{} x ptr] [{}]", names.len(), names.join(", ")));
         self.extra.push(format!("@pl.user_descs = private constant [{} x ptr] [{}]", descs.len(), descs.join(", ")));
-        self.emit(format!("call void @pl_bot_start(i32 {}, ptr @pl.user_names, ptr @pl.user_descs)", descs.len()));
+        let web = is_web(&self.prog);
+        self.emit(format!(
+            "call void @pl_{}_start(i32 {}, ptr @pl.user_names, ptr @pl.user_descs)",
+            if web { "web" } else { "bot" },
+            descs.len()
+        ));
         let persist = self.prog.iter().find(|s| matches!(s.k, St::Persist(_))).cloned();
         if let Some(p) = persist {
             let mut rows = Vec::new();
@@ -1737,6 +1819,9 @@ impl<'a> Gen<'a> {
                 _ => unreachable!(),
             };
             self.emit(format!("call void @pl_persist(ptr {}, ptr @pl.persist, i32 {})", path, rows.len()));
+        }
+        if web {
+            return self.web_loop(handlers);
         }
         let (poll, stop) = (self.label("bot.poll"), self.label("bot.stop"));
         self.start(&poll);
@@ -1868,7 +1953,11 @@ fn run(cmd: &mut Command) -> Res<()> {
 }
 
 /// The compiled runtime, cached in the temp folder by a hash of its sources.
-fn runtime_objects(bot: bool, net: bool, lto: bool) -> Res<Vec<PathBuf>> {
+fn is_web(prog: &[S]) -> bool {
+    prog.iter().any(|s| crate::parser::is_web_rule(s))
+}
+
+fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, lto: bool) -> Res<Vec<PathBuf>> {
     let mut parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
     if lto {
         parts.push("-flto");
@@ -1882,11 +1971,17 @@ fn runtime_objects(bot: bool, net: bool, lto: bool) -> Res<Vec<PathBuf>> {
         }
     }
     let mut sources: Vec<&str> = CORE_SOURCES.to_vec();
-    if net || bot {
+    if net || bot || web {
         sources.push("net.c");
     }
-    if bot {
-        sources.push("telegram.c");
+    if bot || web {
+        sources.push("telegram.c"); // visitors keep "their ..." the same way bot users do
+    }
+    if web {
+        sources.push("web.c");
+    }
+    if db {
+        sources.push("db.c");
     }
     let mut objs = Vec::new();
     for name in sources {
@@ -1922,15 +2017,20 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let ll = dir.join("out.ll");
     std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
     let net = ir.contains("call ptr @pl_fetch(") || ir.contains("call ptr @pl_post(");
-    let objs = runtime_objects(bot, net, lto)?;
+    let web = is_web(prog);
+    let db = ir.contains("call ptr @pl_db_query(");
+    let objs = runtime_objects(bot && !web, net, web, db, lto)?;
     let mut cmd = Command::new("clang");
     cmd.arg("-O3");
     if lto {
         cmd.args(["-flto", "-fuse-ld=lld"]);
     }
     cmd.arg("-Wno-override-module").arg(&ll).args(&objs).arg("-o").arg(output).args(["-lgc", "-lm"]);
-    if bot || net {
+    if bot || net || web {
         cmd.arg("-lcurl");
+    }
+    if db {
+        cmd.arg("-lsqlite3");
     }
     let r = run(&mut cmd);
     let _ = std::fs::remove_dir_all(&dir);

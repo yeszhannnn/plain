@@ -94,6 +94,19 @@ static User *user(long long chat) {
 
 void *pl_user_slot(int k) { return &user(cur_chat)->cells[k]; }
 
+/* used by the web server (web.c): visitors are users too */
+void pl_users_setup(int n, const char **names, const char **descs) {
+    nslots = n;
+    slot_names = names;
+    slot_descs = descs;
+}
+void pl_use_user(long long id) { cur_chat = id; }
+static void save(void);
+void pl_memory_save(void) {
+    if (persist_path) save();
+}
+void (*pl_reply_hook)(const char *text);   /* set by the web server: replies go into the page */
+
 static int64_t global_get(const Global *g) {
     if (*g->desc == 'b') return *(unsigned char *)g->addr & 1;
     return *(int64_t *)g->addr;
@@ -249,6 +262,12 @@ void pl_button(const char *s) {
 
 void pl_out_reply(void) {
     char *text = pl_out_take();
+    if (pl_reply_hook) {
+        nbuttons = 0;
+        buttons = NULL;
+        pl_reply_hook(text);
+        return;
+    }
     Buf b = {0};
     char head[64];
     snprintf(head, sizeof head, "{\"chat_id\":%lld,\"text\":", cur_chat);

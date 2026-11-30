@@ -225,7 +225,7 @@ void json_text(Buf *b, const char *s) {
 }
 
 /* the shortest decimal that reads back as the same number, as Python's json writes it */
-static void json_float(Buf *b, double x) {
+void json_float(Buf *b, double x) {
     char tmp[40];
     if (x != x || x - x != 0) x = 0;
     for (int digits = 1; digits <= 17; digits++) {
