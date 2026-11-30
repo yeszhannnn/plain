@@ -14,7 +14,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    ListLit, Logic, Lookup, Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
-                   ErrorMark, Comprehension, BestBy, FromJson, Eval)
+                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -342,6 +342,10 @@ class Parser:
         self.line = 0
         self.file = ""
         self.memo = {}
+        self.frames = []        # function values being read, innermost last
+        self.sentence_toks = []  # the whole sentence being read
+        self.file_ids = {}      # file -> number, for the names of function values
+        self.arity = {}         # name -> how many values the function value in it takes
 
     def err(self, msg):
         raise EngError(msg, self.line, self.file)
@@ -352,7 +356,12 @@ class Parser:
 
     # ── names ──
 
-    def scope_of(self, name):
+    def scope_of(self, name, depth=None):
+        depth = len(self.frames) if depth is None else depth
+        if depth:
+            if name in self.frames[depth - 1]["names"]:
+                return "local"
+            return "local" if self.scope_of(name, depth - 1) is not None else None
         if name.startswith(USER):
             return "user" if name in self.user_vars else None
         if self.func is not None:
@@ -361,15 +370,27 @@ class Parser:
             return "global" if name in self.visible else None
         return "global" if name in self.globals else None
 
-    def make_var(self, name):
-        scope = self.scope_of(name)
+    def make_var(self, name, depth=None):
+        depth = len(self.frames) if depth is None else depth
+        if depth:
+            # inside a function value: its own names, or a name from outside that it copies
+            fr = self.frames[depth - 1]
+            if name in fr["names"]:
+                return Var(name, fr["names"][name], "local", fr["name"])
+            if name not in fr["caps"]:
+                outer = self.make_var(name, depth - 1)
+                fr["caps"][name] = (Var(name, outer.display, "local", fr["name"]), outer)
+            return Var(name, fr["caps"][name][0].display, "local", fr["name"])
+        scope = self.scope_of(name, 0)
         display = {"user": self.user_vars, "local": self.locals, "global": self.globals}[scope][name]
         return Var(name, display, scope, self.func.name if scope == "local" else "")
 
     def define(self, tok):
         name = tok.value
         if self.scope_of(name) is None:
-            if name.startswith(USER):
+            if self.frames:
+                self.frames[-1]["names"][name] = tok.text
+            elif name.startswith(USER):
                 self.user_vars[name] = tok.text
             elif self.func is not None:
                 self.locals[name] = tok.text
@@ -459,6 +480,8 @@ class Parser:
                 if is_word(toks[j] if j < len(toks) else None, "in"):
                     res += [(Builtin("position", [x, t_]), m) for t_, m in self.tight(toks, j + 1)]
             return res
+        if k in ("FUNC_TURNS", "FUNC_TAKES"):
+            return self.function_value(toks, i)
         if k == "LISTOF":
             items, j = self.item_list(toks, i + 1)
             return [(ListLit(items), j)] if items else []
@@ -554,6 +577,66 @@ class Parser:
             return res
         return res + [(Text(t.text), i + 1)]   # an unknown single word is just text
 
+    def function_value(self, toks, i):
+        """a function that turns x into x times 2 / a function that takes a and b and gives back a plus b"""
+        turns = toks[i].kind == "FUNC_TURNS"
+        params, j = [], i + 1
+        while j < len(toks) and toks[j].kind == "WORD" and not (turns and is_word(toks[j], "into")):
+            params.append(toks[j])
+            j += 1
+            if j < len(toks) and toks[j].kind in ("COMMA", "AND"):
+                j += 2 if toks[j].kind == "COMMA" and j + 1 < len(toks) and toks[j + 1].kind == "AND" else 1
+            else:
+                break
+        ends = j < len(toks) and (is_word(toks[j], "into") if turns else toks[j].kind == "GIVES_BACK")
+        if not params or not ends:
+            return []     # a piece of a longer sentence, or not a function value at all
+        names = {}
+        for t in params:
+            if t.value in names:
+                self.err(f'"{t.text}" is used twice in this function. Give each value its own name.')
+            if "." in t.value:
+                self.err(f'"{t.text}" can\'t be the name of a value the function takes. Use one plain word.')
+            names[t.value] = t.text
+        fid = self.file_ids.setdefault(self.file, len(self.file_ids))
+        name = f"fn.{fid}.{self.line}.{toks[i].pos}"
+        # The body is the rest of the sentence, or of the brackets the function value stands in.
+        # It gets a list of its own: what is read there belongs to this function.
+        body = toks[j + 1:]
+        if not body:
+            return []
+        after = body[-1].pos + 1
+        if after < len(self.sentence_toks) and self.sentence_toks[after].kind != "RP":
+            return []
+        frame = {"name": name, "names": dict(names), "caps": {}}
+        saved = self.last_var
+        self.frames.append(frame)
+        try:
+            cands = unique(self.value_cands(body))
+        finally:
+            self.frames.pop()
+            self.last_var = saved
+        res = []
+        for e in cands:
+            used = []
+            for x in walk_expr(e):
+                if isinstance(x, Var) and x.func == name and x.name in frame["caps"] and x.name not in used:
+                    used.append(x.name)
+            res.append((Lambda(name, list(names), e, [frame["caps"][n] for n in used]), len(toks)))
+        return res
+
+    def apply_args(self, toks, i, count=None):
+        """The values after "applied to": a, a and b, a, b and c ... The last one is read tightly."""
+        res = []
+        if count is None or count == 1:
+            res += [([a], j) for a, j in self.tight(toks, i)]
+        if count is None or count > 1:
+            for a, j in self.exprs(toks, i):
+                if j < len(toks) and toks[j].kind in ("COMMA", "AND"):
+                    nxt = j + 2 if toks[j].kind == "COMMA" and j + 1 < len(toks) and toks[j + 1].kind == "AND" else j + 1
+                    res += [([a] + more, m) for more, m in self.apply_args(toks, nxt, None if count is None else count - 1)]
+        return res
+
     def may_be_table(self, name):
         """ "X of Y" is an entry of table X if X was made a table, or if no field or function uses that word."""
         if name in self.tables:
@@ -603,6 +686,8 @@ class Parser:
             return []
         t = toks[j]
         k = t.kind
+        if isinstance(a, Lambda) and k != "APPLY":   # endings after a function value belong to its body
+            return []
         if k in POSTFIX_BUILTINS:
             return [(Builtin(POSTFIX_BUILTINS[k], [a]), j + 1)]
         if k == "JOINED_TOGETHER":
@@ -621,6 +706,9 @@ class Parser:
             return [(Builtin("join", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
         if k == "SPLIT":
             return [(Builtin("split", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
+        if k == "APPLY":
+            count = self.arity.get((a.scope, a.func, a.name)) if isinstance(a, Var) else None
+            return [(Apply(a, args), m) for args, m in self.apply_args(toks, j + 1, count)]
         res = []
         if is_word(t, "with"):
             for x, m in self.exprs(toks, j + 1):
@@ -713,12 +801,12 @@ class Parser:
                 op = ops[k]
                 right_assoc = op[1] == 3
                 for l, lt in build(i, k):
-                    if isinstance(l, New):    # a new thing is never a number: "with mass 2 times m" binds inside
+                    if isinstance(l, (New, Lambda)):    # a new thing or a function is never a number
                         continue
                     if lt and constrained(lt, op) and (lt[0] <= op[1] if right_assoc else lt[0] < op[1]):
                         continue
                     for r, rt in build(k + 1, j):
-                        if isinstance(r, New):
+                        if isinstance(r, (New, Lambda)):
                             continue
                         if rt and constrained(rt, op) and (rt[0] < op[1] if right_assoc else rt[0] <= op[1]):
                             continue
@@ -1184,7 +1272,11 @@ class Parser:
                                 render=lambda c: f"set {describe(c[0])} to {english(c[1])}")
         if target[0] == "var" and isinstance(v, EmptyMap):
             self.tables.add(target[1].value)
-        return self.make_target(target, lambda t: self.at(Assign(t, v)))
+        stmt = self.make_target(target, lambda t: self.at(Assign(t, v)))
+        if isinstance(v, Lambda) and isinstance(stmt.target, Var):    # "f applied to a and b" takes that many
+            t = stmt.target
+            self.arity[(t.scope, t.func, t.name)] = len(v.params)
+        return stmt
 
     def try_is(self, toks):
         if not top_positions(toks, ("IS",)):
@@ -1384,7 +1476,8 @@ def parse_program(src, file="", lx=None):
             _, body = header_split(item.text, item.line, item.file)
             if body:
                 p.memo = {}
-                node = p.sentence(apply_lexicon(normalize(body, lx), lx))
+                p.sentence_toks = apply_lexicon(normalize(body, lx), lx)
+                node = p.sentence(p.sentence_toks)
                 sig.body.append(node)
                 if is_header(node):
                     stack.append(["function", sig.body, False, None])
@@ -1397,6 +1490,7 @@ def parse_program(src, file="", lx=None):
         toks = canonical(item.text, item.line, item.file, lx)
         if toks and toks[0].kind == "ON_MESSAGE":
             close_all()
+        p.sentence_toks = toks
         node = p.sentence(toks)
         if node is None:
             continue

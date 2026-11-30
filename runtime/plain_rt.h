@@ -3,7 +3,8 @@
  * Every value inside a list or a table is a 64-bit slot: whole numbers as is,
  * decimals as their bits, yes/no as 0 or 1, texts, lists and tables as pointers.
  * A short type code ("desc") tells the runtime how to read a slot:
- *   i whole number, f decimal, s text, b yes/no, L<item> list, M<key><value> table.
+ *   i whole number, f decimal, s text, b yes/no, L<item> list, M<key><value> table,
+ *   F function value (a pointer to: the code, then the values it copied).
  */
 #ifndef PLAIN_RT_H
 #define PLAIN_RT_H

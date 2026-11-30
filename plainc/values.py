@@ -91,6 +91,8 @@ def fmt(v, t, depth=0):
         return f"{kind} (" + ", ".join(f"{d}: {fmt(v.fields[k], ft, depth + 1)}" for k, d, ft in KINDS[kind]) + ")"
     if name == "Bool":
         return "true" if v else "false"
+    if name == "Function":
+        return "function"
     if name == "Float":
         return fmt_float(float(v))
     if name == "Int":
@@ -128,6 +130,8 @@ def to_data(v, t):
         return {str(k): to_data(x, t.args[1]) for k, x in v.items()}
     if name == "Float":
         return float(v)
+    if name == "Function":
+        return None
     return v
 
 
@@ -160,6 +164,8 @@ def from_data(v, t):
                 k = int(m.group(1))
             out[k] = from_data(x, t.args[1])
         return out
+    if name == "Function":
+        return None
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
     if name == "Float":
         return float(v) if number else 0.0

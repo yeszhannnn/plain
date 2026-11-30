@@ -106,17 +106,18 @@ pub struct Tok {
     pub dec: f64,
     pub text: String, // original spelling
     pub sym: bool,    // operator written as a symbol (+ * >) rather than a word
+    pub pos: usize,   // place in the sentence after synonyms are applied
 }
 
 impl Tok {
     pub fn new(kind: &str, value: &str, text: &str) -> Tok {
-        Tok { kind: kind.into(), value: value.into(), num: 0, dec: 0.0, text: text.into(), sym: false }
+        Tok { kind: kind.into(), value: value.into(), num: 0, dec: 0.0, text: text.into(), sym: false, pos: 0 }
     }
     pub fn word(value: &str, text: &str) -> Tok {
         Tok::new("WORD", value, text)
     }
     pub fn int(n: i64, text: &str) -> Tok {
-        Tok { kind: "NUM".into(), value: n.to_string(), num: n, dec: 0.0, text: text.into(), sym: false }
+        Tok { kind: "NUM".into(), value: n.to_string(), num: n, dec: 0.0, text: text.into(), sym: false, pos: 0 }
     }
     pub fn is_word(&self, values: &[&str]) -> bool {
         self.kind == "WORD" && values.contains(&self.value.as_str())
@@ -270,7 +271,7 @@ pub fn tokenize(text: &str, line: u32, file: &str) -> Res<Vec<Tok>> {
                 }
                 let t = slice(i, j);
                 let x: f64 = t.parse().unwrap();
-                toks.push(Tok { kind: "DEC".into(), value: float_repr(x), num: 0, dec: x, text: t, sym: false });
+                toks.push(Tok { kind: "DEC".into(), value: float_repr(x), num: 0, dec: x, text: t, sym: false, pos: 0 });
             } else {
                 let t = slice(i, j);
                 let n: i64 = t.parse().unwrap_or(i64::MAX);
@@ -481,6 +482,9 @@ pub fn apply_lexicon(toks: &[Tok], lx: &Lexicon) -> Vec<Tok> {
             merged.push(t.clone());
             i += 1;
         }
+    }
+    for (k, t) in merged.iter_mut().enumerate() {
+        t.pos = k;
     }
     merged
 }

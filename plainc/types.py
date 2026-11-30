@@ -15,7 +15,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval, spec_words)
+                   FromJson, Eval, spec_words, Lambda, Apply)
 from .errors import EngError
 
 
@@ -46,6 +46,11 @@ def MapT(k, v):
     return Con("Map", k, v)
 
 
+def FnT(ret, params):
+    """A function value: what it gives back, then the values it takes."""
+    return Con("Function", ret, *params)
+
+
 def prune(t):
     while isinstance(t, TVar) and t.ref is not None:
         t = t.ref
@@ -63,6 +68,11 @@ def deep(t):
 def con(t):
     t = prune(t)
     return t if isinstance(t, Con) else None
+
+
+def is_fn(t):
+    t = con(t)
+    return t is not None and t.name == "Function"
 
 
 def is_num(t):
@@ -90,6 +100,9 @@ def words(t, plural=False):
         return f"{t.name[5:]}s" if plural else f"a {t.name[5:]}"
     if t.name == "List":
         return "lists" if plural else f"a list of {words(t.args[0], True)}"
+    if t.name == "Function":
+        n = len(t.args) - 1
+        return "functions" if plural else f"a function of {'one value' if n == 1 else f'{n} values'}"
     return "tables" if plural else f"a table from {words(t.args[0], True)} to {words(t.args[1], True)}"
 
 
@@ -111,6 +124,8 @@ def desc(t):
     t = prune(t)
     if t.name.startswith("Kind:"):
         return f"K{KIND_IDS[t.name[5:]]}."
+    if t.name == "Function":
+        return "F"
     return {"Int": "i", "Float": "f", "Text": "s", "Bool": "b"}.get(t.name) or \
         ("L" + desc(t.args[0]) if t.name == "List" else "M" + desc(t.args[0]) + desc(t.args[1]))
 
@@ -401,6 +416,17 @@ class Checker:
             el = self.each_item(e.var, e.items)
             self.sortable(self.expr(e.key))
             return el
+        if isinstance(e, Lambda):
+            params = []
+            for p in e.params:
+                t = self.new()
+                self.vars[("local", e.name, p)] = t
+                params.append(t)
+            for inner, outer in e.captures:
+                self.eq(self.expr(inner), self.expr(outer), "")
+            return FnT(self.expr(e.body), params)
+        if isinstance(e, Apply):
+            return self.apply(e)
         if isinstance(e, Nothing):
             t = self.new()
             self.when_known(t, lambda c: c.name.startswith("Kind:") or self.fail(
@@ -554,6 +580,19 @@ class Checker:
                                                     f'{words(d)} elsewhere.')
         self.calls.append((self.func.name if self.func else None, sig, self.in_handler, self.line, self.file))
         return self.ret[sig.name]
+
+    def apply(self, e):
+        f = self.expr(e.fn)
+        params, ret = [self.new() for _ in e.args], self.new()
+        n = len(e.args)
+        hint = "" if isinstance(e.fn, Var) else (" To use a function value right where it is written, put it in "
+                                               "brackets: (a function that turns x into x plus 1) applied to 3.")
+        self.eq(f, FnT(ret, params), lambda: f'"{english(e.fn)}" is {words(f)}, so it can\'t be applied to '
+                                            f'{"one value" if n == 1 else f"{n} values"}.' +
+                (hint if not is_fn(f) else ""))
+        for a, p in zip(e.args, params):
+            self.flow(self.expr(a), p, lambda s, d: f'"{english(e.fn)}" takes {words(d)} here, not {words(s)}.')
+        return ret
 
     def instantiate(self, sig):
         """A copy of a generic function for one place where it is used."""

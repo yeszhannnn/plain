@@ -56,6 +56,7 @@ add a new book with title "Dune", author "Frank Herbert",
 | список | `1, 2 and 3`, `an empty list` | `1, 2 and 3`; пустой — `nothing` |
 | таблица | `the price of "tea" is 5` | `tea: 5, coffee: 9`; пустая — `nothing` |
 | вещь своего вида | `a new book with title "Dune"` (раздел 6.4) | `book (title: Dune, year: 1965)` |
+| функция | `a function that turns x into x times 2` (раздел 6.5) | `function` |
 
 Типы не объявляются. Компилятор выводит их из того, как значения используются во всей программе, включая параметры своих команд и элементы списков.
 
@@ -445,6 +446,34 @@ say dune.                                       → book (title: Dune, author: F
 - При печати вложенные вещи сокращаются после трёх уровней: `node (value: 1, next: node (...))`.
 - Наследования видов нет.
 
+### 6.5 Функции как значения
+
+Функцию можно создать прямо в выражении, положить в переменную, список, таблицу или поле, передать в другую функцию и вернуть из неё.
+
+```text
+set doubler to a function that turns x into x times 2.
+set adder to a function that takes x and y and gives back x plus y.
+say doubler applied to 21.                       → 42
+say adder applied to 2 and 3.                    → 5
+
+to find the filter of some things by a test
+  give back every t in the things where the test applied to t.
+that's all.
+say the filter of scores by a function that turns s into s is at least 50.
+
+to find the multiplier by a factor, give back a function that turns x into x times the factor.
+set triple to the multiplier by 3.
+```
+
+- `a function that turns X into …` и `a function that takes X and Y and gives back …` создают функцию. Значения, которые она принимает, — отдельные слова через запятые и `and`.
+- Тело — это всё до конца предложения или до закрывающей скобки, если функция стоит в скобках. Поэтому функцию, которую сразу вызывают или перечисляют с другими значениями, берут в скобки: `(a function that turns x into x plus 1) applied to 3`.
+- `F applied to A`, `F applied to A and B` (также `called with`) вызывает функцию. Последнее значение читается коротко, как после `of`: `f applied to x plus 1` означает `(f applied to x) plus 1`.
+- Имена снаружи, которые использует тело, копируются в момент создания функции. Если потом присвоить имени новое значение, функция его не увидит. Списки, таблицы и вещи копируются по ссылке, как везде.
+- Тело — одно значение, без команд. Функция ничего не меняет сама, она только вычисляет результат.
+- Типы значений и результата выводятся из использования. Одна функция-значение работает с одним набором типов; для разных типов создайте две функции или обобщённую функцию `to find …`.
+- `say f` печатает `function`. `is` сравнивает, та же ли это функция. В JSON функция записывается как `null`.
+- Вызов функции, которой не присвоено значение (например, пустое поле вещи), — ошибка выполнения `"the check of e" holds no function yet.`
+
 ## 7. Модули
 
 ```text
@@ -623,7 +652,6 @@ set counts to page as a table of numbers.
 ## 13. Чего пока нет
 
 - наследования видов и интерфейсов;
-- функций как значений (лямбд): их заменяют `sort by`, `every … where`, `… for every …` и `with the largest`;
 - потоков и параллельного выполнения;
 - типов ошибок: `try` перехватывает любую ошибку, её описание — только текст;
 - пакетного менеджера и отладчика;

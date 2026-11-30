@@ -567,6 +567,18 @@ struct Parser<'a> {
     line: u32,
     file: String,
     memo: HashMap<(u8, usize, usize, usize), Cands>,
+    frames: RefCell<Vec<FnFrame>>,       // function values being read, innermost last
+    file_ids: IndexMap<String, usize>,   // file -> number, for the names of function values
+    arity: HashMap<(String, String, String), usize>, // name -> how many values its function value takes
+    sentence_toks: Vec<Tok>,             // the whole sentence being read
+    keep: Vec<Rc<Vec<Tok>>>,             // token lists of function bodies (memo keys point into them)
+}
+
+/// A function value being read: its own names, and the outside names it copies.
+struct FnFrame {
+    name: String,
+    names: IndexMap<String, String>,
+    caps: IndexMap<String, (E, E)>,
 }
 
 const BEST: [(&str, bool); 7] =
@@ -584,6 +596,17 @@ impl<'a> Parser<'a> {
     // ── names ──
 
     fn scope_of(&self, name: &str) -> Option<&'static str> {
+        let depth = self.frames.borrow().len();
+        self.scope_at(name, depth)
+    }
+
+    fn scope_at(&self, name: &str, depth: usize) -> Option<&'static str> {
+        if depth > 0 {
+            if self.frames.borrow()[depth - 1].names.contains_key(name) {
+                return Some("local");
+            }
+            return if self.scope_at(name, depth - 1).is_some() { Some("local") } else { None };
+        }
         if name.starts_with(USER) {
             return if self.user_vars.contains_key(name) { Some("user") } else { None };
         }
@@ -601,7 +624,35 @@ impl<'a> Parser<'a> {
     }
 
     fn make_var(&self, name: &str) -> E {
-        let scope = self.scope_of(name).expect("known name");
+        let depth = self.frames.borrow().len();
+        self.make_var_at(name, depth)
+    }
+
+    fn make_var_at(&self, name: &str, depth: usize) -> E {
+        if depth > 0 {
+            // inside a function value: its own names, or a name from outside that it copies
+            let (fname, own) = {
+                let frames = self.frames.borrow();
+                let fr = &frames[depth - 1];
+                (fr.name.clone(), fr.names.get(name).cloned())
+            };
+            let var = |display: String| ex(Ex::Var(VarRef { name: name.into(), display, scope: "local".into(), func: fname.clone() }));
+            if let Some(display) = own {
+                return var(display);
+            }
+            let known = self.frames.borrow()[depth - 1].caps.get(name).map(|c| c.0.var().unwrap().display.clone());
+            let display = match known {
+                Some(d) => d,
+                None => {
+                    let outer = self.make_var_at(name, depth - 1);
+                    let d = outer.var().unwrap().display.clone();
+                    self.frames.borrow_mut()[depth - 1].caps.insert(name.to_string(), (var(d.clone()), outer));
+                    d
+                }
+            };
+            return var(display);
+        }
+        let scope = self.scope_at(name, 0).expect("known name");
         let display = match scope {
             "user" => &self.user_vars[name],
             "local" => &self.locals[name],
@@ -614,7 +665,12 @@ impl<'a> Parser<'a> {
     fn define(&mut self, tok: &Tok) -> E {
         let name = tok.value.clone();
         if self.scope_of(&name).is_none() {
-            if name.starts_with(USER) {
+            // A new name changes how words read. plainc never reuses what it read in another slice of the
+            // sentence; here slices can share memo keys, so forget what was read before the name existed.
+            self.memo.clear();
+            if !self.frames.borrow().is_empty() {
+                self.frames.borrow_mut().last_mut().unwrap().names.insert(name.clone(), tok.text.clone());
+            } else if name.starts_with(USER) {
                 self.user_vars.insert(name.clone(), tok.text.clone());
             } else if self.func.is_some() {
                 self.locals.insert(name.clone(), tok.text.clone());
@@ -727,6 +783,9 @@ impl<'a> Parser<'a> {
                 }
             }
             return Ok(res);
+        }
+        if k == "FUNC_TURNS" || k == "FUNC_TAKES" {
+            return self.function_value(toks, i);
         }
         if k == "LISTOF" {
             let (items, j) = self.item_list(toks, i + 1)?;
@@ -909,6 +968,96 @@ impl<'a> Parser<'a> {
         Ok(res)
     }
 
+    /// a function that turns x into x times 2 / a function that takes a and b and gives back a plus b
+    fn function_value(&mut self, toks: &[Tok], i: usize) -> Res<Cands> {
+        let turns = toks[i].kind == "FUNC_TURNS";
+        let mut params: Vec<Tok> = Vec::new();
+        let mut j = i + 1;
+        while j < toks.len() && toks[j].kind == "WORD" && !(turns && toks[j].is_word(&["into"])) {
+            params.push(toks[j].clone());
+            j += 1;
+            if j < toks.len() && (toks[j].kind == "COMMA" || toks[j].kind == "AND") {
+                j += if toks[j].kind == "COMMA" && j + 1 < toks.len() && toks[j + 1].kind == "AND" { 2 } else { 1 };
+            } else {
+                break;
+            }
+        }
+        let ends = j < toks.len() && if turns { toks[j].is_word(&["into"]) } else { toks[j].kind == "GIVES_BACK" };
+        if params.is_empty() || !ends {
+            return Ok(vec![]); // a piece of a longer sentence, or not a function value at all
+        }
+        let mut names: IndexMap<String, String> = IndexMap::new();
+        for t in &params {
+            if names.contains_key(&t.value) {
+                return self.err(format!("\"{}\" is used twice in this function. Give each value its own name.", t.text));
+            }
+            if t.value.contains('.') {
+                return self.err(format!("\"{}\" can't be the name of a value the function takes. Use one plain word.", t.text));
+            }
+            names.insert(t.value.clone(), t.text.clone());
+        }
+        let n = self.file_ids.len();
+        let fid = *self.file_ids.entry(self.file.clone()).or_insert(n);
+        let name = format!("fn.{}.{}.{}", fid, self.line, toks[i].pos);
+        // The body is the rest of the sentence, or of the brackets the function value stands in.
+        // It gets a list of its own: what is read there belongs to this function.
+        if j + 1 >= toks.len() {
+            return Ok(vec![]);
+        }
+        let body: Rc<Vec<Tok>> = Rc::new(toks[j + 1..].to_vec());
+        let after = body.last().unwrap().pos + 1;
+        if after < self.sentence_toks.len() && self.sentence_toks[after].kind != "RP" {
+            return Ok(vec![]);
+        }
+        self.keep.push(body.clone());
+        self.frames.borrow_mut().push(FnFrame { name: name.clone(), names: names.clone(), caps: IndexMap::new() });
+        let saved = self.last_var.clone();
+        let got = self.value_cands(&body);
+        let frame = self.frames.borrow_mut().pop().unwrap();
+        self.last_var = saved;
+        let cands = ustr(got?);
+        let mut res = Vec::new();
+        for e in cands {
+            let mut all = Vec::new();
+            walk_expr(&e, &mut all);
+            let mut used: Vec<String> = Vec::new();
+            for x in &all {
+                if let Ex::Var(v) = &x.k {
+                    if v.func == name && frame.caps.contains_key(&v.name) && !used.contains(&v.name) {
+                        used.push(v.name.clone());
+                    }
+                }
+            }
+            let captures = used.iter().map(|u| frame.caps[u].clone()).collect();
+            let lam = ex(Ex::Lambda { name: name.clone(), params: names.keys().cloned().collect(), body: e, captures });
+            res.push((lam, toks.len()));
+        }
+        Ok(res)
+    }
+
+    /// The values after "applied to": a, a and b, a, b and c ... The last one is read tightly.
+    fn apply_args(&mut self, toks: &[Tok], i: usize, count: Option<usize>) -> Res<Vec<(Vec<E>, usize)>> {
+        let mut res = Vec::new();
+        if count.is_none() || count == Some(1) {
+            for (a, j) in self.tight(toks, i)? {
+                res.push((vec![a], j));
+            }
+        }
+        if count.is_none() || count.unwrap() > 1 {
+            for (a, j) in self.exprs(toks, i)? {
+                if j < toks.len() && (toks[j].kind == "COMMA" || toks[j].kind == "AND") {
+                    let nxt = if toks[j].kind == "COMMA" && j + 1 < toks.len() && toks[j + 1].kind == "AND" { j + 2 } else { j + 1 };
+                    for (more, m) in self.apply_args(toks, nxt, count.map(|c| c - 1))? {
+                        let mut v = vec![a.clone()];
+                        v.extend(more);
+                        res.push((v, m));
+                    }
+                }
+            }
+        }
+        Ok(res)
+    }
+
     /// "X of Y" is an entry of table X if X was made a table, or if no field or function uses that word.
     fn may_be_table(&self, name: &str) -> bool {
         if self.tables.contains(name) {
@@ -977,6 +1126,9 @@ impl<'a> Parser<'a> {
         }
         let t = &toks[j];
         let k = t.kind.as_str();
+        if matches!(a.k, Ex::Lambda { .. }) && k != "APPLY" {
+            return Ok(vec![]); // endings after a function value belong to its body
+        }
         if let Some(n) = postfix_builtin(k) {
             return Ok(vec![(builtin(n, vec![a.clone()]), j + 1)]);
         }
@@ -1006,6 +1158,14 @@ impl<'a> Parser<'a> {
         }
         if k == "SPLIT" {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("split", vec![a.clone(), s]), m)).collect());
+        }
+        if k == "APPLY" {
+            let count = a.var().and_then(|v| self.arity.get(&(v.scope.clone(), v.func.clone(), v.name.clone())).copied());
+            return Ok(self
+                .apply_args(toks, j + 1, count)?
+                .into_iter()
+                .map(|(args, m)| (ex(Ex::Apply { func: a.clone(), args }), m))
+                .collect());
         }
         let mut res = Vec::new();
         if t.is_word(&["with"]) {
@@ -1135,8 +1295,8 @@ impl<'a> Parser<'a> {
                 let op = ops[k];
                 let right_assoc = op.1 == 3;
                 for (l, lt) in build(i, k, operands, ops, memo) {
-                    if matches!(l.k, Ex::New(..)) {
-                        continue; // a new thing is never a number: "with mass 2 times m" binds inside
+                    if matches!(l.k, Ex::New(..) | Ex::Lambda { .. }) {
+                        continue; // a new thing or a function is never a number
                     }
                     if let Some(lt) = lt {
                         if constrained(lt, op) && (if right_assoc { lt.0 <= op.1 } else { lt.0 < op.1 }) {
@@ -1144,7 +1304,7 @@ impl<'a> Parser<'a> {
                         }
                     }
                     for (r, rt) in build(k + 1, j, operands, ops, memo) {
-                        if matches!(r.k, Ex::New(..)) {
+                        if matches!(r.k, Ex::New(..) | Ex::Lambda { .. }) {
                             continue;
                         }
                         if let Some(rt) = rt {
@@ -1956,7 +2116,18 @@ impl<'a> Parser<'a> {
                 self.tables.insert(tok.value.clone());
             }
         }
-        Ok(Some(self.make_target(target, |p, t| p.at(St::Assign { target: t, expr: v }))))
+        let lam_params = match &v.k {
+            Ex::Lambda { params, .. } => Some(params.len()),
+            _ => None,
+        };
+        let stmt = self.make_target(target, |p, t| p.at(St::Assign { target: t, expr: v }));
+        if let (Some(n), St::Assign { target, .. }) = (lam_params, &stmt.k) {
+            if let Some(t) = target.var() {
+                // "f applied to a and b" takes that many values
+                self.arity.insert((t.scope.clone(), t.func.clone(), t.name.clone()), n);
+            }
+        }
+        Ok(Some(stmt))
     }
 
     fn try_is(&mut self, toks: &[Tok]) -> Res<Option<S>> {
@@ -2352,6 +2523,11 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             line: 0,
             file: String::new(),
             memo: HashMap::new(),
+            frames: RefCell::new(Vec::new()),
+            file_ids: IndexMap::new(),
+            arity: HashMap::new(),
+            sentence_toks: Vec::new(),
+            keep: Vec::new(),
         };
         let mut stack: Vec<Frame> = Vec::new();
 
@@ -2378,6 +2554,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
                     Some(b) if !b.is_empty() => {
                         p.memo.clear();
                         let toks = apply_lexicon(&normalize(&b, lx), lx);
+                        p.sentence_toks = toks.clone();
                         let node = p.inline(&toks)?;
                         sig.body.borrow_mut().push(node.clone());
                         if is_header(&node) {
@@ -2396,6 +2573,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
                 stack.clear();
                 p.exit_function();
             }
+            p.sentence_toks = toks.clone();
             let node = p.sentence(&toks)?;
             let pop = |stack: &mut Vec<Frame>, p: &mut Parser| {
                 if let Some(f) = stack.pop() {

@@ -74,6 +74,9 @@ void pl_fail(const char *fmt, ...) {
 
 void pl_raise(const char *text) { pl_fail("%s", nz(text)); }
 
+/* "f applied to x" where f was never given a function */
+void pl_no_function(const char *what) { pl_fail("\"%s\" holds no function yet.", what); }
+
 void *pl_alloc(size_t n) { return GC_MALLOC(n ? n : 1); }
 char *pl_alloc_text(size_t n) { return GC_MALLOC_ATOMIC(n ? n : 1); }
 const char *nz(const char *s) { return s ? s : ""; }
@@ -183,6 +186,9 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
         return d + 1;
     case 'b':
         buf_puts(b, v ? "true" : "false");
+        return d + 1;
+    case 'F':
+        buf_puts(b, "function");
         return d + 1;
     case 'L': {
         List *l = (List *)(intptr_t)v;

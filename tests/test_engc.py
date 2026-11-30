@@ -209,6 +209,48 @@ class ListsAndErrors(unittest.TestCase):
                          "one, two three four\n")
 
 
+class FunctionValues(unittest.TestCase):
+    def test_make_apply_and_copy(self):
+        text = ("set f to a function that turns x into x times 2.\n"
+                "set g to a function that takes a1 and b1 and gives back a1 minus b1.\n"
+                "set k to 1.\nset h to a function that turns n into n plus k.\nset k to 100.\n"
+                "say f applied to 21 and then g applied to 10 and 4 and then h applied to 1.\n"
+                "say f.\n")
+        expected = "42 6 2\nfunction\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_higher_order_and_closures_in_functions(self):
+        text = ("to find the maker of a step\n  set base to step times 10.\n"
+                "  give back a function that turns x into x plus base.\nthat's all.\n"
+                "to find the result of a rule on a value, give back the rule applied to the value.\n"
+                "set m to the maker of 2.\nsay the result of m on 1.\n"
+                "say the result of (a function that turns w into w in uppercase) on \"ok\".\n"
+                "set curry to a function that turns a1 into a function that turns b1 into a1 minus b1.\n"
+                "say (curry applied to 10) applied to 3.\n")
+        expected = "21\nOK\n7\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_empty_function_fails_the_same_way(self):
+        with self.assertRaises(EngError):
+            engc.compile_source("set f to 5.\nsay f applied to 1.\n")
+        text = ("a rule has a name and a check.\nset ok to a function that turns n into n is 1.\n"
+                "set r to a new rule with check ok.\nset e to a new rule.\n"
+                "say the check of r applied to 1.\nsay the check of e applied to 1.\n")
+        a, b = interpreted(text), native(text)
+        self.assertEqual(a, b)
+        self.assertEqual(a[0], "true\n")
+        self.assertIn('"the check of e" holds no function yet.', a[1])
+
+    def test_body_runs_to_the_end_of_the_sentence(self):
+        self.assertEqual(core("set f to a function that turns n into n is more than 10."),
+                         "Assign(Var(f), Lambda(n; Cmp(>, Var(n), Int(10))))")
+        with self.assertRaises(EngError) as e:
+            engc.compile_source("say a function that turns x into x plus 1 applied to 3.\n")
+        self.assertIn("put it in brackets", e.exception.message)
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -531,6 +573,11 @@ BAD_PROGRAMS = [
     "set l to 1 and 2.\nsort l by.\n",
     "give back 5.\n",
     'use "nowhere.eng".\n',
+    "set f to a function that turns x into x times 2.\nsay f applied to \"hi\".\n",
+    "set f to 5.\nsay f applied to 1.\n",
+    "say a function that turns x into x plus 1 applied to 3.\n",
+    "set f to a function that turns x and x into x.\n",
+    "set f to a function that takes x and y and gives back x.\nsay f applied to 1.\n",
 ]
 
 

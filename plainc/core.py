@@ -196,6 +196,25 @@ class BestBy:
     def __str__(self): return f"{'Largest' if self.largest else 'Smallest'}By({self.var}, {self.items}, {self.key})"
 
 @dataclass(eq=False)
+class Lambda:
+    """a function that turns x into x times 2: a function as a value.
+
+    Names from outside that the body uses are copied when the function value is made:
+    captures holds (the name inside the function, the value outside it)."""
+    name: str                 # unique: "fn.<file>.<line>.<place>"
+    params: list
+    body: object
+    captures: list = field(default_factory=list)
+    def __str__(self): return f"Lambda({', '.join(self.params)}; {self.body})"
+
+@dataclass(eq=False)
+class Apply:
+    """f applied to 5"""
+    fn: object
+    args: list
+    def __str__(self): return f"Apply({self.fn}, {_args(self.args)})"
+
+@dataclass(eq=False)
 class Msg:
     def __str__(self): return "Message"
 
@@ -529,7 +548,110 @@ def english(e, top=True):
     if isinstance(e, BestBy):
         return f"the {english(e.var)} in {english(e.items)} with the {'largest' if e.largest else 'smallest'} " \
                f"{english(e.key)}"
+    if isinstance(e, Lambda):
+        s = f"a function that turns {' and '.join(e.params)} into {english(e.body)}"
+        return s if top else f"({s})"
+    if isinstance(e, Apply):
+        s = f"{english(e.fn, False)} applied to {' and '.join(english(a, False) for a in e.args)}"
+        return s if top else f"({s})"
     return str(e)
+
+
+def children(e):
+    """The expressions directly inside an expression, in a fixed order (compiler-rs has the same)."""
+    if isinstance(e, (Bin, Cmp)):
+        return [e.left, e.right]
+    if isinstance(e, Random):
+        return [e.low, e.high]
+    if isinstance(e, Logic):
+        return list(e.args)
+    if isinstance(e, (OneOf, ListLit, Concat)):
+        return list(e.items if not isinstance(e, Concat) else e.parts)
+    if isinstance(e, Builtin):
+        return list(e.args)
+    if isinstance(e, RandomItem):
+        return [e.items]
+    if isinstance(e, FromJson):
+        return [e.expr]
+    if isinstance(e, Index):
+        return [e.container] + ([e.index] if e.index is not None else [])
+    if isinstance(e, Slice):
+        return [e.container, e.start, e.end]
+    if isinstance(e, Lookup):
+        return [e.table, e.key]
+    if isinstance(e, Call):
+        return list(e.args)
+    if isinstance(e, New):
+        return [x for _, x in e.inits]
+    if isinstance(e, Field):
+        return [e.obj]
+    if isinstance(e, Comprehension):
+        return [e.var, e.items] + ([e.expr] if e.expr is not None else []) + ([e.cond] if e.cond is not None else [])
+    if isinstance(e, BestBy):
+        return [e.var, e.items, e.key]
+    if isinstance(e, Lambda):
+        return [outer for _, outer in e.captures] + [e.body]
+    if isinstance(e, Apply):
+        return [e.fn] + list(e.args)
+    return []
+
+
+def walk_expr(e):
+    """An expression and everything inside it, depth first."""
+    yield e
+    for c in children(e):
+        yield from walk_expr(c)
+
+
+def stmt_exprs(s):
+    """The expressions directly inside a statement (not inside its nested statements)."""
+    if isinstance(s, (Assign, AddTo)):
+        return [s.target, s.expr]
+    if isinstance(s, (Print, Fail)):
+        return list(s.parts)
+    if isinstance(s, WriteFile):
+        return [s.path] + list(s.parts)
+    if isinstance(s, Reply):
+        return list(s.parts) + list(s.buttons)
+    if isinstance(s, Repeat):
+        return [s.count]
+    if isinstance(s, (While, If, Handler)):
+        return [s.cond]
+    if isinstance(s, ForEach):
+        return [s.var, s.items]
+    if isinstance(s, ForRange):
+        return [s.var, s.start, s.end]
+    if isinstance(s, Return):
+        return [s.expr] if s.expr is not None else []
+    if isinstance(s, RemoveValue):
+        return [s.items, s.value]
+    if isinstance(s, RemoveAt):
+        return [s.items, s.index]
+    if isinstance(s, RemoveKey):
+        return [s.table, s.key]
+    if isinstance(s, (DeleteFile, Persist)):
+        return [s.path]
+    if isinstance(s, (Eval, Reverse)):
+        return [s.expr if isinstance(s, Eval) else s.items]
+    if isinstance(s, CallStmt):
+        return [s.call]
+    if isinstance(s, Sort):
+        return [s.items] + ([s.var] if s.var is not None else []) + ([s.key] if s.key is not None else [])
+    if isinstance(s, Ask):
+        return [s.prompt, s.target]
+    return []
+
+
+def lambdas_in(prog):
+    """Every function value written in the program, once each, in a fixed order."""
+    out, seen = [], set()
+    for s in walk_stmts(prog):
+        for top in stmt_exprs(s):
+            for e in walk_expr(top):
+                if isinstance(e, Lambda) and e.name not in seen:
+                    seen.add(e.name)
+                    out.append(e)
+    return out
 
 
 def clone_body(body, old_name, new_name):
@@ -553,5 +675,9 @@ def clone_body(body, old_name, new_name):
         new.__dict__.pop("ty", None)
         if isinstance(new, Var) and new.func == old_name:
             new.func = new_name
+        elif isinstance(new, Var) and new.func.startswith("fn."):
+            new.func = f"{new.func}.{new_name}"       # a function value inside the copy gets its own name
+        if isinstance(new, Lambda):
+            new.name = f"{new.name}.{new_name}"
         return new
     return walk(body)

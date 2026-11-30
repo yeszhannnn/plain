@@ -689,6 +689,25 @@
     ],
     "EXIT_CODE": [
       "exit code"
+    ],
+    "FUNC_TURNS": [
+      "function that turns",
+      "function which turns",
+      "function turning"
+    ],
+    "FUNC_TAKES": [
+      "function that takes",
+      "function which takes",
+      "function taking"
+    ],
+    "GIVES_BACK": [
+      "and gives back",
+      "and returns",
+      "giving back"
+    ],
+    "APPLY": [
+      "applied to",
+      "called with"
     ]
   },
   "symbols": {

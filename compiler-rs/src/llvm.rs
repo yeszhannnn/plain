@@ -259,6 +259,7 @@ impl<'a> Gen<'a> {
             "Bool" => "false".into(),
             "Text" => self.string(""),
             n if n.starts_with("Kind:") => "null".into(),
+            "Function" => "null".into(),
             "List" => {
                 let d = self.desc(t.arg(0));
                 self.call("ptr", "pl_list_of", &format!("ptr {}", d))
@@ -455,6 +456,20 @@ impl<'a> Gen<'a> {
                 let s = self.call("i64", "pl_obj_get", &format!("ptr {}, i32 {}, i32 {}", o, k.id.get(), fi));
                 self.from_slot(s, &t)
             }
+            Ex::Lambda { name, captures, .. } => {
+                let env = self.call("ptr", "pl_alloc", &format!("i64 {}", 8 * (captures.len() + 1)));
+                self.emit(format!("store ptr @plain.{}, ptr {}", san(name), env));
+                for (k, (_, outer)) in captures.iter().enumerate() {
+                    let v = self.expr(outer)?;
+                    let ot = self.ty(outer);
+                    let v = self.to_slot(v, &ot);
+                    let p = self.t();
+                    self.emit(format!("{} = getelementptr inbounds i64, ptr {}, i64 {}", p, env, k + 1));
+                    self.emit(format!("store i64 {}, ptr {}", v, p));
+                }
+                env
+            }
+            Ex::Apply { .. } => self.apply(e)?,
             Ex::New(kind, inits) => {
                 let o = self.call("ptr", "pl_obj_new", &format!("i32 {}", kind.id.get()));
                 let fields: HashMap<String, Ty> = self.types.kind_fields(kind).into_iter().collect();
@@ -589,7 +604,7 @@ impl<'a> Gen<'a> {
             self.emit(format!("{} = icmp {} i32 {}, 0", r, pred, c));
             return Ok(r);
         }
-        if lt.name().starts_with("Kind:") {
+        if lt.name().starts_with("Kind:") || lt.name() == "Function" {
             self.emit(format!("{} = icmp {} ptr {}, {}", r, pred, a, b));
             return Ok(r);
         }
@@ -631,6 +646,39 @@ impl<'a> Gen<'a> {
         self.start(&done);
         let r = self.t();
         self.emit(format!("{} = load i1, ptr {}", r, slot));
+        Ok(r)
+    }
+
+    /// f applied to x: a function value is a pointer to its code, followed by the values it copied.
+    fn apply(&mut self, e: &E) -> Res<String> {
+        let (func, args) = match &e.k {
+            Ex::Apply { func, args } => (func, args),
+            _ => unreachable!(),
+        };
+        let fv = self.expr(func)?;
+        let ft = self.ty(func);
+        let ret = ft.arg(0).clone();
+        let mut out = Vec::new();
+        for (k, x) in args.iter().enumerate() {
+            let pt = ft.arg(k + 1).clone();
+            let v = self.expr(x)?;
+            let xt = self.ty(x);
+            let v = self.conv(v, &xt, &pt);
+            out.push(format!("{} {}", llt(&pt), v));
+        }
+        let ok = self.t();
+        self.emit(format!("{} = icmp ne ptr {}, null", ok, fv));
+        let (good, bad) = (self.label("fn.ok"), self.label("fn.none"));
+        self.term(format!("br i1 {}, label %{}, label %{}, !prof !0", ok, good, bad));
+        self.start(&bad);
+        let what = self.string(&en(func));
+        self.emit(format!("call void @pl_no_function(ptr {})", what));
+        self.term("unreachable");
+        self.start(&good);
+        let (code, r) = (self.t(), self.t());
+        self.emit(format!("{} = load ptr, ptr {}", code, fv));
+        let rest: String = out.iter().map(|a| format!(", {}", a)).collect();
+        self.emit(format!("{} = call {} {}(ptr {}{})", r, llt(&ret), code, fv, rest));
         Ok(r)
     }
 
@@ -1384,6 +1432,48 @@ impl<'a> Gen<'a> {
         Ok(self.f.text())
     }
 
+    /// The code of a function value: it gets the value itself (with the copied names) and its arguments.
+    fn lambda_function(&mut self, lam: &E) -> Res<String> {
+        let (name, params, body, captures) = match &lam.k {
+            Ex::Lambda { name, params, body, captures } => (name, params, body, captures),
+            _ => unreachable!(),
+        };
+        let ft = self.ty(lam);
+        let ret = ft.arg(0).clone();
+        let ps: String = params.iter().enumerate().map(|(k, n)| format!(", {} %p.{}", llt(ft.arg(k + 1)), san(n))).collect();
+        let header = format!("define internal {} @plain.{}(ptr %env{})", llt(&ret), san(name), ps);
+        self.f = Fn::new(header);
+        self.sig = None;
+        let local_types: IndexMap<String, Ty> =
+            self.types.variables("local").into_iter().filter(|(_, f, _)| f == name).map(|(n, _, t)| (n, t)).collect();
+        for (n, t) in &local_types {
+            self.alloca(&format!("%l.{}", san(n)), llt(t));
+        }
+        for (k, n) in params.iter().enumerate() {
+            self.emit(format!("store {} %p.{}, ptr %l.{}", llt(ft.arg(k + 1)), san(n), san(n)));
+        }
+        let copied: Vec<String> = captures.iter().map(|(inner, _)| inner.var().unwrap().name.clone()).collect();
+        for (k, n) in copied.iter().enumerate() {
+            let t = local_types[n].clone();
+            let (p, v) = (self.t(), self.t());
+            self.emit(format!("{} = getelementptr inbounds i64, ptr %env, i64 {}", p, k + 1));
+            self.emit(format!("{} = load i64, ptr {}", v, p));
+            let got = self.from_slot(v, &t);
+            self.emit(format!("store {} {}, ptr %l.{}", llt(&t), got, san(n)));
+        }
+        for (n, t) in &local_types {
+            if !params.contains(n) && !copied.contains(n) {
+                let z = self.zero(t);
+                self.emit(format!("store {} {}, ptr %l.{}", llt(t), z, san(n)));
+            }
+        }
+        let r = self.expr(body)?;
+        let bt = self.ty(body);
+        let v = self.conv(r, &bt, &ret);
+        self.term(format!("ret {} {}", llt(&ret), v));
+        Ok(self.f.text())
+    }
+
     fn main(&mut self) -> Res<String> {
         self.f = Fn::new("define i32 @main(i32 %argc, ptr %argv)".into());
         let top: Vec<S> = self.prog.iter().filter(|s| !matches!(s.k, St::FuncDef(_))).cloned().collect();
@@ -1499,6 +1589,9 @@ impl<'a> Gen<'a> {
             if let St::FuncDef(sig) = &s.k {
                 fns.push(self.function(sig)?);
             }
+        }
+        for lam in lambdas_in(&self.prog.clone()) {
+            fns.push(self.lambda_function(&lam)?);
         }
         let main = self.main()?;
         let mut out = vec!["; generated by engc from Plain source; link with runtime/*.c and -lgc".to_string(), String::new()];

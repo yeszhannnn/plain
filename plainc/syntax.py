@@ -2,7 +2,7 @@
 
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .errors import EngError
 
@@ -38,6 +38,7 @@ class Tok:
     value: object       # lowercase word / number / string / keyword source text
     text: str = ""      # original spelling, used for unquoted text and messages
     sym: bool = False   # operator written as a symbol (+ * >) rather than a word
+    pos: int = field(default=0, compare=False)   # place in the sentence after synonyms are applied
 
     def __repr__(self):
         return f"{self.kind}({self.value!r})" if self.kind in ("WORD", "NUM", "DEC", "STR") else self.kind
@@ -310,6 +311,8 @@ def apply_lexicon(toks, lx):
         else:
             merged.append(t)
             i += 1
+    for k, t in enumerate(merged):
+        t.pos = k
     return merged
 
 

@@ -14,7 +14,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    EmptyMap, Exit, ForEach, ForRange, FuncDef, Handler, If, Index, IsNum, ListLit, Logic, Lookup,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
-                   english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval)
+                   english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
+                   Lambda, Apply)
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
@@ -53,6 +54,15 @@ def coerce(v, t):
     if t.name == "Float" and isinstance(v, int) and not isinstance(v, bool):
         return float(v)
     return v
+
+
+class FnVal:
+    """A function value: the function as written, and the outside values it copied when it was made."""
+    __slots__ = ("lam", "env")
+
+    def __init__(self, lam, env):
+        self.lam = lam
+        self.env = env
 
 
 class Telegram:
@@ -286,6 +296,10 @@ class Interpreter:
                 if (keys[i] > keys[best]) if e.largest else (keys[i] < keys[best]):
                     best = i
             return items[best]
+        if isinstance(e, Lambda):
+            return FnVal(e, {inner.name: self.ev(outer) for inner, outer in e.captures})
+        if isinstance(e, Apply):
+            return self.apply(e)
         if isinstance(e, New):
             fields = {f: zero(t) for f, _, t in KINDS[e.kind.name]}
             types = {f: t for f, _, t in KINDS[e.kind.name]}
@@ -513,6 +527,24 @@ class Interpreter:
             t = self.types.ret_type(sig)
             return zero(t) if value is None else coerce(value, t)
         return None
+
+    def apply(self, e):
+        fv = self.ev(e.fn)
+        args = [self.ev(a) for a in e.args]
+        if fv is None:
+            self.fail(f'"{english(e.fn)}" holds no function yet.')
+        lam = fv.lam
+        ft = self.T(lam)
+        frame = {name: zero(t) for name, t in self.local_types.get(lam.name, {}).items()}
+        frame.update(fv.env)
+        for name, v, t in zip(lam.params, args, ft.args[1:]):
+            frame[name] = coerce(v, t)
+        self.frames.append(frame)
+        try:
+            value = self.ev(lam.body)
+        finally:
+            self.frames.pop()
+        return coerce(value, ft.args[0])
 
     # ── statements ──
 

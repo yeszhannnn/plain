@@ -66,6 +66,12 @@ fn list_t(t: Ty) -> Ty {
 fn map_t(k: Ty, v: Ty) -> Ty {
     mk("Map", vec![k, v])
 }
+/// A function value: what it gives back, then the values it takes.
+fn fn_t(ret: Ty, params: Vec<Ty>) -> Ty {
+    let mut args = vec![ret];
+    args.extend(params);
+    mk("Function", args)
+}
 pub fn kind_con(k: &KindInfo) -> Ty {
     mk(&format!("Kind:{}", k.name), vec![])
 }
@@ -313,6 +319,16 @@ impl Checker {
                     "lists".into()
                 } else {
                     format!("a list of {}", self.words(&c.args[0], true))
+                }
+            }
+            "Function" => {
+                let n = c.args.len() - 1;
+                if plural {
+                    "functions".into()
+                } else if n == 1 {
+                    "a function of one value".into()
+                } else {
+                    format!("a function of {} values", n)
                 }
             }
             _ => {
@@ -697,6 +713,56 @@ impl Checker {
                 let kt = self.expr(key)?;
                 self.sortable(kt)?;
                 Ok(el)
+            }
+            Ex::Lambda { name, params, body, captures } => {
+                let mut ps = Vec::new();
+                for p in params {
+                    let t = self.new();
+                    self.vars.insert(("local".into(), name.clone(), p.clone()), t.clone());
+                    ps.push(t);
+                }
+                for (inner, outer) in captures {
+                    let a = self.expr(inner)?;
+                    let b = self.expr(outer)?;
+                    self.eq(&a, &b, m(""))?;
+                }
+                let r = self.expr(body)?;
+                Ok(fn_t(r, ps))
+            }
+            Ex::Apply { func, args } => {
+                let f = self.expr(func)?;
+                let ps: Vec<Ty> = args.iter().map(|_| self.new()).collect();
+                let ret = self.new();
+                let n = args.len();
+                let (func2, f2) = (func.clone(), f.clone());
+                let hint = if func.var().is_some() {
+                    ""
+                } else {
+                    " To use a function value right where it is written, put it in brackets: (a function that turns x into x plus 1) applied to 3."
+                };
+                self.eq(
+                    &f,
+                    &fn_t(ret.clone(), ps.clone()),
+                    Rc::new(move |c| {
+                        format!(
+                            "\"{}\" is {}, so it can't be applied to {}.{}",
+                            en(&func2),
+                            c.words(&f2, false),
+                            if n == 1 { "one value".to_string() } else { format!("{} values", n) },
+                            if c.is_name(&f2, "Function") { "" } else { hint }
+                        )
+                    }),
+                )?;
+                for (a, p) in args.iter().zip(ps) {
+                    let t = self.expr(a)?;
+                    let func3 = func.clone();
+                    self.flow(
+                        t,
+                        p,
+                        Rc::new(move |c, s, d| format!("\"{}\" takes {} here, not {}.", en(&func3), c.words(d, false), c.words(s, false))),
+                    )?;
+                }
+                Ok(ret)
             }
             Ex::Nothing => {
                 let t = self.new();
@@ -1830,6 +1896,7 @@ impl Types {
             "Float" => "f".into(),
             "Text" => "s".into(),
             "Bool" => "b".into(),
+            "Function" => "F".into(),
             "List" => format!("L{}", self.desc(&c.args[0])),
             _ => format!("M{}{}", self.desc(&c.args[0]), self.desc(&c.args[1])),
         }

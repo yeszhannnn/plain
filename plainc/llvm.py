@@ -13,7 +13,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, is_bot, walk_stmts, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval)
+                   FromJson, Eval, Lambda, Apply, lambdas_in)
 from .errors import EngError
 from .types import BOOL, FLOAT, INT, TEXT, desc
 
@@ -23,7 +23,8 @@ CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c"]
 NET_SOURCES = ["net.c"]
 BOT_SOURCES = ["telegram.c"]
 
-LLT = {"Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void"}
+LLT = {"Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void",
+       "Function": "ptr"}
 
 with open(os.path.join(RUNTIME_DIR, "declarations.llvm"), encoding="utf-8") as _f:
     DECLS = _f.read().rstrip("\n")   # the runtime's functions, shared with compiler-rs
@@ -184,7 +185,7 @@ class Gen:
             return "false"
         if t.name == "Text":
             return self.string("")
-        if t.name.startswith("Kind:"):
+        if t.name.startswith("Kind:") or t.name == "Function":
             return "null"
         if t.name == "List":
             return self.call("ptr", "pl_list_of", f"ptr {self.desc(t.args[0])}")
@@ -319,6 +320,17 @@ class Gen:
             o = self.expr(e.obj)
             s = self.call("i64", "pl_obj_get", f"ptr {o}, i32 {e.kind.id}, i32 {e.kind.fields.index(e.field)}")
             return self.from_slot(s, t)
+        if isinstance(e, Lambda):
+            env = self.call("ptr", "pl_alloc", f"i64 {8 * (len(e.captures) + 1)}")
+            f.emit(f"store ptr @plain.{san(e.name)}, ptr {env}")
+            for k, (_, outer) in enumerate(e.captures, 1):
+                v = self.to_slot(self.expr(outer), self.T(outer))
+                p = f.t()
+                f.emit(f"{p} = getelementptr inbounds i64, ptr {env}, i64 {k}")
+                f.emit(f"store i64 {v}, ptr {p}")
+            return env
+        if isinstance(e, Apply):
+            return self.apply(e)
         if isinstance(e, New):
             o = self.call("ptr", "pl_obj_new", f"i32 {e.kind.id}")
             fields = dict(self.types.kind_fields(e.kind))
@@ -380,7 +392,7 @@ class Gen:
             c = self.call("i32", "pl_text_cmp", f"ptr {a}, ptr {b}")
             f.emit(f"{r} = icmp {pred} i32 {c}, 0")
             return r
-        if lt.name.startswith("Kind:"):
+        if lt.name.startswith("Kind:") or lt.name == "Function":
             f.emit(f"{r} = icmp {pred} ptr {a}, {b}")
             return r
         if lt.name in ("List", "Map"):
@@ -423,6 +435,26 @@ class Gen:
             args.append(f"{llt(pt)} {self.conv(self.expr(x), self.T(x), pt)}")
         ret = self.types.ret_type(sig) if sig.returns else None
         return self.call(llt(ret) if ret else "void", f"plain.{sig.name}", ", ".join(args))
+
+    def apply(self, e):
+        """f applied to x: a function value is a pointer to its code, followed by the values it copied."""
+        f = self.f
+        fv = self.expr(e.fn)
+        ft = self.T(e.fn)
+        ret, params = ft.args[0], ft.args[1:]
+        args = [f"{llt(pt)} {self.conv(self.expr(x), self.T(x), pt)}" for x, pt in zip(e.args, params)]
+        ok_c = f.t()
+        f.emit(f"{ok_c} = icmp ne ptr {fv}, null")
+        good, bad = f.label("fn.ok"), f.label("fn.none")
+        f.term(f"br i1 {ok_c}, label %{good}, label %{bad}, !prof !0")
+        f.start(bad)
+        f.emit(f"call void @pl_no_function(ptr {self.string(english(e.fn))})")
+        f.term("unreachable")
+        f.start(good)
+        code, r = f.t(), f.t()
+        f.emit(f"{code} = load ptr, ptr {fv}")
+        f.emit(f"{r} = call {llt(ret)} {code}(ptr {fv}{''.join(', ' + a for a in args)})")
+        return r
 
     def builtin(self, e, t):
         f = self.f
@@ -926,6 +958,34 @@ class Gen:
             f.term(f"ret {llt(ret)} {self.zero(ret)}")
         return f.text()
 
+    def lambda_function(self, lam):
+        """The code of a function value: it gets the value itself (with the copied names) and its arguments."""
+        ft = self.T(lam)
+        ret, params = ft.args[0], ft.args[1:]
+        header = (f"define internal {llt(ret)} @plain.{san(lam.name)}(ptr %env" +
+                  "".join(f", {llt(t)} %p.{san(n)}" for n, t in zip(lam.params, params)) + ")")
+        f = self.f = Fn(self, header)
+        self.sig = None
+        local_types = {name: t for name, func, t in self.types.variables("local") if func == lam.name}
+        for name, t in local_types.items():
+            f.alloca(f"%l.{san(name)}", llt(t))
+        for name, t in zip(lam.params, params):
+            f.emit(f"store {llt(t)} %p.{san(name)}, ptr %l.{san(name)}")
+        copied = [inner.name for inner, _ in lam.captures]
+        for k, name in enumerate(copied, 1):
+            t = local_types[name]
+            p, v = f.t(), f.t()
+            f.emit(f"{p} = getelementptr inbounds i64, ptr %env, i64 {k}")
+            f.emit(f"{v} = load i64, ptr {p}")
+            got = self.from_slot(v, t)
+            f.emit(f"store {llt(t)} {got}, ptr %l.{san(name)}")
+        for name, t in local_types.items():
+            if name not in lam.params and name not in copied:
+                f.emit(f"store {llt(t)} {self.zero(t)}, ptr %l.{san(name)}")
+        r = self.expr(lam.body)
+        f.term(f"ret {llt(ret)} {self.conv(r, self.T(lam.body), ret)}")
+        return f.text()
+
     def main(self):
         f = self.f = Fn(self, "define i32 @main(i32 %argc, ptr %argv)")
         f.volatile = any(isinstance(x, Try) for x in walk_stmts([s for s in self.prog if not isinstance(s, FuncDef)]))
@@ -993,6 +1053,7 @@ class Gen:
 
     def module(self):
         fns = [self.function(s.sig) for s in self.prog if isinstance(s, FuncDef)]
+        fns += [self.lambda_function(lam) for lam in lambdas_in(self.prog)]
         main = self.main()
         out = ["; generated by engc from Plain source; link with runtime/*.c and -lgc", ""]
         for name, _, t in self.globals_:

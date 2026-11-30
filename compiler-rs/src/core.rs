@@ -78,6 +78,9 @@ pub enum Ex {
     ErrorText,
     Comprehension { var: E, items: E, expr: Option<E>, cond: Option<E> },
     BestBy { var: E, items: E, key: E, largest: bool },
+    /// a function that turns x into x times 2; captures: (the name inside, the value outside it)
+    Lambda { name: String, params: Vec<String>, body: E, captures: Vec<(E, E)> },
+    Apply { func: E, args: Vec<E> },
     Msg,
     Name,
     MsgNum,
@@ -188,6 +191,8 @@ impl fmt::Display for Expr {
             Ex::BestBy { var, items, key, largest } => {
                 format!("{}By({}, {}, {})", if *largest { "Largest" } else { "Smallest" }, var, items, key)
             }
+            Ex::Lambda { params, body, .. } => format!("Lambda({}; {})", params.join(", "), body),
+            Ex::Apply { func, args: xs } => format!("Apply({}, {})", func, args(xs)),
             Ex::Msg => "Message".into(),
             Ex::Name => "SenderName".into(),
             Ex::MsgNum => "MessageNumber".into(),
@@ -523,6 +528,12 @@ pub fn english(e: &Expr, top: bool) -> String {
             if *largest { "largest" } else { "smallest" },
             english(key, true)
         ),
+        Ex::Lambda { params, body, .. } => wrap(format!("a function that turns {} into {}", params.join(" and "), english(body, true))),
+        Ex::Apply { func, args: xs } => wrap(format!(
+            "{} applied to {}",
+            english(func, false),
+            xs.iter().map(|a| english(a, false)).collect::<Vec<_>>().join(" and ")
+        )),
         _ => e.to_string(),
     }
 }
@@ -552,6 +563,8 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             let mut v = v.clone();
             if v.func == old {
                 v.func = new.to_string();
+            } else if v.func.starts_with("fn.") {
+                v.func = format!("{}.{}", v.func, new); // a function value inside the copy gets its own name
             }
             Ex::Var(v)
         }
@@ -587,6 +600,13 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             Ex::Comprehension { var: c(var), items: c(items), expr: co(expr), cond: co(cond) }
         }
         Ex::BestBy { var, items, key, largest } => Ex::BestBy { var: c(var), items: c(items), key: c(key), largest: *largest },
+        Ex::Lambda { name, params, body, captures } => Ex::Lambda {
+            name: format!("{}.{}", name, new),
+            params: params.clone(),
+            body: c(body),
+            captures: captures.iter().map(|(i, o)| (c(i), c(o))).collect(),
+        },
+        Ex::Apply { func, args } => Ex::Apply { func: c(func), args: cs(args) },
         Ex::Msg => Ex::Msg,
         Ex::Name => Ex::Name,
         Ex::MsgNum => Ex::MsgNum,
@@ -683,8 +703,46 @@ pub fn children(e: &E) -> Vec<E> {
             v
         }
         Ex::BestBy { var, items, key, .. } => vec![var.clone(), items.clone(), key.clone()],
+        Ex::Lambda { body, captures, .. } => {
+            let mut v: Vec<E> = captures.iter().map(|(_, o)| o.clone()).collect();
+            v.push(body.clone());
+            v
+        }
+        Ex::Apply { func, args } => {
+            let mut v = vec![func.clone()];
+            v.extend(args.iter().cloned());
+            v
+        }
         _ => vec![],
     }
+}
+
+/// An expression and everything inside it, depth first.
+pub fn walk_expr(e: &E, out: &mut Vec<E>) {
+    out.push(e.clone());
+    for c in children(e) {
+        walk_expr(&c, out);
+    }
+}
+
+/// Every function value written in the program, once each, in a fixed order (plainc has the same).
+pub fn lambdas_in(prog: &[S]) -> Vec<E> {
+    let mut out: Vec<E> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for s in walk(prog) {
+        for top in stmt_exprs(&s) {
+            let mut all = Vec::new();
+            walk_expr(&top, &mut all);
+            for e in all {
+                if let Ex::Lambda { name, .. } = &e.k {
+                    if seen.insert(name.clone()) {
+                        out.push(e.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// The expressions directly inside a statement (not inside its nested statements).
