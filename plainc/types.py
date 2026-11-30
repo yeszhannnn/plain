@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
-                   lambdas_in, walk_stmts)
+                   lambdas_in, walk_stmts, ToMoney)
 from .errors import EngError
 
 
@@ -45,6 +45,38 @@ def ListT(t):
 
 def MapT(k, v):
     return Con("Map", k, v)
+
+
+CURRENCY = {}   # "usd" -> {"name": "dollars", "digits": 2}, set by check()
+
+
+def MoneyT(cur):
+    """An exact amount of money: whole cents (or tiyn) of one currency."""
+    return Con("Money:" + cur)
+
+
+def ExactT(cur):
+    """Money that still has to be rounded to whole cents: an exact fraction of cents."""
+    return Con("Exact:" + cur)
+
+
+def is_money(t):
+    t = con(t)
+    return t is not None and t.name.startswith(("Money:", "Exact:"))
+
+
+def cents_of(value, digits):
+    """The cents in a written amount like 19.99 (exactly, from its shortest spelling), or None if it has
+    more places after the point than the currency has."""
+    from decimal import Decimal
+    d = Decimal(repr(value)) * (10 ** digits)
+    return int(d) if d == d.to_integral_value() else None
+
+
+OP_NAMES = {"%": "mod", "^": "to the power of", "+": "plus", "-": "minus", "*": "times", "/": "divided by"}
+
+UNROUNDED = ('This amount of money still has to be rounded to whole {unit}: add "rounded", "rounded up" or '
+             '"rounded down" after it, for example: (the price * 0.9) rounded.')
 
 
 def FnT(ret, params):
@@ -102,6 +134,12 @@ def words(t, plural=False):
         return f"{t.name[5:]}s" if plural else f"a {t.name[5:]}"
     if t.name == "List":
         return "lists" if plural else f"a list of {words(t.args[0], True)}"
+    if t.name.startswith("Money:"):
+        return f"amounts in {CURRENCY[t.name[6:]]['name']}" if plural else \
+            f"an amount in {CURRENCY[t.name[6:]]['name']}"
+    if t.name.startswith("Exact:"):
+        return f"amounts in {CURRENCY[t.name[6:]]['name']} that still have to be rounded" if plural else \
+            f"an amount in {CURRENCY[t.name[6:]]['name']} that still has to be rounded"
     if t.name == "Function":
         n = len(t.args) - 1
         return "functions" if plural else f"a function of {'one value' if n == 1 else f'{n} values'}"
@@ -128,6 +166,9 @@ def desc(t):
         return f"K{KIND_IDS[t.name[5:]]}."
     if t.name == "Function":
         return "F"
+    if t.name.startswith("Money:"):
+        cur = CURRENCY[t.name[6:]]
+        return f"C{cur['digits']}{cur['name']}."
     return {"Int": "i", "Float": "f", "Text": "s", "Bool": "b"}.get(t.name) or \
         ("L" + desc(t.args[0]) if t.name == "List" else "M" + desc(t.args[0]) + desc(t.args[1]))
 
@@ -295,6 +336,8 @@ class Checker:
         """A value of type src is stored where dst is expected. Int may go into Float."""
         def step(final):
             s, d = prune(src), prune(dst)
+            if isinstance(s, Con) and s.name.startswith("Exact:"):
+                self.fail(UNROUNDED.format(unit=self.unit(s)))
             if isinstance(s, Con) and isinstance(d, Con):
                 if not (s.name == "Int" and d.name == "Float") and not sub_kind(s, d):
                     self.eq(s, d, lambda: what(s, d))
@@ -318,6 +361,14 @@ class Checker:
             return False
         if not step(False):
             self.defer(step)
+
+    def unit(self, t):
+        return "yen" if CURRENCY[t.name[6:]]["digits"] == 0 else "cents"
+
+    def rounded(self, t):
+        """Money must be rounded before it is printed, compared, glued or kept."""
+        self.when_known(t, lambda c: c.name.startswith("Exact:") and self.fail(UNROUNDED.format(unit=self.unit(c))),
+                        lambda: None)
 
     def numeric(self, t, what):
         def step(final):
@@ -400,7 +451,7 @@ class Checker:
             return r
         if isinstance(e, Concat):
             for x in e.parts:
-                self.expr(x)
+                self.rounded(self.expr(x))
             return TEXT
         if isinstance(e, ListLit):
             el = self.new()
@@ -515,6 +566,27 @@ class Checker:
                     out = ft.args[0]
             self.parallel.append((e, self.line, self.file))
             return ListT(out)
+        if isinstance(e, ToMoney):
+            t, res = self.expr(e.expr), self.new()
+
+            def decide(c):
+                if c.name == "Int":
+                    e.source = "int"
+                    self.eq(res, MoneyT(e.currency), "")
+                elif c.name == "Float" and isinstance(e.expr, Dec):
+                    e.source = "written"
+                    e.cents = cents_of(e.expr.value, e.digits)
+                    if e.cents is None:
+                        self.fail(f'"{english(e)}" has more places after the point than {e.name} have '
+                                  f'({e.digits}).')
+                    self.eq(res, MoneyT(e.currency), "")
+                elif c.name == "Float":
+                    e.source = "float"
+                    self.eq(res, ExactT(e.currency), "")
+                else:
+                    self.fail(f'Only a number can be an amount of money, and "{english(e.expr)}" is {words(c)}.')
+            self.when_known(t, decide, lambda: (self.eq(t, INT, ""), decide(INT)))
+            return res
         if isinstance(e, Nothing):
             t = self.new()
             self.when_known(t, lambda c: c.name.startswith("Kind:") or self.fail(
@@ -548,7 +620,7 @@ class Checker:
         return el
 
     def sortable(self, t):
-        self.when_known(t, lambda c: c.name in NUMERIC + ("Text", "Bool") or self.fail(
+        self.when_known(t, lambda c: c.name in NUMERIC + ("Text", "Bool") or c.name.startswith("Money:") or self.fail(
             f'I can\'t put {words(c, True)} in order. Sort by a number or a text instead, for example by a field.'))
 
     def field(self, e):
@@ -575,6 +647,14 @@ class Checker:
 
         def step(final):
             a, b = con(l), con(r)
+            if (a is not None and is_money(a)) or (b is not None and is_money(b)):
+                if a is None or b is None:
+                    if not final:
+                        return False
+                    self.eq(l if a is None else r, INT, what)
+                    a, b = con(l), con(r)
+                self.money_arith(e, a, b, res)
+                return True
             for c in (a, b):
                 if c is not None and c.name not in NUMERIC:
                     self.fail(what())
@@ -591,6 +671,45 @@ class Checker:
             return step(False)
         if not step(False):
             self.defer(step)
+
+    def money_arith(self, e, a, b, res):
+        """Money keeps whole cents: money plus money, money times a whole number. Anything that can give part
+        of a cent (times a decimal, divided by a number) is exact money that must be rounded before use."""
+        ma, mb = is_money(a), is_money(b)
+        cur = (a if ma else b).name[6:]
+        name = CURRENCY[cur]["name"]
+        if ma and mb and a.name[6:] != b.name[6:]:
+            self.fail(f'"{english(e)}" mixes {words(a, True)} and {words(b, True)}. Work with one currency.')
+        exact = a.name.startswith("Exact:") or b.name.startswith("Exact:")
+        op = e.op
+        if op in "+-":
+            if not (ma and mb):
+                plain = e.right if ma else e.left
+                self.fail(f'Only money can be added to money. Write the amount with its currency: '
+                          f'{english(plain, False)} {name}.')
+            kind = "exact" if exact else "money"
+        elif op == "*":
+            if ma and mb:
+                self.fail(f'"{english(e)}" multiplies money by money. Multiply money by a number.')
+            other = b if ma else a
+            if other.name not in NUMERIC:
+                self.fail(f'Money can only be multiplied by a number, and "{english(e)}" uses {words(other)}.')
+            kind = "exact" if exact or other.name == "Float" else "money"
+        elif op == "/":
+            if mb and not ma:
+                self.fail(f'A number can\'t be divided by money, in "{english(e)}".')
+            if ma and mb:
+                if exact:
+                    self.fail(UNROUNDED.format(unit=self.unit(a)))
+                kind = "ratio"
+            elif b.name in NUMERIC:
+                kind = "exact"
+            else:
+                self.fail(f'Money can only be divided by a number or by money, and "{english(e)}" uses {words(b)}.')
+        else:
+            self.fail(f'"{OP_NAMES[op]}" doesn\'t work with money, in "{english(e)}".')
+        e.money = kind
+        self.eq(res, FLOAT if kind == "ratio" else (ExactT(cur) if kind == "exact" else MoneyT(cur)), "")
 
     def compare(self, e):
         l, r = self.expr(e.left), self.expr(e.right)
@@ -616,9 +735,11 @@ class Checker:
                               f'something.')
             self.when_known(l, decide, lambda: (self.eq(l, TEXT, bad), decide(TEXT)))
             return
+        self.rounded(l)
+        self.rounded(r)
         if op in (">", "<", ">=", "<="):
             def check(c):
-                if c.name not in NUMERIC + ("Text",):
+                if c.name not in NUMERIC + ("Text",) and not c.name.startswith("Money:"):
                     self.fail(f'Only numbers and texts can be bigger or smaller, in "{english(e)}".')
             self.when_known(l, check)
             self.same_kind(l, r, bad)
@@ -720,8 +841,24 @@ class Checker:
         if n in ("sum", "average", "largest", "smallest"):
             el = self.new()
             self.eq(a0, ListT(el), lambda: f'"{english(e)}" needs a list, but "{sub}" is {words(a0)}.')
+            if is_money(el):
+                return ExactT(con(el).name[6:]) if n == "average" else el
+            msg = lambda: f'I can only add up numbers, and "{sub}" holds {words(el, True)}.'
+            if n == "average" and con(el) is None:
+                res = self.new()      # decimal for numbers, money still to be rounded for money
+
+                def decide(c):
+                    if c.name.startswith("Money:"):
+                        self.eq(res, ExactT(c.name[6:]), "")
+                    elif c.name in NUMERIC:
+                        self.eq(res, FLOAT, "")
+                    else:
+                        self.fail(msg())
+                self.when_known(el, decide, lambda: (self.eq(el, INT, msg), decide(INT)))
+                return res
             if n in ("sum", "average"):
-                self.numeric(el, lambda: f'I can only add up numbers, and "{sub}" holds {words(el, True)}.')
+                self.when_known(el, lambda c: c.name in NUMERIC or c.name.startswith("Money:") or self.fail(msg()),
+                                lambda: self.eq(el, INT, msg))
             return FLOAT if n == "average" else el
         if n == "sqrt":
             self.numeric(a0, num_msg)
@@ -730,8 +867,22 @@ class Checker:
             self.numeric(a0, num_msg)
             return a0
         if n in ("round", "round_up", "round_down"):
-            self.numeric(a0, num_msg)
-            return INT
+            if is_money(a0):
+                return MoneyT(con(a0).name[6:])
+            if con(a0) is not None:
+                self.numeric(a0, num_msg)
+                return INT
+            res = self.new()          # whole cents for money, a whole number for numbers
+
+            def decide(c):
+                if c.name.startswith(("Money:", "Exact:")):
+                    self.eq(res, MoneyT(c.name[6:]), "")
+                elif c.name in NUMERIC:
+                    self.eq(res, INT, "")
+                else:
+                    self.fail(num_msg())
+            self.when_known(a0, decide, lambda: (self.eq(a0, INT, num_msg), decide(INT)))
+            return res
         if n in ("upper", "lower", "trim"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
             return TEXT
@@ -749,11 +900,14 @@ class Checker:
             return TEXT
         if n in ("to_int", "to_float"):
             def decide(c):
+                if c.name.startswith("Money:") and n == "to_float":
+                    return
                 if c.name not in ("Text", "Int", "Float"):
                     self.fail(f'{words(c).capitalize()} can\'t be turned into a number.')
             self.when_known(a0, decide)
             return INT if n == "to_int" else FLOAT
-        if n == "to_text":
+        if n in ("to_text", "to_json"):
+            self.rounded(a0)
             return TEXT
         if n == "is_number":
             self.eq(a0, TEXT, lambda: f'Only text can be checked for being a number, and "{sub}" is {words(a0)}.')
@@ -784,9 +938,8 @@ class Checker:
             for t in ts:
                 self.eq(t, TEXT, lambda: f'"{english(e)}" works with texts only.')
             return INT
-        if n in ("to_json", "post"):
-            if n == "post":
-                self.eq(ts[1], TEXT, "An address must be text in quotes.")
+        if n == "post":
+            self.eq(ts[1], TEXT, "An address must be text in quotes.")
             return TEXT
         if n in ("pad", "pad_left", "repeat_text", "decimals"):
             if n == "repeat_text":
@@ -837,11 +990,11 @@ class Checker:
             if isinstance(s, WriteFile):
                 self.eq(self.expr(s.path), TEXT, "A file name must be text in quotes.")
             for p in s.parts:
-                self.expr(p)
+                self.rounded(self.expr(p))
         elif isinstance(s, Reply):
             self.bot_word("reply")
             for p in s.parts:
-                self.expr(p)
+                self.rounded(self.expr(p))
             for b in s.buttons:
                 self.eq(self.expr(b), TEXT, "Button labels must be text in quotes.")
         elif isinstance(s, Repeat):
@@ -917,8 +1070,8 @@ class Checker:
             self.eq(items, ListT(el), lambda: f'Only lists can be sorted or reversed, and "{english(s.items)}" '
                                               f'is {words(items)}.')
             if isinstance(s, Sort):
-                self.when_known(el, lambda c: c.name in NUMERIC + ("Text", "Bool") or self.fail(
-                    f'I can\'t sort {words(c, True)}.'))
+                self.when_known(el, lambda c: c.name in NUMERIC + ("Text", "Bool") or c.name.startswith("Money:") or
+                                self.fail(f'I can\'t sort {words(c, True)}.'))
         elif isinstance(s, Ask):
             if self.in_handler:
                 self.fail('"ask" waits for someone typing in a terminal, so it can\'t be used in a bot.')
@@ -1195,6 +1348,7 @@ class Types:
         self.params = checker.params
         self.ret = checker.ret
         self.kinds = checker.kinds
+        self.currencies = dict(CURRENCY)
 
     def kind_fields(self, kind):
         return [(f, deep(self.checker.kind_fields[kind.name][f])) for f in kind.fields]
@@ -1234,6 +1388,8 @@ def check(prog, funcs):
     kinds = getattr(funcs, "kinds", None)
     KIND_IDS.clear()
     PARENT.clear()
+    CURRENCY.clear()
+    CURRENCY.update(getattr(funcs, "currencies", {}))
     if kinds:
         KIND_IDS.update({name: k.id for name, k in kinds.by_name.items()})
         children = {k.parent for k in kinds.by_name.values() if k.parent}

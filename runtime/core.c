@@ -142,7 +142,7 @@ void pl_format_float(char *out, size_t size, double x) {
 const char *pl_skip_desc(const char *d) {
     if (*d == 'L') return pl_skip_desc(d + 1);
     if (*d == 'M') return pl_skip_desc(pl_skip_desc(d + 1));
-    if (*d == 'K') return strchr(d, '.') + 1;
+    if (*d == 'K' || *d == 'C') return strchr(d, '.') + 1;
     return d + 1;
 }
 
@@ -217,6 +217,9 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
     case 'F':
         buf_puts(b, "function");
         return d + 1;
+    case 'C':
+        pl_money_text(b, v, d);
+        return pl_skip_desc(d);
     case 'L': {
         List *l = (List *)(intptr_t)v;
         if (!l || l->len == 0) buf_puts(b, "nothing");
@@ -680,4 +683,82 @@ List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, co
     for (int64_t i = 0; i < j->n; i++)
         if (j->keep[i]) pl_list_add(out, j->vals[i]);
     return out;
+}
+
+/* ── money: whole cents in a slot; money that still has to be rounded is an exact fraction of cents ── */
+
+typedef struct {
+    int64_t n, d;
+} Exact;
+
+static Exact exact_make(__int128 n, __int128 d) {
+    if (d == 0) pl_fail("Division by zero.");
+    if (d < 0) n = -n, d = -d;
+    __int128 a = n < 0 ? -n : n, b = d;
+    while (b) {
+        __int128 t = a % b;
+        a = b;
+        b = t;
+    }
+    if (a > 1) n /= a, d /= a;
+    if (n >= ((__int128)1 << 63) || -n >= ((__int128)1 << 63) || d >= ((__int128)1 << 63))
+        pl_fail("This amount of money is too large.");
+    Exact e = {(int64_t)n, (int64_t)d};
+    return e;
+}
+
+Exact pl_exact_add(int64_t n1, int64_t d1, int64_t n2, int64_t d2) {
+    return exact_make((__int128)n1 * d2 + (__int128)n2 * d1, (__int128)d1 * d2);
+}
+
+Exact pl_exact_mul(int64_t n1, int64_t d1, int64_t n2, int64_t d2) {
+    return exact_make((__int128)n1 * n2, (__int128)d1 * d2);
+}
+
+/* a decimal number as an exact fraction, to nine places */
+Exact pl_float_ratio(double x) { return exact_make(llround(x * 1e9), 1000000000); }
+
+/* mode 0: to the nearest cent, halves away from zero; 1: up; 2: down */
+int64_t pl_exact_round(int64_t n, int64_t d, int32_t mode) {
+    int64_t q = n / d, r = n % d;
+    if (r == 0) return q;
+    if (mode == 1) return n > 0 ? q + 1 : q;
+    if (mode == 2) return n < 0 ? q - 1 : q;
+    __int128 twice = (__int128)(r < 0 ? -r : r) * 2;
+    return twice >= d ? (n < 0 ? q - 1 : q + 1) : q;
+}
+
+Exact pl_money_average(List *l) {
+    if (!l || l->len == 0) pl_fail("There is no average of an empty list.");
+    __int128 s = 0;
+    for (int64_t i = 0; i < l->len; i++) s += l->items[i];
+    return exact_make(s, l->len);
+}
+
+/* "C2dollars." -> places after the point and the currency's name */
+static const char *money_desc(const char *d, int *digits, char *name, size_t size) {
+    *digits = d[1] - '0';
+    const char *end = strchr(d, '.');
+    size_t n = (size_t)(end - d - 2);
+    if (n >= size) n = size - 1;
+    memcpy(name, d + 2, n);
+    name[n] = 0;
+    return end + 1;
+}
+
+void pl_money_text(Buf *b, int64_t v, const char *d) {
+    int digits;
+    char name[64], tmp[96];
+    money_desc(d, &digits, name, sizeof name);
+    unsigned long long a = v < 0 ? 0ULL - (unsigned long long)v : (unsigned long long)v, p = 1;
+    for (int i = 0; i < digits; i++) p *= 10;
+    if (digits == 0) snprintf(tmp, sizeof tmp, "%s%llu %s", v < 0 ? "-" : "", a, name);
+    else snprintf(tmp, sizeof tmp, "%s%llu.%0*llu %s", v < 0 ? "-" : "", a / p, digits, a % p, name);
+    buf_puts(b, tmp);
+}
+
+double pl_money_scale(const char *d) {
+    double p = 1;
+    for (int i = 0; i < d[1] - '0'; i++) p *= 10;
+    return p;
 }

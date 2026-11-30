@@ -324,6 +324,35 @@ class AtTheSameTime(unittest.TestCase):
             engc.compile_source("for every n in (1 and 2) at the same time, say n.\n")
 
 
+class Money(unittest.TestCase):
+    def test_exact_and_rounding(self):
+        text = ("set price to 1999 tenge.\nsay price * 3 and then (price * 0.15) rounded.\n"
+                "say (price / 3) rounded and then (price / 3) rounded up and then (price / 3) rounded down.\n"
+                "say (-7 dollars / 2) rounded and then (-7 dollars / 2) rounded down.\n"
+                "set prices to 900 tenge, 1500 tenge and 1400 tenge.\n"
+                "say the sum of prices and then the largest of prices and then the average of prices rounded.\n"
+                "if 0.1 dollars + 0.2 dollars is 0.3 dollars, say \"exact\".\n"
+                "say 19.99 dollars / 2.5 dollars and then 500 yen and then 19.99 dollars as json.\n"
+                "say \"{\\\"p\\\": 2.5}\" as a table of decimals.\n")
+        expected = ("5997.00 tenge 299.85 tenge\n666.33 tenge 666.34 tenge 666.33 tenge\n"
+                    "-3.50 dollars -3.50 dollars\n3800.00 tenge 1500.00 tenge 1266.67 tenge\nexact\n"
+                    "7.996 500 yen 19.99\np: 2.5\n")
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_json_into_money(self):
+        text = ("an offer has a title and a price (number).\nset o to a new offer with title \"x\".\n"
+                "set the price of o to 3.\nsay o as json.\n")
+        self.assertEqual(run_text(text), native(text)[0])
+
+    def test_money_must_be_rounded_and_kept_apart(self):
+        for text in ("set p to 10 dollars.\nsay p * 0.15.\n", "set p to 10 dollars.\nset q to p / 3.\n",
+                     "say 5 dollars + 3.\n", "say 5 dollars + 3 euros.\n", "say 19.999 dollars.\n",
+                     "say 5 dollars * 2 dollars.\n", "if 10 dollars / 3 is 1 dollars, say 1.\n"):
+            with self.subTest(text=text), self.assertRaises(EngError):
+                engc.compile_source(text)
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -679,6 +708,12 @@ BAD_PROGRAMS = [
     "set seen to an empty list.\nto find the marked of a number\n  add number to seen.\n  give back 1.\nthat's all.\n"
     "say the marked of n for every n in (1 and 2) at the same time.\n",
     "for every n in (1 and 2) at the same time, say n.\n",
+    "set p to 10 dollars.\nsay p * 0.15.\n",
+    "say 5 dollars + 3.\n",
+    "say 5 dollars + 3 euros.\n",
+    "say 19.999 dollars.\n",
+    "say 5 dollars * 2 dollars.\n",
+    "say 5 dollars mod 2.\n",
 ]
 
 

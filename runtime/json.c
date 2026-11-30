@@ -1,5 +1,6 @@
 /* JSON, just enough for the Bot API and for saving a bot's memory. Trees use malloc, not the GC. */
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -258,6 +259,7 @@ void pl_json_write(Buf *b, int64_t v, const char *d) {
     case 's': json_text(b, (const char *)(intptr_t)v); break;
     case 'b': buf_puts(b, v ? "true" : "false"); break;
     case 'F': buf_puts(b, "null"); break;   /* a function is not data */
+    case 'C': json_float(b, (double)v / pl_money_scale(d)); break;
     case 'K': {
         int64_t *o = (int64_t *)(intptr_t)v;
         const Kind *k = o ? pl_kind_at((int32_t)o[0]) : pl_kind(d);
@@ -319,6 +321,7 @@ int64_t pl_json_read(J *j, const char *d) {
     case 's': return (int64_t)(intptr_t)pl_strdup(j && j->type == J_STR ? j->s : "");
     case 'b': return j && j->type == J_BOOL ? j->i : 0;
     case 'F': return 0;
+    case 'C': return j && j->type == J_NUM ? llround((j->is_float ? j->d : (double)j->i) * pl_money_scale(d)) : 0;
     case 'K': {
         if (!j || j->type != J_OBJ) return 0;
         const Kind *k = pl_kind(d);

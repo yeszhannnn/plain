@@ -84,6 +84,9 @@ pub enum Ex {
     Apply { func: E, args: Vec<E> },
     /// E for every x in L [where C], at the same time: function values of the item, worked out in threads
     Parallel { items: E, value: Option<E>, keep: Option<E> },
+    /// 5 dollars, 19.99 tenge: an amount of money, kept exactly in its smallest unit (cents, tiyn).
+    /// source: int | written | float, decided by the type checker; cents: the written amount.
+    ToMoney { expr: E, currency: String, name: String, digits: u32, source: RefCell<String>, cents: Cell<i64> },
     Msg,
     Name,
     MsgNum,
@@ -203,6 +206,7 @@ impl fmt::Display for Expr {
                 value.as_ref().map(|v| format!(", {}", v)).unwrap_or_default(),
                 keep.as_ref().map(|k| format!(", where {}", k)).unwrap_or_default()
             ),
+            Ex::ToMoney { expr, currency, .. } => format!("Money({}, {})", expr, currency),
             Ex::Msg => "Message".into(),
             Ex::Name => "SenderName".into(),
             Ex::MsgNum => "MessageNumber".into(),
@@ -543,6 +547,7 @@ pub fn english(e: &Expr, top: bool) -> String {
             english(key, true)
         ),
         Ex::IsKind(x, k) => format!("{} is a {}", english(x, true), k.name),
+        Ex::ToMoney { expr, name, .. } => format!("{} {}", english(expr, false), name),
         Ex::Parallel { items, value, keep } => {
             let lam = value.as_ref().or(keep.as_ref()).unwrap();
             let param = match &lam.k {
@@ -643,6 +648,14 @@ fn ce(e: &E, old: &str, new: &str) -> E {
         },
         Ex::Apply { func, args } => Ex::Apply { func: c(func), args: cs(args) },
         Ex::Parallel { items, value, keep } => Ex::Parallel { items: c(items), value: co(value), keep: co(keep) },
+        Ex::ToMoney { expr, currency, name, digits, .. } => Ex::ToMoney {
+            expr: c(expr),
+            currency: currency.clone(),
+            name: name.clone(),
+            digits: *digits,
+            source: RefCell::new(String::new()),
+            cents: Cell::new(0),
+        },
         Ex::Msg => Ex::Msg,
         Ex::Name => Ex::Name,
         Ex::MsgNum => Ex::MsgNum,
@@ -721,7 +734,7 @@ pub fn children(e: &E) -> Vec<E> {
         Ex::Bin(_, l, r) | Ex::Random(l, r) => vec![l.clone(), r.clone()],
         Ex::Cmp { left, right, .. } => vec![left.clone(), right.clone()],
         Ex::Logic(_, xs) | Ex::OneOf(xs) | Ex::Concat(xs) | Ex::ListLit(xs) | Ex::Builtin(_, xs) => xs.clone(),
-        Ex::RandomItem(x) | Ex::FromJson(x, _, _) | Ex::IsKind(x, _) => vec![x.clone()],
+        Ex::RandomItem(x) | Ex::FromJson(x, _, _) | Ex::IsKind(x, _) | Ex::ToMoney { expr: x, .. } => vec![x.clone()],
         Ex::Index { container, index, .. } => {
             let mut v = vec![container.clone()];
             v.extend(index.clone());

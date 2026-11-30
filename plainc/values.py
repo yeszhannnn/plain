@@ -79,9 +79,29 @@ class Obj:
         self.fields = fields
 
 
+CURRENCY = {}   # "usd" -> {"name": "dollars", "digits": 2}, set by the interpreter
+
+
+def money_text(cents, cur):
+    """1999 cents of dollars -> 19.99 dollars"""
+    d, name = cur["digits"], cur["name"]
+    sign, a = ("-" if cents < 0 else ""), abs(cents)
+    if d == 0:
+        return f"{sign}{a} {name}"
+    return f"{sign}{a // 10 ** d}.{a % 10 ** d:0{d}d} {name}"
+
+
+def half_away(x):
+    """Round half away from zero, like C's llround."""
+    import math
+    return int(math.copysign(math.floor(abs(x) + 0.5), x))
+
+
 def fmt(v, t, depth=0):
     """Text of a value for printing; t is the value's type (types.Con)."""
     name = t.name
+    if name.startswith("Money:"):
+        return money_text(v, CURRENCY[name[6:]])
     if name.startswith("Kind:"):
         if v is None:
             return "nothing"
@@ -132,6 +152,8 @@ def to_data(v, t):
         return float(v)
     if name == "Function":
         return None
+    if name.startswith("Money:"):
+        return v / 10 ** CURRENCY[name[6:]]["digits"]
     return v
 
 
@@ -167,6 +189,8 @@ def from_data(v, t):
     if name == "Function":
         return None
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
+    if name.startswith("Money:"):
+        return half_away(float(v) * 10 ** CURRENCY[name[6:]]["digits"]) if number else 0
     if name == "Float":
         return float(v) if number else 0.0
     if name == "Int":

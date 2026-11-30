@@ -72,6 +72,49 @@ fn fn_t(ret: Ty, params: Vec<Ty>) -> Ty {
     args.extend(params);
     mk("Function", args)
 }
+fn money_t(cur: &str) -> Ty {
+    mk(&format!("Money:{}", cur), vec![])
+}
+fn exact_t(cur: &str) -> Ty {
+    mk(&format!("Exact:{}", cur), vec![])
+}
+fn moneyish(c: &Con) -> bool {
+    c.name.starts_with("Money:") || c.name.starts_with("Exact:")
+}
+
+/// A written decimal as an exact fraction, from its shortest spelling (like Python's Decimal(repr(x))).
+pub fn decimal_parts(x: f64) -> (i128, i32) {
+    let s = crate::pyfmt::float_repr(x);
+    let (mant, exp) = match s.find('e') {
+        Some(i) => (&s[..i], s[i + 1..].parse::<i32>().unwrap_or(0)),
+        None => (&s[..], 0),
+    };
+    let (neg, mant) = if let Some(m) = mant.strip_prefix('-') { (true, m) } else { (false, mant) };
+    let (int, frac) = match mant.find('.') {
+        Some(i) => (&mant[..i], &mant[i + 1..]),
+        None => (mant, ""),
+    };
+    let digits: i128 = format!("{}{}", int, frac).parse().unwrap_or(0);
+    (if neg { -digits } else { digits }, frac.len() as i32 - exp)
+}
+
+/// The cents in a written amount like 19.99, or None if it has more places than the currency.
+fn cents_of(x: f64, digits: u32) -> Option<i64> {
+    let (m, scale) = decimal_parts(x);
+    let shift = digits as i32 - scale;
+    if shift >= 0 {
+        return Some((m * 10i128.pow(shift as u32)) as i64);
+    }
+    let p = 10i128.pow((-shift) as u32);
+    if m % p == 0 {
+        Some((m / p) as i64)
+    } else {
+        None
+    }
+}
+
+const UNROUNDED: &str = "This amount of money still has to be rounded to whole {unit}: add \"rounded\", \"rounded up\" or \"rounded down\" after it, for example: (the price * 0.9) rounded.";
+
 pub fn kind_con(k: &KindInfo) -> Ty {
     mk(&format!("Kind:{}", k.name), vec![])
 }
@@ -132,6 +175,8 @@ pub struct Checker {
     types: HashMap<usize, Ty>, // expression id -> type
     parent: HashMap<String, String>, // kind -> its parent ("" for none), for kinds with a parent or children
     parallel: Vec<(E, u32, String)>,  // work done at the same time, checked once types are known
+    pub currencies: IndexMap<String, (String, u32)>,
+    pub money: HashMap<usize, String>, // arithmetic with money: expression id -> money | exact | ratio
 }
 
 impl Checker {
@@ -162,6 +207,8 @@ impl Checker {
             types: HashMap::new(),
             parent: HashMap::new(),
             parallel: Vec::new(),
+            currencies: funcs.currencies.clone(),
+            money: HashMap::new(),
         };
         let children: HashSet<String> = kinds.values().filter(|k| !k.parent.is_empty()).map(|k| k.parent.clone()).collect();
         for k in kinds.values() {
@@ -402,6 +449,22 @@ impl Checker {
                     format!("a list of {}", self.words(&c.args[0], true))
                 }
             }
+            n if n.starts_with("Money:") => {
+                let name = &self.currencies[&n[6..]].0;
+                if plural {
+                    format!("amounts in {}", name)
+                } else {
+                    format!("an amount in {}", name)
+                }
+            }
+            n if n.starts_with("Exact:") => {
+                let name = &self.currencies[&n[6..]].0;
+                if plural {
+                    format!("amounts in {} that still have to be rounded", name)
+                } else {
+                    format!("an amount in {} that still has to be rounded", name)
+                }
+            }
             "Function" => {
                 let n = c.args.len() - 1;
                 if plural {
@@ -458,6 +521,11 @@ impl Checker {
     fn flow(&mut self, src: Ty, dst: Ty, what: Msg2) -> Res<()> {
         fn step(c: &mut Checker, src: &Ty, dst: &Ty, what: &Msg2, fin: bool) -> Res<bool> {
             let (s, d) = (c.prune(src), c.prune(dst));
+            if let Ty::C(sc) = &s {
+                if sc.name.starts_with("Exact:") {
+                    return c.fail(c.unrounded(sc));
+                }
+            }
             let msg = |s: Ty, d: Ty, w: Msg2| -> Msg { Rc::new(move |c: &Checker| w(c, &s, &d)) };
             match (&s, &d) {
                 (Ty::C(sc), Ty::C(dc)) => {
@@ -506,6 +574,91 @@ impl Checker {
             self.defer(Box::new(move |c, fin| step(c, &src, &dst, &what, fin)), false);
         }
         Ok(())
+    }
+
+    fn unrounded(&self, c: &Con) -> String {
+        let unit = if self.currencies[&c.name[6..]].1 == 0 { "yen" } else { "cents" };
+        UNROUNDED.replace("{unit}", unit)
+    }
+
+    /// Money must be rounded before it is printed, compared, glued or kept.
+    fn rounded(&mut self, t: Ty) -> Res<()> {
+        self.when_known(
+            t,
+            |c, k| if k.name.starts_with("Exact:") { c.fail(c.unrounded(&k)) } else { Ok(()) },
+            Some(Box::new(|_| Ok(()))),
+            false,
+        )
+    }
+
+    fn is_money_t(&self, t: &Ty) -> bool {
+        self.con(t).is_some_and(|c| moneyish(&c))
+    }
+
+    /// Money keeps whole cents: money plus money, money times a whole number. Anything that can give part of
+    /// a cent (times a decimal, divided by a number) is exact money that must be rounded before use.
+    fn money_arith(&mut self, e: &E, a: Rc<Con>, b: Rc<Con>, res: &Ty) -> Res<()> {
+        let (ma, mb) = (moneyish(&a), moneyish(&b));
+        let cur = if ma { a.name[6..].to_string() } else { b.name[6..].to_string() };
+        let name = self.currencies[&cur].0.clone();
+        let (op, left, right) = match &e.k {
+            Ex::Bin(op, l, r) => (op.clone(), l.clone(), r.clone()),
+            _ => unreachable!(),
+        };
+        if ma && mb && a.name[6..] != b.name[6..] {
+            return self.fail(format!(
+                "\"{}\" mixes {} and {}. Work with one currency.",
+                en(e),
+                self.wc(&a, true),
+                self.wc(&b, true)
+            ));
+        }
+        let exact = a.name.starts_with("Exact:") || b.name.starts_with("Exact:");
+        let kind;
+        if op == "+" || op == "-" {
+            if !(ma && mb) {
+                let plain = if ma { &right } else { &left };
+                return self.fail(format!(
+                    "Only money can be added to money. Write the amount with its currency: {} {}.",
+                    english(plain, false),
+                    name
+                ));
+            }
+            kind = if exact { "exact" } else { "money" };
+        } else if op == "*" {
+            if ma && mb {
+                return self.fail(format!("\"{}\" multiplies money by money. Multiply money by a number.", en(e)));
+            }
+            let other = if ma { &b } else { &a };
+            if !numeric_name(&other.name) {
+                return self.fail(format!("Money can only be multiplied by a number, and \"{}\" uses {}.", en(e), self.wc(other, false)));
+            }
+            kind = if exact || other.name == "Float" { "exact" } else { "money" };
+        } else if op == "/" {
+            if mb && !ma {
+                return self.fail(format!("A number can't be divided by money, in \"{}\".", en(e)));
+            }
+            if ma && mb {
+                if exact {
+                    return self.fail(self.unrounded(&a));
+                }
+                kind = "ratio";
+            } else if numeric_name(&b.name) {
+                kind = "exact";
+            } else {
+                return self.fail(format!("Money can only be divided by a number or by money, and \"{}\" uses {}.", en(e), self.wc(&b, false)));
+            }
+        } else {
+            let word = if op == "%" { "mod" } else { "to the power of" };
+            return self.fail(format!("\"{}\" doesn't work with money, in \"{}\".", word, en(e)));
+        }
+        self.money.insert(e.id, kind.to_string());
+        let t = match kind {
+            "ratio" => float(),
+            "exact" => exact_t(&cur),
+            _ => money_t(&cur),
+        };
+        self.eq(res, &t, m(""))
     }
 
     fn numeric(&mut self, t: Ty, what: Msg) -> Res<()> {
@@ -635,9 +788,57 @@ impl Checker {
             }
             Ex::Concat(parts) => {
                 for x in parts {
-                    self.expr(x)?;
+                    let t = self.expr(x)?;
+                    self.rounded(t)?;
                 }
                 Ok(text_t())
+            }
+            Ex::ToMoney { expr, currency, name, digits, source, cents } => {
+                let t = self.expr(expr)?;
+                let res = self.new();
+                let decide = {
+                    let (e2, expr2, cur, name2, digits2, res2) = (e.clone(), expr.clone(), currency.clone(), name.clone(), *digits, res.clone());
+                    let _ = (source, cents);
+                    Rc::new(move |c: &mut Checker, k: Rc<Con>| -> Res<()> {
+                        let (src, cts) = match &e2.k {
+                            Ex::ToMoney { source, cents, .. } => (source, cents),
+                            _ => unreachable!(),
+                        };
+                        if k.name == "Int" {
+                            *src.borrow_mut() = "int".into();
+                            c.eq(&res2, &money_t(&cur), m(""))
+                        } else if k.name == "Float" {
+                            if let Ex::Dec(x) = &expr2.k {
+                                *src.borrow_mut() = "written".into();
+                                match cents_of(*x, digits2) {
+                                    Some(v) => cts.set(v),
+                                    None => {
+                                        return c.fail(format!(
+                                            "\"{}\" has more places after the point than {} have ({}).",
+                                            en(&e2),
+                                            name2,
+                                            digits2
+                                        ))
+                                    }
+                                }
+                                c.eq(&res2, &money_t(&cur), m(""))
+                            } else {
+                                *src.borrow_mut() = "float".into();
+                                c.eq(&res2, &exact_t(&cur), m(""))
+                            }
+                        } else {
+                            c.fail(format!("Only a number can be an amount of money, and \"{}\" is {}.", en(&expr2), c.wc(&k, false)))
+                        }
+                    })
+                };
+                let d1 = decide.clone();
+                let t2 = t.clone();
+                let default: Box<dyn Fn(&mut Checker) -> Res<()>> = Box::new(move |c| {
+                    c.eq(&t2, &int(), m(""))?;
+                    decide(c, Rc::new(Con { name: "Int".into(), args: vec![] }))
+                });
+                self.when_known(t, move |c, k| d1(c, k), Some(default), false)?;
+                Ok(res)
             }
             Ex::ListLit(items) => {
                 let el = self.new();
@@ -983,7 +1184,7 @@ impl Checker {
         self.when_known(
             t,
             |c, k| {
-                if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) {
+                if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                     Ok(())
                 } else {
                     c.fail(format!(
@@ -1051,8 +1252,21 @@ impl Checker {
                 )
             })
         };
-        fn step(c: &mut Checker, l: &Ty, r: &Ty, res: &Ty, what: &Msg, fin: bool) -> Res<bool> {
-            let (a, b) = (c.con(l), c.con(r));
+        fn step(c: &mut Checker, e: &E, l: &Ty, r: &Ty, res: &Ty, what: &Msg, fin: bool) -> Res<bool> {
+            let (mut a, mut b) = (c.con(l), c.con(r));
+            if a.as_ref().is_some_and(|x| moneyish(x)) || b.as_ref().is_some_and(|x| moneyish(x)) {
+                if a.is_none() || b.is_none() {
+                    if !fin {
+                        return Ok(false);
+                    }
+                    let t = if a.is_none() { l } else { r };
+                    c.eq(t, &int(), what.clone())?;
+                    a = c.con(l);
+                    b = c.con(r);
+                }
+                c.money_arith(e, a.unwrap(), b.unwrap(), res)?;
+                return Ok(true);
+            }
             for k in [&a, &b].into_iter().flatten() {
                 if !numeric_name(&k.name) {
                     return c.fail(what(c));
@@ -1072,10 +1286,10 @@ impl Checker {
                     c.eq(t, &known.clone().unwrap_or_else(int), what.clone())?;
                 }
             }
-            step(c, l, r, res, what, false)
+            step(c, e, l, r, res, what, false)
         }
-        if !step(self, &l, &r, &res, &what, false)? {
-            self.defer(Box::new(move |c, fin| step(c, &l, &r, &res, &what, fin)), false);
+        if !step(self, &e, &l, &r, &res, &what, false)? {
+            self.defer(Box::new(move |c, fin| step(c, &e, &l, &r, &res, &what, fin)), false);
         }
         Ok(())
     }
@@ -1137,12 +1351,14 @@ impl Checker {
             self.when_known(l, move |c, k| d1(c, k), Some(default), false)?;
             return Ok(());
         }
+        self.rounded(l.clone())?;
+        self.rounded(r.clone())?;
         if [">", "<", ">=", "<="].contains(&op.as_str()) {
             let e2 = e.clone();
             self.when_known(
                 l.clone(),
                 move |c, k| {
-                    if ["Int", "Float", "Text"].contains(&k.name.as_str()) {
+                    if ["Int", "Float", "Text"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                         Ok(())
                     } else {
                         c.fail(format!("Only numbers and texts can be bigger or smaller, in \"{}\".", en(&e2)))
@@ -1336,11 +1552,51 @@ impl Checker {
                     &list_t(el.clone()),
                     Rc::new(move |c| format!("\"{}\" needs a list, but \"{}\" is {}.", en(&e3), sub3, c.words(&a03, false))),
                 )?;
-                if n == "sum" || n == "average" {
+                if self.is_money_t(&el) {
+                    let c = self.con(&el).unwrap();
+                    return Ok(if n == "average" { exact_t(&c.name[6..]) } else { el });
+                }
+                let msg: Msg = {
                     let (sub4, el4) = (sub.clone(), el.clone());
-                    self.numeric(
+                    Rc::new(move |c| format!("I can only add up numbers, and \"{}\" holds {}.", sub4, c.words(&el4, true)))
+                };
+                if n == "average" && self.con(&el).is_none() {
+                    // decimal for numbers, money still to be rounded for money
+                    let res = self.new();
+                    let decide = {
+                        let (res2, msg2) = (res.clone(), msg.clone());
+                        Rc::new(move |c: &mut Checker, k: Rc<Con>| -> Res<()> {
+                            if let Some(cur) = k.name.strip_prefix("Money:") {
+                                c.eq(&res2, &exact_t(cur), m(""))
+                            } else if numeric_name(&k.name) {
+                                c.eq(&res2, &float(), m(""))
+                            } else {
+                                c.fail(msg2(c))
+                            }
+                        })
+                    };
+                    let d1 = decide.clone();
+                    let (el2, msg3) = (el.clone(), msg.clone());
+                    let default: Box<dyn Fn(&mut Checker) -> Res<()>> = Box::new(move |c| {
+                        c.eq(&el2, &int(), msg3.clone())?;
+                        decide(c, Rc::new(Con { name: "Int".into(), args: vec![] }))
+                    });
+                    self.when_known(el.clone(), move |c, k| d1(c, k), Some(default), false)?;
+                    return Ok(res);
+                }
+                if n == "sum" || n == "average" {
+                    let (msg2, el2, msg3) = (msg.clone(), el.clone(), msg.clone());
+                    self.when_known(
                         el.clone(),
-                        Rc::new(move |c| format!("I can only add up numbers, and \"{}\" holds {}.", sub4, c.words(&el4, true))),
+                        move |c, k| {
+                            if numeric_name(&k.name) || k.name.starts_with("Money:") {
+                                Ok(())
+                            } else {
+                                c.fail(msg2(c))
+                            }
+                        },
+                        Some(Box::new(move |c| c.eq(&el2, &int(), msg3.clone()))),
+                        false,
                     )?;
                 }
                 Ok(if n == "average" { float() } else { el })
@@ -1354,8 +1610,36 @@ impl Checker {
                 Ok(a0)
             }
             "round" | "round_up" | "round_down" => {
-                self.numeric(a0, num_msg)?;
-                Ok(int())
+                if self.is_money_t(&a0) {
+                    let c = self.con(&a0).unwrap();
+                    return Ok(money_t(&c.name[6..]));
+                }
+                if self.con(&a0).is_some() {
+                    self.numeric(a0, num_msg)?;
+                    return Ok(int());
+                }
+                // whole cents for money, a whole number for numbers
+                let res = self.new();
+                let decide = {
+                    let (res2, nm) = (res.clone(), num_msg.clone());
+                    Rc::new(move |c: &mut Checker, k: Rc<Con>| -> Res<()> {
+                        if k.name.starts_with("Money:") || k.name.starts_with("Exact:") {
+                            c.eq(&res2, &money_t(&k.name[6..]), m(""))
+                        } else if numeric_name(&k.name) {
+                            c.eq(&res2, &int(), m(""))
+                        } else {
+                            c.fail(nm(c))
+                        }
+                    })
+                };
+                let d1 = decide.clone();
+                let (a02, nm2) = (a0.clone(), num_msg.clone());
+                let default: Box<dyn Fn(&mut Checker) -> Res<()>> = Box::new(move |c| {
+                    c.eq(&a02, &int(), nm2.clone())?;
+                    decide(c, Rc::new(Con { name: "Int".into(), args: vec![] }))
+                });
+                self.when_known(a0, move |c, k| d1(c, k), Some(default), false)?;
+                Ok(res)
             }
             "upper" | "lower" | "trim" => {
                 self.eq(&a0, &text_t(), needs_text())?;
@@ -1382,10 +1666,11 @@ impl Checker {
                 Ok(if n == "replace" { text_t() } else { int() })
             }
             "to_int" | "to_float" => {
+                let to_float = n == "to_float";
                 self.when_known(
                     a0,
-                    |c, k| {
-                        if ["Text", "Int", "Float"].contains(&k.name.as_str()) {
+                    move |c, k| {
+                        if (k.name.starts_with("Money:") && to_float) || ["Text", "Int", "Float"].contains(&k.name.as_str()) {
                             Ok(())
                         } else {
                             let w = c.wc(&k, false);
@@ -1399,7 +1684,10 @@ impl Checker {
                 )?;
                 Ok(if n == "to_int" { int() } else { float() })
             }
-            "to_text" => Ok(text_t()),
+            "to_text" | "to_json" => {
+                self.rounded(a0)?;
+                Ok(text_t())
+            }
             "is_number" => {
                 let (sub3, a03) = (sub.clone(), a0.clone());
                 self.eq(
@@ -1434,10 +1722,8 @@ impl Checker {
                 self.eq(&a0, &int(), m("A letter code must be a whole number."))?;
                 Ok(text_t())
             }
-            "to_json" | "post" => {
-                if n == "post" {
-                    self.eq(&ts[1], &text_t(), m("An address must be text in quotes."))?;
-                }
+            "post" => {
+                self.eq(&ts[1], &text_t(), m("An address must be text in quotes."))?;
                 Ok(text_t())
             }
             "pad" | "pad_left" | "repeat_text" | "decimals" => {
@@ -1524,7 +1810,8 @@ impl Checker {
             St::AddTo { .. } => self.add_to(s)?,
             St::Print(parts) => {
                 for p in parts {
-                    self.expr(p)?;
+                    let t = self.expr(p)?;
+                    self.rounded(t)?;
                 }
             }
             St::WriteFile { path, parts, .. } => {
@@ -1537,7 +1824,8 @@ impl Checker {
             St::Reply { parts, buttons } => {
                 self.bot_word("reply")?;
                 for p in parts {
-                    self.expr(p)?;
+                    let t = self.expr(p)?;
+                    self.rounded(t)?;
                 }
                 for b in buttons {
                     let t = self.expr(b)?;
@@ -1686,7 +1974,7 @@ impl Checker {
                     self.when_known(
                         el,
                         |c, k| {
-                            if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) {
+                            if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                                 Ok(())
                             } else {
                                 c.fail(format!("I can't sort {}.", c.wc(&k, true)))
@@ -2177,6 +2465,15 @@ impl Types {
         self.c.deep(&self.c.ty(e))
     }
 
+    /// How arithmetic with money works out: money | exact | ratio (None for plain numbers).
+    pub fn money(&self, e: &Expr) -> Option<String> {
+        self.c.money.get(&e.id).cloned()
+    }
+
+    pub fn currencies(&self) -> &IndexMap<String, (String, u32)> {
+        &self.c.currencies
+    }
+
     pub fn kinds(&self) -> &IndexMap<String, Kind> {
         &self.c.kinds
     }
@@ -2211,6 +2508,10 @@ impl Types {
             "Text" => "s".into(),
             "Bool" => "b".into(),
             "Function" => "F".into(),
+            n if n.starts_with("Money:") => {
+                let (name, digits) = &self.c.currencies[&n[6..]];
+                format!("C{}{}.", digits, name)
+            }
             "List" => format!("L{}", self.desc(&c.args[0])),
             _ => format!("M{}{}", self.desc(&c.args[0]), self.desc(&c.args[1])),
         }

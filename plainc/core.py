@@ -224,6 +224,15 @@ class Apply:
     def __str__(self): return f"Apply({self.fn}, {_args(self.args)})"
 
 @dataclass(eq=False)
+class ToMoney:
+    """5 dollars, 19.99 tenge: an amount of money, kept exactly in its smallest unit (cents, tiyn)."""
+    expr: object
+    currency: str             # "usd"
+    name: str = ""            # "dollars"
+    digits: int = 2           # places after the point
+    def __str__(self): return f"Money({self.expr}, {self.currency})"
+
+@dataclass(eq=False)
 class Parallel:
     """E for every x in L [where C], at the same time: each item worked out in its own thread.
 
@@ -573,6 +582,8 @@ def english(e, top=True):
                f"{english(e.key)}"
     if isinstance(e, IsKind):
         return f"{english(e.expr)} is a {e.kind.name}"
+    if isinstance(e, ToMoney):
+        return f"{english(e.expr, False)} {e.name}"
     if isinstance(e, Parallel):
         lam = e.value if e.value is not None else e.keep
         base = f"every {lam.params[0]} in {english(e.items)}"
@@ -604,7 +615,7 @@ def children(e):
         return list(e.args)
     if isinstance(e, RandomItem):
         return [e.items]
-    if isinstance(e, (FromJson, IsKind)):
+    if isinstance(e, (FromJson, IsKind, ToMoney)):
         return [e.expr]
     if isinstance(e, Index):
         return [e.container] + ([e.index] if e.index is not None else [])

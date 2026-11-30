@@ -13,7 +13,9 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, is_bot, walk_stmts, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval, Lambda, Apply, lambdas_in, IsKind, Parallel, walk_expr, stmt_exprs)
+                   FromJson, Eval, Lambda, Apply, lambdas_in, IsKind, Parallel, walk_expr, stmt_exprs, ToMoney)
+from fractions import Fraction
+from decimal import Decimal
 from .errors import EngError
 from .types import BOOL, FLOAT, INT, TEXT, desc
 
@@ -31,7 +33,16 @@ with open(os.path.join(RUNTIME_DIR, "declarations.llvm"), encoding="utf-8") as _
 
 
 def llt(t):
+    if t.name.startswith("Money:"):
+        return "i64"
+    if t.name.startswith("Exact:"):
+        return "{i64, i64}"
     return "ptr" if t.name.startswith("Kind:") else LLT[t.name]
+
+
+def int_like(t):
+    """Whole numbers and money both live in an i64."""
+    return t.name == "Int" or t.name.startswith("Money:")
 
 
 def san(name):
@@ -153,7 +164,7 @@ class Gen:
         return v
 
     def to_slot(self, v, t):
-        if t.name == "Int":
+        if int_like(t):
             return v
         r = self.f.t()
         if t.name == "Float":
@@ -165,7 +176,7 @@ class Gen:
         return r
 
     def from_slot(self, v, t):
-        if t.name == "Int":
+        if int_like(t):
             return v
         r = self.f.t()
         if t.name == "Float":
@@ -177,7 +188,7 @@ class Gen:
         return r
 
     def zero(self, t):
-        if t.name == "Int":
+        if int_like(t):
             return "0"
         if t.name == "Float":
             return fconst(0.0)
@@ -336,6 +347,16 @@ class Gen:
             return env
         if isinstance(e, Apply):
             return self.apply(e)
+        if isinstance(e, ToMoney):
+            if e.source == "written":
+                return str(e.cents)
+            v = self.expr(e.expr)
+            if e.source == "int":
+                r = f.t()
+                f.emit(f"{r} = mul i64 {v}, {10 ** e.digits}")
+                return r
+            n, d = self.parts(self.call("{i64, i64}", "pl_float_ratio", f"double {v}"))
+            return self.call("{i64, i64}", "pl_exact_mul", f"i64 {n}, i64 {d}, i64 {10 ** e.digits}, i64 1")
         if isinstance(e, Parallel):
             items = self.expr(e.items)
             args = [f"ptr {items}"]
@@ -362,8 +383,54 @@ class Gen:
             return self.call("i64", "pl_map_get_or_new", f"ptr {m}, i64 {k}, ptr {self.desc(self.T(e))}")
         return self.call("i64", "pl_map_get", f"ptr {m}, i64 {k}, ptr {self.string(english(e.table))}")
 
+    def parts(self, pair):
+        n, d = self.f.t(), self.f.t()
+        self.f.emit(f"{n} = extractvalue {{i64, i64}} {pair}, 0")
+        self.f.emit(f"{d} = extractvalue {{i64, i64}} {pair}, 1")
+        return n, d
+
+    def exact_parts(self, x):
+        """Numerator and denominator of a value taking part in exact money arithmetic."""
+        t = self.T(x)
+        if isinstance(x, Dec):
+            q = Fraction(Decimal(repr(x.value)))
+            return str(q.numerator), str(q.denominator)
+        v = self.expr(x)
+        if int_like(t):
+            return v, "1"
+        if t.name == "Float":
+            return self.parts(self.call("{i64, i64}", "pl_float_ratio", f"double {v}"))
+        return self.parts(v)
+
+    def money_arith(self, e, t):
+        f = self.f
+        if e.money == "money":
+            a, b = self.expr(e.left), self.expr(e.right)
+            r = f.t()
+            f.emit(f"{r} = {dict(zip('+-*', ['add', 'sub', 'mul']))[e.op]} i64 {a}, {b}")
+            return r
+        if e.money == "ratio":
+            a, b = self.expr(e.left), self.expr(e.right)
+            x, y = f.t(), f.t()
+            f.emit(f"{x} = sitofp i64 {a} to double")
+            f.emit(f"{y} = sitofp i64 {b} to double")
+            return self.call("double", "pl_fdiv", f"double {x}, double {y}")
+        n1, d1 = self.exact_parts(e.left)
+        n2, d2 = self.exact_parts(e.right)
+        if e.op == "-":
+            neg = f.t()
+            f.emit(f"{neg} = sub i64 0, {n2}")
+            n2 = neg
+        if e.op in "+-":
+            return self.call("{i64, i64}", "pl_exact_add", f"i64 {n1}, i64 {d1}, i64 {n2}, i64 {d2}")
+        if e.op == "*":
+            return self.call("{i64, i64}", "pl_exact_mul", f"i64 {n1}, i64 {d1}, i64 {n2}, i64 {d2}")
+        return self.call("{i64, i64}", "pl_exact_mul", f"i64 {n1}, i64 {d1}, i64 {d2}, i64 {n2}")
+
     def arith(self, e, t):
         f = self.f
+        if getattr(e, "money", None):
+            return self.money_arith(e, t)
         a, b = self.expr(e.left), self.expr(e.right)
         r = f.t()
         if t.name == "Float":
@@ -484,6 +551,8 @@ class Gen:
                 return self.call("double", "pl_list_sum_float", f"ptr {a}")
             return self.call("i64", "pl_list_sum_int", f"ptr {a}")
         if n == "average":
+            if t.name.startswith("Exact:"):
+                return self.call("{i64, i64}", "pl_money_average", f"ptr {a}")
             return self.call("double", "pl_list_average", f"ptr {a}, ptr {self.desc(at.args[0])}")
         if n in ("largest", "smallest"):
             s = self.call("i64", "pl_list_extreme", f"ptr {a}, ptr {self.desc(at.args[0])}, "
@@ -504,7 +573,11 @@ class Gen:
             f.emit(f"{r} = {'fmul double' if at.name == 'Float' else 'mul i64'} {a}, {a}")
             return r
         if n in ("round", "round_up", "round_down"):
-            if at.name == "Int":
+            if at.name.startswith("Exact:"):
+                num, den = self.parts(a)
+                mode = {"round": 0, "round_up": 1, "round_down": 2}[n]
+                return self.call("i64", "pl_exact_round", f"i64 {num}, i64 {den}, i32 {mode}")
+            if int_like(at):
                 return a
             return self.call("i64", {"round": "pl_round", "round_up": "pl_ceil", "round_down": "pl_floor"}[n],
                              f"double {a}")
@@ -523,6 +596,11 @@ class Gen:
                 return r
             return a
         if n == "to_float":
+            if at.name.startswith("Money:"):
+                x, r = f.t(), f.t()
+                f.emit(f"{x} = sitofp i64 {a} to double")
+                f.emit(f"{r} = fdiv double {x}, {fconst(float(10 ** self.types.currencies[at.name[6:]]['digits']))}")
+                return r
             if at.name == "Text":
                 return self.call("double", "pl_text_to_float", f"ptr {a}")
             return self.conv(a, at, FLOAT)
@@ -1089,7 +1167,7 @@ class Gen:
         for name, _, t in self.globals_:
             if name in self.main_locals:
                 continue
-            init = {"Int": "0", "Float": "0.0", "Bool": "false"}.get(t.name, "null")
+            init = "0" if int_like(t) else {"Float": "0.0", "Bool": "false"}.get(t.name, "null")
             out.append(f"@g.{san(name)} = internal global {llt(t)} {init}")
         for s, g in self.strings.items():
             data = s.encode("utf-8") + b"\0"

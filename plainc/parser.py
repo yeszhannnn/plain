@@ -14,7 +14,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    ListLit, Logic, Lookup, Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
-                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel)
+                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
+                   ToMoney)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -913,6 +914,9 @@ class Parser:
         k = t.kind
         if isinstance(a, Lambda) and k != "APPLY":   # endings after a function value belong to its body
             return []
+        if k.startswith("CUR_"):                    # 5 dollars, 19.99 tenge
+            cur = self.lx.currencies[k[4:]]
+            return [(ToMoney(a, k[4:], cur["name"], cur["digits"]), j + 1)]
         if k in POSTFIX_BUILTINS:
             return [(Builtin(POSTFIX_BUILTINS[k], [a]), j + 1)]
         if k == "JOINED_TOGETHER":
@@ -1780,4 +1784,5 @@ def parse_program(src, file="", lx=None):
     close_all()
     root += fill_families(funcs)
     funcs.kinds = kinds
+    funcs.currencies = lx.currencies
     return root, funcs

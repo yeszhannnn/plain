@@ -15,11 +15,13 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
-                   Lambda, Apply, IsKind, Parallel)
+                   Lambda, Apply, IsKind, Parallel, ToMoney)
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
-                     text_same, to_data, upper, words_of, wrap)
+                     text_same, to_data, upper, words_of, wrap, CURRENCY, half_away)
+from fractions import Fraction
+from decimal import Decimal
 
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -149,6 +151,8 @@ class Interpreter:
         self.ctx = {}
         self.bot = None
         self.parents = {k.name: k.parent for k in types.kinds.by_name.values()} if types.kinds else {}
+        CURRENCY.clear()
+        CURRENCY.update(getattr(types, "currencies", {}))
 
     def is_a(self, obj, kind):
         name = obj.kind if obj is not None else ""
@@ -319,6 +323,13 @@ class Interpreter:
             return self.apply(e)
         if isinstance(e, Parallel):
             return self.parallel(e)
+        if isinstance(e, ToMoney):
+            v = self.ev(e.expr)
+            if e.source == "int":
+                return wrap(v * 10 ** e.digits)
+            if e.source == "written":
+                return e.cents
+            return self.exact(self.ratio_of(v) * 10 ** e.digits)
         if isinstance(e, New):
             fields = {f: zero(t) for f, _, t in KINDS[e.kind.name]}
             types = {f: t for f, _, t in KINDS[e.kind.name]}
@@ -327,8 +338,39 @@ class Interpreter:
             return Obj(e.kind.name, fields)
         self.fail(f"internal: unknown expression {e}")
 
+    @staticmethod
+    def ratio_of(x):
+        """A decimal number as an exact fraction, to nine places (the same as the runtime)."""
+        return Fraction(half_away(x * 1e9), 10 ** 9)
+
+    def exact(self, f):
+        if abs(f.numerator) >= 2 ** 63 or f.denominator >= 2 ** 63:
+            self.fail("This amount of money is too large.")
+        return f
+
+    def money_arith(self, e, a, b):
+        if e.money == "money":
+            return wrap(a + b if e.op == "+" else a - b if e.op == "-" else a * b)
+        if e.money == "ratio":
+            if b == 0:
+                self.fail("Division by zero.")
+            return a / b
+
+        def frac(x, node):
+            if isinstance(x, Fraction):
+                return x
+            if isinstance(x, float):
+                return Fraction(Decimal(repr(x))) if isinstance(node, Dec) else self.ratio_of(x)
+            return Fraction(x)
+        x, y = frac(a, e.left), frac(b, e.right)
+        if e.op == "/" and y == 0:
+            self.fail("Division by zero.")
+        return self.exact({"+": lambda: x + y, "-": lambda: x - y, "*": lambda: x * y, "/": lambda: x / y}[e.op]())
+
     def arith(self, e):
         a, b = self.ev(e.left), self.ev(e.right)
+        if getattr(e, "money", None):
+            return self.money_arith(e, a, b)
         if self.T(e).name == "Float":
             a, b = float(a), float(b)
             if e.op in ("/", "%") and b == 0:
@@ -385,6 +427,8 @@ class Interpreter:
         if n == "average":
             if not a:
                 self.fail("There is no average of an empty list.")
+            if self.T(e).name.startswith("Exact:"):
+                return self.exact(Fraction(sum(a), len(a)))
             return sum(float(x) for x in a) / len(a)
         if n in ("largest", "smallest"):
             if not a:
@@ -399,6 +443,9 @@ class Interpreter:
         if n == "squared":
             return a * a if isinstance(a, float) else wrap(a * a)
         if n == "round":
+            if isinstance(a, Fraction):
+                q, r = divmod(abs(a.numerator), a.denominator)
+                return self.exact(Fraction(int(math.copysign(q + (2 * r >= a.denominator), a.numerator)))).numerator
             return a if isinstance(a, int) else int(math.copysign(math.floor(abs(a) + 0.5), a))
         if n == "round_up":
             return a if isinstance(a, int) else math.ceil(a)
@@ -435,6 +482,8 @@ class Interpreter:
                 return int(m.group(1))
             return int(a)
         if n == "to_float":
+            if self.T(e.args[0]).name.startswith("Money:"):
+                return a / 10 ** CURRENCY[self.T(e.args[0]).name[6:]]["digits"]
             if isinstance(a, str):
                 m = DEC_RE.fullmatch(a)
                 if not m:

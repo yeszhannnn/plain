@@ -33,6 +33,12 @@ fn llt(t: &Ty) -> &'static str {
     if n.starts_with("Kind:") {
         return "ptr";
     }
+    if n.starts_with("Money:") {
+        return "i64";
+    }
+    if n.starts_with("Exact:") {
+        return "{i64, i64}";
+    }
     match n {
         "Int" => "i64",
         "Float" => "double",
@@ -40,6 +46,11 @@ fn llt(t: &Ty) -> &'static str {
         "Nothing" => "void",
         _ => "ptr",
     }
+}
+
+/// Whole numbers and money both live in an i64.
+fn int_like(t: &Ty) -> bool {
+    t.name() == "Int" || t.name().starts_with("Money:")
 }
 
 fn san(name: &str) -> String {
@@ -227,7 +238,7 @@ impl<'a> Gen<'a> {
     }
 
     fn to_slot(&mut self, v: String, t: &Ty) -> String {
-        if t.name() == "Int" {
+        if int_like(t) {
             return v;
         }
         let r = self.t();
@@ -240,7 +251,7 @@ impl<'a> Gen<'a> {
     }
 
     fn from_slot(&mut self, v: String, t: &Ty) -> String {
-        if t.name() == "Int" {
+        if int_like(t) {
             return v;
         }
         let r = self.t();
@@ -259,6 +270,7 @@ impl<'a> Gen<'a> {
             "Bool" => "false".into(),
             "Text" => self.string(""),
             n if n.starts_with("Kind:") => "null".into(),
+            n if n.starts_with("Money:") => "0".into(),
             "Function" => "null".into(),
             "List" => {
                 let d = self.desc(t.arg(0));
@@ -479,6 +491,24 @@ impl<'a> Gen<'a> {
                 env
             }
             Ex::Apply { .. } => self.apply(e)?,
+            Ex::ToMoney { expr, digits, source, cents, .. } => {
+                let src = source.borrow().clone();
+                if src == "written" {
+                    cents.get().to_string()
+                } else {
+                    let v = self.expr(expr)?;
+                    let scale = 10i64.pow(*digits);
+                    if src == "int" {
+                        let r = self.t();
+                        self.emit(format!("{} = mul i64 {}, {}", r, v, scale));
+                        r
+                    } else {
+                        let pair = self.call("{i64, i64}", "pl_float_ratio", &format!("double {}", v));
+                        let (n, d) = self.parts(&pair);
+                        self.call("{i64, i64}", "pl_exact_mul", &format!("i64 {}, i64 {}, i64 {}, i64 1", n, d, scale))
+                    }
+                }
+            }
             Ex::Parallel { items, value, keep } => {
                 let it = self.expr(items)?;
                 let mut args = vec![format!("ptr {}", it)];
@@ -534,7 +564,83 @@ impl<'a> Gen<'a> {
         Ok(self.call("i64", "pl_map_get", &format!("ptr {}, i64 {}, ptr {}", m, k, name)))
     }
 
+    fn parts(&mut self, pair: &str) -> (String, String) {
+        let (n, d) = (self.t(), self.t());
+        self.emit(format!("{} = extractvalue {{i64, i64}} {}, 0", n, pair));
+        self.emit(format!("{} = extractvalue {{i64, i64}} {}, 1", d, pair));
+        (n, d)
+    }
+
+    /// Numerator and denominator of a value taking part in exact money arithmetic.
+    fn exact_parts(&mut self, x: &E) -> Res<(String, String)> {
+        let t = self.ty(x);
+        if let Ex::Dec(v) = &x.k {
+            let (m, scale) = crate::types::decimal_parts(*v);
+            let (mut n, mut d) = if scale >= 0 { (m, 10i128.pow(scale as u32)) } else { (m * 10i128.pow((-scale) as u32), 1) };
+            let (mut a, mut b) = (n.abs(), d);
+            while b != 0 {
+                let r = a % b;
+                a = b;
+                b = r;
+            }
+            if a > 1 {
+                n /= a;
+                d /= a;
+            }
+            return Ok((n.to_string(), d.to_string()));
+        }
+        let v = self.expr(x)?;
+        if int_like(&t) {
+            return Ok((v, "1".into()));
+        }
+        if t.name() == "Float" {
+            let pair = self.call("{i64, i64}", "pl_float_ratio", &format!("double {}", v));
+            return Ok(self.parts(&pair));
+        }
+        Ok(self.parts(&v))
+    }
+
+    fn money_arith(&mut self, e: &E, kind: &str) -> Res<String> {
+        let (op, l, r) = match &e.k {
+            Ex::Bin(op, l, r) => (op.as_str(), l, r),
+            _ => unreachable!(),
+        };
+        if kind == "money" {
+            let (a, b) = (self.expr(l)?, self.expr(r)?);
+            let res = self.t();
+            let ins = match op {
+                "+" => "add",
+                "-" => "sub",
+                _ => "mul",
+            };
+            self.emit(format!("{} = {} i64 {}, {}", res, ins, a, b));
+            return Ok(res);
+        }
+        if kind == "ratio" {
+            let (a, b) = (self.expr(l)?, self.expr(r)?);
+            let (x, y) = (self.t(), self.t());
+            self.emit(format!("{} = sitofp i64 {} to double", x, a));
+            self.emit(format!("{} = sitofp i64 {} to double", y, b));
+            return Ok(self.call("double", "pl_fdiv", &format!("double {}, double {}", x, y)));
+        }
+        let (n1, d1) = self.exact_parts(l)?;
+        let (mut n2, d2) = self.exact_parts(r)?;
+        if op == "-" {
+            let neg = self.t();
+            self.emit(format!("{} = sub i64 0, {}", neg, n2));
+            n2 = neg;
+        }
+        Ok(match op {
+            "+" | "-" => self.call("{i64, i64}", "pl_exact_add", &format!("i64 {}, i64 {}, i64 {}, i64 {}", n1, d1, n2, d2)),
+            "*" => self.call("{i64, i64}", "pl_exact_mul", &format!("i64 {}, i64 {}, i64 {}, i64 {}", n1, d1, n2, d2)),
+            _ => self.call("{i64, i64}", "pl_exact_mul", &format!("i64 {}, i64 {}, i64 {}, i64 {}", n1, d1, d2, n2)),
+        })
+    }
+
     fn arith(&mut self, e: &E, t: &Ty) -> Res<String> {
+        if let Some(kind) = self.types.money(e) {
+            return self.money_arith(e, &kind);
+        }
         let (op, l, r) = match &e.k {
             Ex::Bin(op, l, r) => (op.as_str(), l, r),
             _ => unreachable!(),
@@ -760,6 +866,9 @@ impl<'a> Gen<'a> {
                 }
             }
             "average" => {
+                if t.name().starts_with("Exact:") {
+                    return Ok(self.call("{i64, i64}", "pl_money_average", &format!("ptr {}", a)));
+                }
                 let d = self.desc(at.as_ref().unwrap().arg(0));
                 self.call("double", "pl_list_average", &format!("ptr {}, ptr {}", a, d))
             }
@@ -788,7 +897,16 @@ impl<'a> Gen<'a> {
                 r
             }
             "round" | "round_up" | "round_down" => {
-                if atn == "Int" {
+                if atn.starts_with("Exact:") {
+                    let (num, den) = self.parts(&a);
+                    let mode = match n {
+                        "round" => 0,
+                        "round_up" => 1,
+                        _ => 2,
+                    };
+                    return Ok(self.call("i64", "pl_exact_round", &format!("i64 {}, i64 {}, i32 {}", num, den, mode)));
+                }
+                if int_like(at.as_ref().unwrap()) {
                     return Ok(a);
                 }
                 let func = match n {
@@ -817,6 +935,13 @@ impl<'a> Gen<'a> {
                 _ => a,
             },
             "to_float" => {
+                if let Some(cur) = atn.strip_prefix("Money:") {
+                    let digits = self.types.currencies()[cur].1;
+                    let (x, r) = (self.t(), self.t());
+                    self.emit(format!("{} = sitofp i64 {} to double", x, a));
+                    self.emit(format!("{} = fdiv double {}, {}", r, x, fconst(10f64.powi(digits as i32))));
+                    return Ok(r);
+                }
                 if atn == "Text" {
                     return Ok(self.call("double", "pl_text_to_float", &format!("ptr {}", a)));
                 }
@@ -1653,6 +1778,7 @@ impl<'a> Gen<'a> {
                 continue;
             }
             let init = match t.name() {
+                n if n.starts_with("Money:") => "0",
                 "Int" => "0",
                 "Float" => "0.0",
                 "Bool" => "false",

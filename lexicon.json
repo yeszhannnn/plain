@@ -715,7 +715,56 @@
       "in parallel",
       "all at once",
       "simultaneously"
+    ],
+    "CUR_usd": [
+      "dollar",
+      "dollars",
+      "usd"
+    ],
+    "CUR_eur": [
+      "euro",
+      "euros",
+      "eur"
+    ],
+    "CUR_gbp": [
+      "pound",
+      "pounds",
+      "gbp"
+    ],
+    "CUR_kzt": [
+      "tenge",
+      "kzt"
+    ],
+    "CUR_rub": [
+      "ruble",
+      "rubles",
+      "rouble",
+      "roubles",
+      "rub"
+    ],
+    "CUR_jpy": [
+      "yen",
+      "jpy"
+    ],
+    "CUR_cny": [
+      "yuan",
+      "cny"
+    ],
+    "CUR_inr": [
+      "rupee",
+      "rupees",
+      "inr"
     ]
+  },
+  "currencies": {
+    "usd": {"name": "dollars", "digits": 2},
+    "eur": {"name": "euros", "digits": 2},
+    "gbp": {"name": "pounds", "digits": 2},
+    "kzt": {"name": "tenge", "digits": 2},
+    "rub": {"name": "rubles", "digits": 2},
+    "jpy": {"name": "yen", "digits": 0},
+    "cny": {"name": "yuan", "digits": 2},
+    "inr": {"name": "rupees", "digits": 2}
   },
   "symbols": {
     "+": "PLUS",

@@ -657,6 +657,7 @@ pub struct Funcs {
     pub sigs: Vec<Sig>,
     pub by_header: HashMap<(String, u32), Sig>,
     pub kinds: Kinds,
+    pub currencies: IndexMap<String, (String, u32)>,
 }
 
 impl Funcs {
@@ -1487,6 +1488,21 @@ impl<'a> Parser<'a> {
         let k = t.kind.as_str();
         if matches!(a.k, Ex::Lambda { .. }) && k != "APPLY" {
             return Ok(vec![]); // endings after a function value belong to its body
+        }
+        if let Some(code) = k.strip_prefix("CUR_") {
+            // 5 dollars, 19.99 tenge
+            let (name, digits) = self.lx.currencies[code].clone();
+            return Ok(vec![(
+                ex(Ex::ToMoney {
+                    expr: a.clone(),
+                    currency: code.to_string(),
+                    name,
+                    digits,
+                    source: RefCell::new(String::new()),
+                    cents: Cell::new(0),
+                }),
+                j + 1,
+            )]);
         }
         if let Some(n) = postfix_builtin(k) {
             return Ok(vec![(builtin(n, vec![a.clone()]), j + 1)]);
@@ -3053,5 +3069,6 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
     let mut root = root.into_inner();
     root.extend(fill_families(&funcs));
     funcs.kinds = kinds;
+    funcs.currencies = lx.currencies.clone();
     Ok((root, funcs))
 }

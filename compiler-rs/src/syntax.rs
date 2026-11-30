@@ -50,6 +50,7 @@ pub struct Lexicon {
     pub print_forms: HashSet<String>,
     pub single_forms: Vec<String>,
     pub protected: HashSet<String>,
+    pub currencies: IndexMap<String, (String, u32)>, // "usd" -> ("dollars", 2)
 }
 
 impl Lexicon {
@@ -94,6 +95,14 @@ impl Lexicon {
             print_forms,
             single_forms,
             protected: HashSet::new(),
+            currencies: data["currencies"]
+                .as_object()
+                .map(|o| {
+                    o.iter()
+                        .map(|(k, v)| (k.clone(), (v["name"].as_str().unwrap().to_string(), v["digits"].as_u64().unwrap() as u32)))
+                        .collect()
+                })
+                .unwrap_or_default(),
         }
     }
 }

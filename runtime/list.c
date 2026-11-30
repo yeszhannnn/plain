@@ -15,7 +15,7 @@ List *pl_list_new(void) {
 /* a new list; lists of numbers or yes/no values live in memory the GC does not scan */
 List *pl_list_of(const char *item_desc) {
     List *l = pl_list_new();
-    l->plain = *item_desc == 'i' || *item_desc == 'f' || *item_desc == 'b';
+    l->plain = *item_desc == 'i' || *item_desc == 'f' || *item_desc == 'b' || *item_desc == 'C';
     return l;
 }
 

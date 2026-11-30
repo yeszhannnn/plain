@@ -21,6 +21,7 @@ class Lexicon:
         self.numbers = data["numbers"]
         self.repeat_words = data["repeat_words"]
         self.symbols = data["symbols"]
+        self.currencies = data.get("currencies", {})   # code -> {"name": "dollars", "digits": 2}
         self.phrases = {}  # tuple of words -> canonical keyword
         for kw, forms in data["words"].items():
             for form in forms:

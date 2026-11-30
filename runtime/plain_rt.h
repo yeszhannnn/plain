@@ -41,6 +41,8 @@ char *buf_take(Buf *b);
 void buf_piece(Buf *b, const char *s);
 const char *pl_format(Buf *b, int64_t v, const char *desc);
 const char *pl_skip_desc(const char *desc);
+void pl_money_text(Buf *b, int64_t v, const char *desc);   /* desc "C2dollars." */
+double pl_money_scale(const char *desc);
 void pl_format_float(char *out, size_t size, double x);
 
 int pl_slot_equal(int64_t a, int64_t b, char kind);
