@@ -259,8 +259,8 @@ void pl_json_write(Buf *b, int64_t v, const char *d) {
     case 'b': buf_puts(b, v ? "true" : "false"); break;
     case 'F': buf_puts(b, "null"); break;   /* a function is not data */
     case 'K': {
-        const Kind *k = pl_kind(d);
         int64_t *o = (int64_t *)(intptr_t)v;
+        const Kind *k = o ? pl_kind_at((int32_t)o[0]) : pl_kind(d);
         if (!o) {
             buf_puts(b, "null");
             break;
@@ -270,7 +270,7 @@ void pl_json_write(Buf *b, int64_t v, const char *d) {
             if (i) buf_puts(b, ", ");
             json_field(b, k->fields[i]);
             buf_puts(b, ": ");
-            pl_json_write(b, o[i], k->descs[i]);
+            pl_json_write(b, o[i + 1], k->descs[i]);
         }
         buf_putc(b, '}');
         break;
@@ -322,14 +322,15 @@ int64_t pl_json_read(J *j, const char *d) {
     case 'K': {
         if (!j || j->type != J_OBJ) return 0;
         const Kind *k = pl_kind(d);
-        int64_t *o = pl_alloc((k->nfields ? k->nfields : 1) * sizeof(int64_t));
+        int64_t *o = pl_alloc((k->nfields + 1) * sizeof(int64_t));
+        o[0] = atoi(d + 1);
         for (int i = 0; i < k->nfields; i++) {
             char *key = pl_strdup(k->fields[i]);
             for (char *p = key; *p; p++)
                 if (*p == ' ') *p = '_';
             J *f = jget(j, key);
             if (!f) f = jget(j, k->fields[i]);
-            o[i] = pl_json_read(f, k->descs[i]);
+            o[i + 1] = pl_json_read(f, k->descs[i]);
         }
         return (int64_t)(intptr_t)o;
     }

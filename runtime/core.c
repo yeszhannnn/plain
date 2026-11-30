@@ -150,11 +150,13 @@ void pl_register_kinds(const Kind *table, int32_t n) {
 }
 
 const Kind *pl_kind(const char *desc) { return &kinds[atoi(desc + 1)]; }
+const Kind *pl_kind_at(int32_t id) { return &kinds[id]; }
 
 int64_t *pl_obj_new(int32_t id) {
     const Kind *k = &kinds[id];
-    int64_t *o = pl_alloc((k->nfields ? k->nfields : 1) * sizeof(int64_t));
-    for (int i = 0; i < k->nfields; i++) o[i] = pl_zero_slot(k->descs[i]);
+    int64_t *o = pl_alloc((k->nfields + 1) * sizeof(int64_t));
+    o[0] = id;
+    for (int i = 0; i < k->nfields; i++) o[i + 1] = pl_zero_slot(k->descs[i]);
     return o;
 }
 
@@ -163,8 +165,26 @@ static int64_t *object(int64_t *o, int32_t id) {
     return o;
 }
 
-int64_t pl_obj_get(int64_t *o, int32_t id, int32_t field) { return object(o, id)[field]; }
-void pl_obj_set(int64_t *o, int32_t id, int32_t field, int64_t v) { object(o, id)[field] = v; }
+int64_t pl_obj_get(int64_t *o, int32_t id, int32_t field) { return object(o, id)[field + 1]; }
+void pl_obj_set(int64_t *o, int32_t id, int32_t field, int64_t v) { object(o, id)[field + 1] = v; }
+
+/* "pet is a dog": the thing's kind is that kind or a kind of it */
+int32_t pl_is_kind(int64_t *o, int32_t id) {
+    for (int32_t k = o ? (int32_t)o[0] : -1; k >= 0; k = kinds[k].parent)
+        if (k == id) return 1;
+    return 0;
+}
+
+/* "pet as a dog" */
+int64_t *pl_as_kind(int64_t *o, int32_t id, const char *what) {
+    if (!pl_is_kind(o, id)) {
+        if (!o) pl_fail("\"%s\" is nothing, not a %s.", what, kinds[id].name);
+        pl_fail("\"%s\" is a %s, not a %s.", what, kinds[o[0]].name, kinds[id].name);
+    }
+    return o;
+}
+
+char *pl_kind_name(int64_t *o) { return pl_strdup(o ? kinds[o[0]].name : "nothing"); }
 
 static int format_depth;
 
@@ -200,8 +220,8 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
         return pl_skip_desc(d);
     }
     case 'K': {
-        const Kind *k = pl_kind(d);
         int64_t *o = (int64_t *)(intptr_t)v;
+        const Kind *k = o ? &kinds[o[0]] : pl_kind(d);   /* the kind it really is */
         if (!o) buf_puts(b, "nothing");
         else if (format_depth >= 3) {
             buf_puts(b, k->name);
@@ -214,7 +234,7 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
                 if (i) buf_puts(b, ", ");
                 buf_puts(b, k->fields[i]);
                 buf_puts(b, ": ");
-                pl_format(b, o[i], k->descs[i]);
+                pl_format(b, o[i + 1], k->descs[i]);
             }
             buf_putc(b, ')');
             format_depth--;
@@ -473,9 +493,9 @@ int64_t *pl_now(int32_t moment) {
     struct tm tm;
     localtime_r(&t, &tm);
     int64_t *o = pl_obj_new(moment);
-    o[0] = tm.tm_year + 1900, o[1] = tm.tm_mon + 1, o[2] = tm.tm_mday;
-    o[3] = tm.tm_hour, o[4] = tm.tm_min, o[5] = tm.tm_sec;
-    o[6] = (int64_t)(intptr_t)days[(tm.tm_wday + 6) % 7];
+    o[1] = tm.tm_year + 1900, o[2] = tm.tm_mon + 1, o[3] = tm.tm_mday;   /* o[0] is the kind */
+    o[4] = tm.tm_hour, o[5] = tm.tm_min, o[6] = tm.tm_sec;
+    o[7] = (int64_t)(intptr_t)days[(tm.tm_wday + 6) % 7];
     return o;
 }
 

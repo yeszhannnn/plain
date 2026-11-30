@@ -71,6 +71,9 @@ declare i32 @_setjmp(ptr) returns_twice
 declare ptr @pl_error_text()
 declare void @pl_raise(ptr)
 declare ptr @pl_alloc(i64)
+declare i32 @pl_is_kind(ptr, i32)
+declare ptr @pl_as_kind(ptr, i32, ptr)
+declare ptr @pl_kind_name(ptr)
 declare void @pl_no_function(ptr) noreturn cold
 declare ptr @pl_now(i32)
 declare i64 @pl_timestamp()

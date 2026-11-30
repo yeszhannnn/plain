@@ -134,6 +134,15 @@ class KindInfo:
     line: int = 0
     file: str = ""
     field_specs: dict = field(default_factory=dict)   # key -> type written in brackets, or a kind's name
+    parent: str = ""          # "a dog is a kind of animal": the kind it is a kind of
+    own: list = field(default_factory=list)   # the fields written for this kind itself
+
+@dataclass(eq=False)
+class IsKind:
+    """pet is a dog: the thing is of that kind, or of a kind of it."""
+    expr: object
+    kind: object              # KindInfo
+    def __str__(self): return f"IsKind({self.expr}, {self.kind.name})"
 
 @dataclass(eq=False)
 class New:
@@ -432,6 +441,8 @@ class FuncSig:
     uses_bot: bool = False
     param_kinds: dict = field(default_factory=dict)   # parameter -> KindInfo ("to describe a book")
     origin: object = None     # for a copy of a generic function: the function it was made from
+    member_of: str = ""       # one version of a family ("to describe a dog"): the name of the family's function
+    dispatch: object = None   # the family's function: (place of the value that decides, versions in order)
 
 
 # Markers produced by the sentence parser while building blocks.
@@ -548,6 +559,8 @@ def english(e, top=True):
     if isinstance(e, BestBy):
         return f"the {english(e.var)} in {english(e.items)} with the {'largest' if e.largest else 'smallest'} " \
                f"{english(e.key)}"
+    if isinstance(e, IsKind):
+        return f"{english(e.expr)} is a {e.kind.name}"
     if isinstance(e, Lambda):
         s = f"a function that turns {' and '.join(e.params)} into {english(e.body)}"
         return s if top else f"({s})"
@@ -571,7 +584,7 @@ def children(e):
         return list(e.args)
     if isinstance(e, RandomItem):
         return [e.items]
-    if isinstance(e, FromJson):
+    if isinstance(e, (FromJson, IsKind)):
         return [e.expr]
     if isinstance(e, Index):
         return [e.container] + ([e.index] if e.index is not None else [])

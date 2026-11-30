@@ -251,6 +251,44 @@ class FunctionValues(unittest.TestCase):
         self.assertIn("put it in brackets", e.exception.message)
 
 
+class KindsOfKinds(unittest.TestCase):
+    ZOO = ("an animal has a name.\na dog is a kind of animal that has a breed.\na cat is a kind of animal.\n"
+           "to describe an animal, say \"animal\" and then the name of the animal.\n"
+           "to describe a dog, say \"dog\" and then the name of the dog and then the breed of the dog.\n")
+
+    def test_versions_by_real_kind(self):
+        text = self.ZOO + ("set zoo to (a new dog with name \"Rex\" and breed \"lab\") and (a new cat with name \"Tom\").\n"
+                           "for every a2 in zoo, describe a2.\nsay zoo.\n"
+                           "for every a2 in zoo\n  set d to a2 is a dog.\n  set c to a2 is not a cat.\n"
+                           "  set e to a2 is an animal.\n  say d and then c and then e.\nthat's all.\n")
+        expected = ("dog Rex lab\nanimal Tom\ndog (name: Rex, breed: lab) and cat (name: Tom)\n"
+                    "true true true\nfalse false true\n")
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_as_a_checks_the_kind(self):
+        text = self.ZOO + ("set pet to a new animal.\nset pet to a new cat with name \"Tom\".\n"
+                           "say the breed of (pet as a dog).\n")
+        a, b = interpreted(text), native(text)
+        self.assertEqual(a, b)
+        self.assertIn('"pet" is a cat, not a dog.', a[1])
+
+    def test_fields_later_and_json(self):
+        text = ("a thing2 is a kind of thing.\nan item is a kind of thing2.\nan item has a price.\n"
+                "set i to a new item with price 5.\nsay i.\nsay i as json.\nsay (i as json) as an item.\n")
+        expected = 'item (price: 5)\n{"price": 5}\nitem (price: 5)\n'
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_kind_errors(self):
+        for text in ("a dog is a kind of beast.\n", "a dog is a kind of cat.\na cat is a kind of dog.\n",
+                     "an animal has a name.\na dog is a kind of animal that has a name.\n",
+                     "an animal has a name.\na dog is a kind of animal.\na car has a model.\n"
+                     "set xs to (a new dog) and (a new car).\n"):
+            with self.assertRaises(EngError):
+                engc.compile_source(text)
+
+
 class Errors(unittest.TestCase):
     def test_plus_times_is_ambiguous(self):
         with self.assertRaises(AmbiguityError) as cm:
@@ -578,6 +616,11 @@ BAD_PROGRAMS = [
     "say a function that turns x into x plus 1 applied to 3.\n",
     "set f to a function that turns x and x into x.\n",
     "set f to a function that takes x and y and gives back x.\nsay f applied to 1.\n",
+    "a dog is a kind of beast.\n",
+    "a dog is a kind of cat.\na cat is a kind of dog.\n",
+    "an animal has a name.\na dog is a kind of animal that has a name.\n",
+    "an animal has a name.\na dog is a kind of animal.\na cat is a kind of animal.\nset c to a new cat.\nsay (c as a dog).\n",
+    "an animal has a name.\na dog is a kind of animal.\na car has a model.\nset x to a new dog.\nset x to a new car.\n",
 ]
 
 

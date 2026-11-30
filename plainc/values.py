@@ -83,9 +83,9 @@ def fmt(v, t, depth=0):
     """Text of a value for printing; t is the value's type (types.Con)."""
     name = t.name
     if name.startswith("Kind:"):
-        kind = name[5:]
         if v is None:
             return "nothing"
+        kind = v.kind             # the kind it really is: a dog kept as an animal prints as a dog
         if depth >= MAX_DEPTH:
             return f"{kind} (...)"
         return f"{kind} (" + ", ".join(f"{d}: {fmt(v.fields[k], ft, depth + 1)}" for k, d, ft in KINDS[kind]) + ")"
@@ -123,7 +123,7 @@ def to_data(v, t):
     """A value as plain data for JSON; fields use their key ("first_name")."""
     name = t.name
     if name.startswith("Kind:"):
-        return None if v is None else {k: to_data(v.fields[k], ft) for k, _, ft in KINDS[name[5:]]}
+        return None if v is None else {k: to_data(v.fields[k], ft) for k, _, ft in KINDS[v.kind]}
     if name == "List":
         return [to_data(x, t.args[0]) for x in v]
     if name == "Map":

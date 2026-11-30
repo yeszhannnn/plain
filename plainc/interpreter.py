@@ -15,7 +15,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
-                   Lambda, Apply)
+                   Lambda, Apply, IsKind)
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
@@ -148,6 +148,15 @@ class Interpreter:
                 KINDS[kind.name] = [(f, kind.field_display[f], t) for f, t in types.kind_fields(kind)]
         self.ctx = {}
         self.bot = None
+        self.parents = {k.name: k.parent for k in types.kinds.by_name.values()} if types.kinds else {}
+
+    def is_a(self, obj, kind):
+        name = obj.kind if obj is not None else ""
+        while name:
+            if name == kind:
+                return True
+            name = self.parents.get(name, "")
+        return False
 
     def fail(self, msg):
         raise EngError(msg, self.line, self.file)
@@ -273,6 +282,14 @@ class Interpreter:
             return None
         if isinstance(e, ErrorText):
             return self.error
+        if isinstance(e, IsKind):
+            return self.is_a(self.ev(e.expr), e.kind.name)
+        if isinstance(e, FromJson) and getattr(e, "cast", False):
+            o = self.ev(e.expr)
+            if not self.is_a(o, e.spec[1].name):
+                self.fail(f'"{english(e.expr)}" is {"nothing" if o is None else "a " + o.kind}, '
+                          f'not a {e.spec[1].name}.')
+            return o
         if isinstance(e, FromJson):
             try:
                 data = json.loads(self.ev(e.expr))
@@ -438,6 +455,8 @@ class Interpreter:
             return list(self.argv)
         if n == "known":
             return args[1] in a
+        if n == "kind_name":
+            return "nothing" if a is None else a.kind
         if n == "now":
             t = time.localtime()
             return Obj("moment", {"year": t.tm_year, "month": t.tm_mon, "day": t.tm_mday, "hour": t.tm_hour,

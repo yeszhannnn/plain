@@ -233,9 +233,17 @@ fn lit_match(el: &Pat, tok: &Tok) -> bool {
 
 const KIND_INTRO: [&str; 4] = ["a", "an", "every", "each"];
 
+/// a dog is a kind of animal
+fn is_kind_of(w: &[String]) -> bool {
+    w.len() >= 6 && w[2] == "is" && (w[3] == "a" || w[3] == "an") && w[4] == "kind" && w[5] == "of"
+}
+
 pub fn is_kind_decl(text: &str) -> bool {
-    let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
-    words.len() >= 4 && KIND_INTRO.contains(&words[0].as_str()) && (words[2] == "has" || words[2] == "have")
+    let mut words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
+    if !words.is_empty() && (words[0] == "every" || words[0] == "each") {
+        words[0] = "a".into();
+    }
+    words.len() >= 4 && KIND_INTRO.contains(&words[0].as_str()) && (words[2] == "has" || words[2] == "have" || is_kind_of(&words))
 }
 
 #[derive(Default)]
@@ -256,6 +264,40 @@ impl Kinds {
         }
     }
 
+    pub fn depth(&self, kind: &KindInfo) -> usize {
+        let mut n = 0;
+        let mut k = kind.parent.clone();
+        while !k.is_empty() {
+            n += 1;
+            k = self.by_name[&k].parent.clone();
+        }
+        n
+    }
+
+    /// kind is the kind "of", or a kind of it (a dog is an animal).
+    pub fn is_sub(&self, kind: &str, of: &str) -> bool {
+        let mut k = kind.to_string();
+        while !k.is_empty() {
+            if k == of {
+                return true;
+            }
+            k = self.by_name.get(&k).map(|x| x.parent.clone()).unwrap_or_default();
+        }
+        false
+    }
+
+    /// The closest kind that all of these are kinds of.
+    pub fn common(&self, kinds: &[Kind]) -> Option<Kind> {
+        let mut first = Some(kinds[0].clone());
+        while let Some(f) = first {
+            if kinds.iter().all(|k| self.is_sub(&k.name, &f.name)) {
+                return Some(f);
+            }
+            first = if f.parent.is_empty() { None } else { self.by_name.get(&f.parent).cloned() };
+        }
+        None
+    }
+
     /// Field names (longest first) whose words start at toks[i].
     pub fn match_field(&self, toks: &[Tok], i: usize) -> Vec<(String, usize)> {
         let mut out = Vec::new();
@@ -270,23 +312,13 @@ impl Kinds {
     }
 }
 
-fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &Kinds) -> Res<KindInfo> {
-    let fail = |msg: String| Err(EngError::new(msg, sentence.line, &sentence.file));
-    let mut toks = canonical(&sentence.text, sentence.line, &sentence.file, lx)?;
-    if !toks.is_empty() && toks[0].is_word(&["every", "each"]) {
-        toks.remove(0);
-    }
-    if toks.len() < 3 || toks[0].kind != "WORD" || !toks[1].is_word(&["has", "have"]) {
-        return fail("Write it like: a book has a title, an author and a year.".into());
-    }
-    let name = toks[0].value.clone();
-    if kinds.by_name.contains_key(&name) {
-        return fail(format!("\"{}\" is already described above.", name));
-    }
+type FieldList = (Vec<String>, IndexMap<String, String>, Vec<(String, Vec<Tok>)>);
+
+/// title, author and year / a temperature (decimal) / some tags (a list of texts)
+fn field_list(rest: &[Tok], name: &str, fail: &dyn Fn(String) -> EngError) -> Res<FieldList> {
     let mut fields: Vec<String> = Vec::new();
     let mut display = IndexMap::new();
     let mut specs = Vec::new();
-    let rest = &toks[2..];
     let all = split_top(rest, &["COMMA", "AND"]);
     let n = all.len();
     let parts: Vec<&[Tok]> =
@@ -303,14 +335,14 @@ fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &Kinds) -> Res<Kind
             part = &part[1..];
         }
         if part.is_empty() || part.iter().any(|t| t.kind != "WORD") {
-            return fail(format!(
+            return Err(fail(format!(
                 "\"{}\" can't be the name of a field: use plain words that are not part of the language.",
                 show(part)
-            ));
+            )));
         }
         let key = part.iter().map(|t| t.value.clone()).collect::<Vec<_>>().join("_");
         if fields.contains(&key) {
-            return fail(format!("A {} already has a {}.", name, part.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ")));
+            return Err(fail(format!("A {} already has a {}.", name, part.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" "))));
         }
         fields.push(key.clone());
         display.insert(key.clone(), part.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" "));
@@ -318,9 +350,60 @@ fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &Kinds) -> Res<Kind
             specs.push((key, s));
         }
     }
-    Ok(KindInfo {
+    Ok((fields, display, specs))
+}
+
+/// a book has a title... / a dog is a kind of animal [that has a breed]. Returns a new kind, or None when the
+/// sentence gives the fields of a kind already named with "is a kind of".
+fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &mut [KindInfo]) -> Res<Option<KindInfo>> {
+    let fail = |msg: String| EngError::new(msg, sentence.line, &sentence.file);
+    let mut toks = canonical(&sentence.text, sentence.line, &sentence.file, lx)?;
+    if !toks.is_empty() && toks[0].is_word(&["every", "each"]) {
+        toks.remove(0);
+    }
+    let mut parent = String::new();
+    let field_toks: Vec<Tok>;
+    if toks.len() >= 4 && toks[0].kind == "WORD" && toks[1].kind == "IS" && toks[2].is_word(&["kind"]) && toks[3].is_word(&["of"]) {
+        if toks.len() < 5 || toks[4].kind != "WORD" {
+            return Err(fail("Write it like: a dog is a kind of animal.".into()));
+        }
+        parent = toks[4].value.clone();
+        let mut rest = &toks[5..];
+        if parent == toks[0].value {
+            return Err(fail(format!("A {} can't be a kind of itself.", parent)));
+        }
+        if !rest.is_empty() && rest[0].is_word(&["that", "which"]) && rest.len() > 1 && rest[1].is_word(&["has", "have"]) {
+            rest = &rest[2..];
+        } else if !rest.is_empty() && rest[0].kind == "AND" && rest.len() > 1 && rest[1].is_word(&["has", "have"]) {
+            rest = &rest[2..];
+        } else if !rest.is_empty() && rest[0].is_word(&["with"]) {
+            rest = &rest[1..];
+        } else if !rest.is_empty() {
+            return Err(fail("Write it like: a dog is a kind of animal that has a breed and an owner.".into()));
+        }
+        field_toks = rest.to_vec();
+    } else if toks.len() >= 3 && toks[0].kind == "WORD" && toks[1].is_word(&["has", "have"]) {
+        field_toks = toks[2..].to_vec();
+    } else {
+        return Err(fail("Write it like: a book has a title, an author and a year.".into()));
+    }
+    let name = toks[0].value.clone();
+    let (fields, display, specs) = if field_toks.is_empty() { (vec![], IndexMap::new(), vec![]) } else { field_list(&field_toks, &name, &fail)? };
+    if let Some(old) = kinds.iter_mut().find(|k| k.name == name) {
+        if parent.is_empty() && !old.parent.is_empty() && old.own.is_empty() {
+            // "a dog has a breed" after "a dog is a kind of animal"
+            old.own = fields.clone();
+            old.fields = fields;
+            old.field_display = display;
+            old.raw_specs = specs;
+            return Ok(None);
+        }
+        return Err(fail(format!("\"{}\" is already described above.", name)));
+    }
+    Ok(Some(KindInfo {
         name,
         display: toks[0].text.clone(),
+        own: fields.clone(),
         fields,
         field_display: display,
         id: Cell::new(0),
@@ -328,7 +411,75 @@ fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &Kinds) -> Res<Kind
         file: sentence.file.clone(),
         raw_specs: specs,
         field_specs: RefCell::new(IndexMap::new()),
-    })
+        parent,
+    }))
+}
+
+/// A kind of another kind starts with all of its fields. "a kind of thing" has no parent.
+fn resolve_inheritance(kinds: &mut [KindInfo]) -> Res<()> {
+    let mut done: HashSet<String> = HashSet::new();
+    fn full(i: usize, kinds: &mut [KindInfo], chain: &HashSet<String>, done: &mut HashSet<String>) -> Res<()> {
+        if done.contains(&kinds[i].name) {
+            return Ok(());
+        }
+        if kinds[i].parent == "thing" && !kinds.iter().any(|k| k.name == "thing") {
+            kinds[i].parent.clear();
+        }
+        if !kinds[i].parent.is_empty() {
+            let (name, parent, line, file) = (kinds[i].name.clone(), kinds[i].parent.clone(), kinds[i].line, kinds[i].file.clone());
+            let p = match kinds.iter().position(|k| k.name == parent) {
+                Some(p) => p,
+                None => {
+                    return Err(EngError::new(
+                        format!(
+                            "I don't know the kind \"{}\". Describe it first, for example: a {} has a name. Or write \"a {} is a kind of thing\".",
+                            parent, parent, name
+                        ),
+                        line,
+                        &file,
+                    ))
+                }
+            };
+            if chain.contains(&parent) {
+                return Err(EngError::new(
+                    format!("A {} can't be a kind of {}: {} is already a kind of {}.", name, parent, parent, name),
+                    line,
+                    &file,
+                ));
+            }
+            let mut next = chain.clone();
+            next.insert(name.clone());
+            full(p, kinds, &next, done)?;
+            let (pf, pd, ps) = (kinds[p].fields.clone(), kinds[p].field_display.clone(), kinds[p].raw_specs.clone());
+            for key in &kinds[i].fields {
+                if pf.contains(key) {
+                    return Err(EngError::new(
+                        format!("A {} already has a {}, because every {} has one.", name, kinds[i].field_display[key], parent),
+                        line,
+                        &file,
+                    ));
+                }
+            }
+            let k = &mut kinds[i];
+            let mut fields = pf;
+            fields.extend(k.fields.drain(..));
+            k.fields = fields;
+            let mut display = pd;
+            for (a, b) in k.field_display.drain(..) {
+                display.insert(a, b);
+            }
+            k.field_display = display;
+            let mut specs = ps;
+            specs.extend(k.raw_specs.drain(..));
+            k.raw_specs = specs;
+        }
+        done.insert(kinds[i].name.clone());
+        Ok(())
+    }
+    for i in 0..kinds.len() {
+        full(i, kinds, &HashSet::new(), &mut done)?;
+    }
+    Ok(())
 }
 
 /// A written type: number, decimal, text, yes/no, a book, a list of books, a table of numbers.
@@ -496,6 +647,8 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds)
         uses_bot: Cell::new(false),
         param_kinds,
         origin: None,
+        member_of: RefCell::new(String::new()),
+        dispatch: None,
     })
 }
 
@@ -513,20 +666,24 @@ impl Funcs {
         self.sigs.push(sig);
     }
 
+    /// Versions of a family are called through the family's function.
+    fn callable(&self) -> impl Iterator<Item = &Sig> {
+        self.sigs.iter().filter(|s| s.member_of.borrow().is_empty())
+    }
+
     fn prefix(&self, tok: &Tok) -> Vec<Sig> {
-        self.sigs.iter().filter(|s| s.returns && matches!(s.pattern[0], Pat::Lit { .. }) && lit_match(&s.pattern[0], tok)).cloned().collect()
+        self.callable().filter(|s| s.returns && matches!(s.pattern[0], Pat::Lit { .. }) && lit_match(&s.pattern[0], tok)).cloned().collect()
     }
 
     fn postfix(&self, tok: &Tok) -> Vec<Sig> {
-        self.sigs
-            .iter()
+        self.callable()
             .filter(|s| s.returns && matches!(s.pattern[0], Pat::Param(_)) && s.pattern.len() > 1 && lit_match(&s.pattern[1], tok))
             .cloned()
             .collect()
     }
 
     fn commands(&self, tok: &Tok) -> Vec<Sig> {
-        self.sigs.iter().filter(|s| !s.returns && lit_match(&s.pattern[0], tok)).cloned().collect()
+        self.callable().filter(|s| !s.returns && lit_match(&s.pattern[0], tok)).cloned().collect()
     }
 
     fn first_words(&self) -> HashSet<String> {
@@ -538,6 +695,137 @@ impl Funcs {
             })
             .collect()
     }
+}
+
+/// Definitions with the same words for different kinds ("to describe an animal", "to describe a dog") form a
+/// family. A call goes to one function that picks the version for the kind the value really has.
+fn make_families(funcs: &mut Funcs, kinds: &Kinds) {
+    let mut groups: IndexMap<String, Vec<Sig>> = IndexMap::new();
+    for sig in &funcs.sigs {
+        let shape: Vec<String> = sig
+            .pattern
+            .iter()
+            .map(|el| match el {
+                Pat::Param(_) => "(param,)".to_string(),
+                Pat::Lit { kind, value } => format!("{}:{}", kind, value),
+            })
+            .collect();
+        groups.entry(format!("{}|{}", sig.returns, shape.join(" "))).or_default().push(sig.clone());
+    }
+    for members in groups.values() {
+        if members.len() < 2 {
+            continue;
+        }
+        let mut pos = None;
+        for k in 0..members[0].params.len() {
+            let ks: Vec<Option<Kind>> = members.iter().map(|m| m.param_kinds.get(&m.params[k]).cloned()).collect();
+            if ks.iter().all(|x| x.is_some()) {
+                let names: HashSet<String> = ks.iter().map(|x| x.as_ref().unwrap().name.clone()).collect();
+                if names.len() == ks.len() {
+                    pos = Some(k);
+                    break;
+                }
+            }
+        }
+        let Some(pos) = pos else { continue };
+        let at: Vec<Kind> = members.iter().map(|m| m.param_kinds[&m.params[pos]].clone()).collect();
+        let Some(root) = kinds.common(&at) else { continue };
+        let base = members.iter().zip(at.iter()).find(|(_, k)| k.name == root.name).map(|(m, _)| m.clone()).unwrap_or(members[0].clone());
+        let lits: Vec<String> = base
+            .pattern
+            .iter()
+            .filter_map(|el| match el {
+                Pat::Lit { value, .. } => Some(value.clone()),
+                _ => None,
+            })
+            .collect();
+        let name: String =
+            lits.join("_").chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect::<String>() + &format!("_{}", funcs.sigs.len());
+        let mut param_kinds: IndexMap<String, Kind> = IndexMap::new();
+        param_kinds.insert(base.params[pos].clone(), root.clone());
+        for (k, p) in base.params.iter().enumerate() {
+            if k != pos
+                && base.param_kinds.contains_key(p)
+                && members.iter().all(|m| match (m.param_kinds.get(&m.params[k]), base.param_kinds.get(p)) {
+                    (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                    (None, None) => true,
+                    _ => false,
+                })
+            {
+                param_kinds.insert(p.clone(), base.param_kinds[p].clone());
+            }
+        }
+        let mut order: Vec<(Sig, Kind)> = members.iter().cloned().zip(at.iter().cloned()).collect();
+        order.sort_by_key(|(_, k)| std::cmp::Reverse(kinds.depth(k)));
+        for m in members {
+            *m.member_of.borrow_mut() = name.clone();
+        }
+        let family = Rc::new(FuncSig {
+            name,
+            display: base.display.clone(),
+            pattern: base.pattern.clone(),
+            params: base.params.clone(),
+            returns: base.returns,
+            line: base.line,
+            file: base.file.clone(),
+            body: body(vec![]),
+            uses_bot: Cell::new(false),
+            param_kinds,
+            origin: None,
+            member_of: RefCell::new(String::new()),
+            dispatch: Some((pos, order, root)),
+        });
+        funcs.sigs.push(family);
+    }
+}
+
+/// The family's first line with the deciding value named by the common kind: find the area of a shape.
+fn family_phrase(fam: &FuncSig, pos: usize, root: &KindInfo) -> String {
+    let mut words: Vec<String> = fam.display.split_whitespace().map(String::from).collect();
+    for k in 0..words.len() {
+        if words[k].to_lowercase() == fam.params[pos] {
+            words[k] = root.name.clone();
+            if k > 0 && (words[k - 1].to_lowercase() == "a" || words[k - 1].to_lowercase() == "an") {
+                words[k - 1] = if root.name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an".into() } else { "a".into() };
+            }
+            break;
+        }
+    }
+    words.join(" ")
+}
+
+/// The body of a family's function: try the most specific kinds first.
+fn fill_families(funcs: &Funcs) -> Vec<S> {
+    let mut out = Vec::new();
+    for fam in funcs.sigs.iter().filter(|s| s.dispatch.is_some()) {
+        let (pos, order, root) = fam.dispatch.as_ref().unwrap();
+        let at = |k: St| Rc::new(Stmt { line: fam.line, file: fam.file.clone(), k });
+        let var = |p: &str| ex(Ex::Var(VarRef { name: p.into(), display: p.into(), scope: "local".into(), func: fam.name.clone() }));
+        let what = var(&fam.params[*pos]);
+        let mut tail = vec![at(St::Fail(vec![
+            text(&format!("\"{}\" has no version for the kind", family_phrase(fam, *pos, root))),
+            builtin("kind_name", vec![what]),
+            text("."),
+        ]))];
+        for (member, kind) in order.iter().rev() {
+            let args: Vec<E> = fam
+                .params
+                .iter()
+                .enumerate()
+                .map(|(k, p)| if k == *pos { ex(Ex::FromJson(var(p), Spec::Kind(kind.clone()), Cell::new(false))) } else { var(p) })
+                .collect();
+            let c = call(member.clone(), args);
+            let step = if fam.returns { at(St::Return(Some(c))) } else { at(St::CallStmt(c)) };
+            tail = vec![at(St::If {
+                cond: ex(Ex::IsKind(var(&fam.params[*pos]), kind.clone())),
+                then: body(vec![step]),
+                else_: RefCell::new(Some(tail)),
+            })];
+        }
+        *fam.body.borrow_mut() = tail;
+        out.push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(fam.clone()) }));
+    }
+    out
 }
 
 // ───────────── the parser ─────────────
@@ -1143,7 +1431,7 @@ impl<'a> Parser<'a> {
             return Ok(self.tight(toks, j + 1)?.into_iter().map(|(w, m)| (builtin(name, vec![a.clone(), w]), m)).collect());
         }
         if t.is_word(&["as"]) {
-            return Ok(self.type_spec(toks, j + 1).into_iter().map(|(spec, m)| (ex(Ex::FromJson(a.clone(), spec)), m)).collect());
+            return Ok(self.type_spec(toks, j + 1).into_iter().map(|(spec, m)| (ex(Ex::FromJson(a.clone(), spec, Cell::new(false))), m)).collect());
         }
         if t.is_word(&["repeated"]) {
             return Ok(self
@@ -1441,9 +1729,22 @@ impl<'a> Parser<'a> {
         let cmps = top_positions(toks, &CMPOPS);
         for &k in &cmps {
             let op = cmpop(&toks[k].kind).unwrap();
+            // "pet is a dog": the articles are gone, so a kind's name after "is" checks the kind
+            let kind = if k + 2 == toks.len() && (toks[k].kind == "IS" || toks[k].kind == "NE") && toks[k + 1].kind == "WORD" {
+                self.kinds.by_name.get(&toks[k + 1].value).cloned()
+            } else {
+                None
+            };
             let ls = self.expr_full(&toks[..k])?;
             for l in ls {
+                if let Some(kd) = &kind {
+                    let test = ex(Ex::IsKind(l.clone(), kd.clone()));
+                    res.push(if toks[k].kind == "IS" { test } else { logic("not", vec![test]) });
+                }
                 for r in self.expr_full(&toks[k + 1..])? {
+                    if kind.is_some() && matches!(r.k, Ex::Text(_)) {
+                        continue;
+                    }
                     res.push(cmp(op, l.clone(), r));
                 }
             }
@@ -2474,27 +2775,35 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
         seen.insert(abspath(file));
     }
     let sentences = load_sentences(src, file, &mut seen, lx)?;
-    let mut kinds = Kinds::default();
+    let mut decls: Vec<KindInfo> = Vec::new();
     for s in &sentences {
         if is_kind_decl(&s.text) {
-            let k = parse_kind_decl(s, lx, &kinds)?;
-            kinds.add(k);
+            if let Some(k) = parse_kind_decl(s, lx, &mut decls)? {
+                decls.push(k);
+            }
         }
     }
-    if !kinds.by_name.contains_key("moment") {
+    if !decls.iter().any(|k| k.name == "moment") {
         // what "the current time" gives
         let fields: Vec<String> = MOMENT_FIELDS.iter().map(|f| f.to_string()).collect();
-        kinds.add(KindInfo {
+        decls.push(KindInfo {
             name: "moment".into(),
             display: "moment".into(),
             field_display: fields.iter().map(|f| (f.clone(), f.clone())).collect(),
+            own: fields.clone(),
             fields,
             id: Cell::new(0),
             line: 0,
             file: String::new(),
             raw_specs: vec![],
             field_specs: RefCell::new(IndexMap::new()),
+            parent: String::new(),
         });
+    }
+    resolve_inheritance(&mut decls)?;
+    let mut kinds = Kinds::default();
+    for k in decls {
+        kinds.add(k);
     }
     resolve_field_specs(&kinds)?;
     lx.protected = kinds.fields.values().flatten().cloned().collect();
@@ -2506,6 +2815,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             funcs.add(sig);
         }
     }
+    make_families(&mut funcs, &kinds);
     let root: RefCell<Vec<S>> = RefCell::new(Vec::new());
     {
         let mut p = Parser {
@@ -2661,6 +2971,8 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             }
         }
     }
+    let mut root = root.into_inner();
+    root.extend(fill_families(&funcs));
     funcs.kinds = kinds;
-    Ok((root.into_inner(), funcs))
+    Ok((root, funcs))
 }

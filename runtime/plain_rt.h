@@ -73,7 +73,11 @@ typedef struct {
     int32_t nfields;
     const char **fields;      /* field names as written */
     const char **descs;       /* field type codes */
+    int32_t parent;           /* the kind this one is a kind of, or -1 */
 } Kind;
+
+/* A thing: slot 0 holds the number of its kind, then one slot per field. */
+const Kind *pl_kind_at(int32_t id);
 
 const Kind *pl_kind(const char *desc);   /* desc starts with 'K' */
 

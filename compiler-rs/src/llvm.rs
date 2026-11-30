@@ -407,7 +407,16 @@ impl<'a> Gen<'a> {
             Ex::Builtin(..) => self.builtin(e, &t)?,
             Ex::Nothing => "null".into(),
             Ex::ErrorText => self.call("ptr", "pl_error_text", ""),
-            Ex::FromJson(x, _) => {
+            Ex::IsKind(x, kind) => {
+                let o = self.expr(x)?;
+                self.truthy("pl_is_kind", &format!("ptr {}, i32 {}", o, kind.id.get()))
+            }
+            Ex::FromJson(x, Spec::Kind(kind), cast) if cast.get() => {
+                let o = self.expr(x)?;
+                let what = self.string(&en(x));
+                self.call("ptr", "pl_as_kind", &format!("ptr {}, i32 {}, ptr {}", o, kind.id.get(), what))
+            }
+            Ex::FromJson(x, _, _) => {
                 let v = self.expr(x)?;
                 let d = self.desc(&t);
                 let s = self.call("i64", "pl_from_json", &format!("ptr {}, ptr {}", v, d));
@@ -809,6 +818,7 @@ impl<'a> Gen<'a> {
                 let s = self.to_slot(vs[1].clone(), &ts[1]);
                 self.truthy("pl_map_has", &format!("ptr {}, i64 {}", a, s))
             }
+            "kind_name" => self.call("ptr", "pl_kind_name", &format!("ptr {}", a)),
             "now" => {
                 let id = self.types.kinds()["moment"].id.get();
                 self.call("ptr", "pl_now", &format!("i32 {}", id))
@@ -1497,15 +1507,17 @@ impl<'a> Gen<'a> {
                 self.extra.push(format!("@pl.kind{}.fields = private constant [{} x ptr] [{}]", id, fields.len(), names.join(", ")));
                 self.extra.push(format!("@pl.kind{}.descs = private constant [{} x ptr] [{}]", id, fields.len(), descs.join(", ")));
                 let name = self.string(&k.name);
+                let parent: i64 = if k.parent.is_empty() { -1 } else { self.types.kinds()[&k.parent].id.get() as i64 };
                 rows.push(format!(
-                    "{{ptr, i32, ptr, ptr}} {{ptr {}, i32 {}, ptr @pl.kind{}.fields, ptr @pl.kind{}.descs}}",
+                    "{{ptr, i32, ptr, ptr, i32}} {{ptr {}, i32 {}, ptr @pl.kind{}.fields, ptr @pl.kind{}.descs, i32 {}}}",
                     name,
                     fields.len(),
                     id,
-                    id
+                    id,
+                    parent
                 ));
             }
-            self.extra.push(format!("@pl.kinds = private constant [{} x {{ptr, i32, ptr, ptr}}] [{}]", rows.len(), rows.join(", ")));
+            self.extra.push(format!("@pl.kinds = private constant [{} x {{ptr, i32, ptr, ptr, i32}}] [{}]", rows.len(), rows.join(", ")));
             self.emit(format!("call void @pl_register_kinds(ptr @pl.kinds, i32 {})", rows.len()));
         }
         let fname = self.string(&basename(&self.file));

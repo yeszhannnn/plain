@@ -13,7 +13,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, is_bot, walk_stmts, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval, Lambda, Apply, lambdas_in)
+                   FromJson, Eval, Lambda, Apply, lambdas_in, IsKind)
 from .errors import EngError
 from .types import BOOL, FLOAT, INT, TEXT, desc
 
@@ -291,6 +291,11 @@ class Gen:
             return "null"
         if isinstance(e, ErrorText):
             return self.call("ptr", "pl_error_text")
+        if isinstance(e, IsKind):
+            return self.truthy("pl_is_kind", f"ptr {self.expr(e.expr)}, i32 {e.kind.id}")
+        if isinstance(e, FromJson) and getattr(e, "cast", False):
+            o = self.expr(e.expr)
+            return self.call("ptr", "pl_as_kind", f"ptr {o}, i32 {e.spec[1].id}, ptr {self.string(english(e.expr))}")
         if isinstance(e, FromJson):
             v = self.call("i64", "pl_from_json", f"ptr {self.expr(e.expr)}, ptr {self.desc(t)}")
             return self.from_slot(v, t)
@@ -526,6 +531,8 @@ class Gen:
             return self.call("ptr", "pl_arguments")
         if n == "known":
             return self.truthy("pl_map_has", f"ptr {a}, i64 {self.to_slot(vs[1], ts[1])}")
+        if n == "kind_name":
+            return self.call("ptr", "pl_kind_name", f"ptr {a}")
         if n == "now":
             return self.call("ptr", "pl_now", f"i32 {self.types.kinds.by_name['moment'].id}")
         if n in ("timestamp", "millis", "exit_code"):
@@ -1000,9 +1007,11 @@ class Gen:
                 descs = ", ".join(f"ptr {self.desc(t)}" for _, t in fields)
                 self.extra.append(f"@pl.kind{k.id}.fields = private constant [{len(fields)} x ptr] [{names}]")
                 self.extra.append(f"@pl.kind{k.id}.descs = private constant [{len(fields)} x ptr] [{descs}]")
-                rows.append(f"{{ptr, i32, ptr, ptr}} {{ptr {self.string(k.name)}, i32 {len(fields)}, "
-                            f"ptr @pl.kind{k.id}.fields, ptr @pl.kind{k.id}.descs}}")
-            self.extra.append(f"@pl.kinds = private constant [{len(rows)} x {{ptr, i32, ptr, ptr}}] [{', '.join(rows)}]")
+                parent = self.types.kinds.by_name[k.parent].id if k.parent else -1
+                rows.append(f"{{ptr, i32, ptr, ptr, i32}} {{ptr {self.string(k.name)}, i32 {len(fields)}, "
+                            f"ptr @pl.kind{k.id}.fields, ptr @pl.kind{k.id}.descs, i32 {parent}}}")
+            self.extra.append(f"@pl.kinds = private constant [{len(rows)} x {{ptr, i32, ptr, ptr, i32}}] "
+                              f"[{', '.join(rows)}]")
             f.emit(f"call void @pl_register_kinds(ptr @pl.kinds, i32 {len(rows)})")
         f.emit(f"store ptr {self.string(os.path.basename(self.file))}, ptr @pl_file")
         for name, _, t in self.globals_:

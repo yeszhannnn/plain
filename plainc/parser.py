@@ -14,7 +14,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    ListLit, Logic, Lookup, Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
-                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr)
+                   ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -130,9 +130,18 @@ def lit_match(el, tok):
 KIND_INTRO = ("a", "an", "every", "each")
 
 
+def is_kind_of(words):
+    """a dog is a kind of animal"""
+    w = [x.lower() for x in words]
+    return len(w) >= 6 and w[2] == "is" and w[3] in ("a", "an") and w[4] == "kind" and w[5] == "of"
+
+
 def is_kind_decl(text):
     words = text.strip().split()
-    return len(words) >= 4 and words[0].lower() in KIND_INTRO and words[2].lower() in ("has", "have")
+    if words and words[0].lower() in ("every", "each"):
+        words = ["a"] + words[1:]
+    return len(words) >= 4 and words[0].lower() in KIND_INTRO and (words[2].lower() in ("has", "have") or
+                                                                   is_kind_of(words))
 
 
 class Kinds:
@@ -145,6 +154,9 @@ class Kinds:
         kind.id = len(self.by_name)
         self.by_name[kind.name] = kind
         self.by_header[(kind.file, kind.line)] = kind
+        self.register(kind)
+
+    def register(self, kind):
         for key in kind.fields:
             self.fields[key] = tuple(key.split("_"))
 
@@ -157,21 +169,36 @@ class Kinds:
                 out.append((key, i + n))
         return sorted(out, key=lambda c: -c[1])
 
+    def depth(self, kind):
+        n = 0
+        while kind.parent:
+            kind = self.by_name[kind.parent]
+            n += 1
+        return n
 
-def parse_kind_decl(sentence, lx, kinds):
-    def fail(msg):
-        raise EngError(msg, sentence.line, sentence.file)
-    toks = canonical(sentence.text, sentence.line, sentence.file, lx)
-    if toks and is_word(toks[0], "every", "each"):
-        toks = toks[1:]
-    if len(toks) < 3 or toks[0].kind != "WORD" or not is_word(toks[1], "has", "have"):
-        fail("Write it like: a book has a title, an author and a year.")
-    name = toks[0].value
-    if name in kinds.by_name:
-        fail(f'"{name}" is already described above.')
+    def is_sub(self, kind, of):
+        """kind is the kind "of", or a kind of it (a dog is an animal)."""
+        while kind is not None:
+            if kind.name == of.name:
+                return True
+            kind = self.by_name.get(kind.parent) if kind.parent else None
+        return False
+
+    def common(self, kinds):
+        """The closest kind that all of these are kinds of, or None."""
+        first = kinds[0]
+        while first is not None:
+            if all(self.is_sub(k, first) for k in kinds):
+                return first
+            first = self.by_name.get(first.parent) if first.parent else None
+        return None
+
+
+def field_list(toks, name, fail):
+    """title, author and year / a temperature (decimal) / some tags (a list of texts)"""
     fields, display, specs = [], {}, {}
-    parts = split_top(toks[2:], ("COMMA", "AND"))
-    parts = [p for k, p in enumerate(parts) if p or not (k and toks[2:] and k < len(parts) - 1)]   # ", and"
+    parts = split_top(toks, ("COMMA", "AND"))
+    parts = [p for k, p in enumerate(parts) if p or not (k and toks and k < len(parts) - 1)]   # ", and"
     for part in parts:
         spec = None
         if part and part[-1].kind == "RP" and any(t.kind == "LP" for t in part):   # "a temperature (decimal)"
@@ -188,7 +215,82 @@ def parse_kind_decl(sentence, lx, kinds):
         display[key] = " ".join(t.text for t in part)
         if spec is not None:
             specs[key] = spec
-    return KindInfo(name, toks[0].text, fields, display, line=sentence.line, file=sentence.file, field_specs=specs)
+    return fields, display, specs
+
+
+def parse_kind_decl(sentence, lx, kinds):
+    """a book has a title... / a dog is a kind of animal [that has a breed]. Returns a new kind, or None
+    when the sentence gives the fields of a kind already named with "is a kind of"."""
+    def fail(msg):
+        raise EngError(msg, sentence.line, sentence.file)
+    toks = canonical(sentence.text, sentence.line, sentence.file, lx)
+    if toks and is_word(toks[0], "every", "each"):
+        toks = toks[1:]
+    parent = ""
+    if len(toks) >= 4 and toks[0].kind == "WORD" and toks[1].kind == "IS" and is_word(toks[2], "kind") and \
+            is_word(toks[3], "of"):
+        if len(toks) < 5 or toks[4].kind != "WORD":
+            fail("Write it like: a dog is a kind of animal.")
+        parent, rest = toks[4].value, toks[5:]
+        if parent == toks[0].value:
+            fail(f'A {parent} can\'t be a kind of itself.')
+        if rest and is_word(rest[0], "that", "which") and len(rest) > 1 and is_word(rest[1], "has", "have"):
+            rest = rest[2:]
+        elif rest and rest[0].kind == "AND" and len(rest) > 1 and is_word(rest[1], "has", "have"):
+            rest = rest[2:]
+        elif rest and is_word(rest[0], "with"):
+            rest = rest[1:]
+        elif rest:
+            fail("Write it like: a dog is a kind of animal that has a breed and an owner.")
+        field_toks = rest
+    elif len(toks) >= 3 and toks[0].kind == "WORD" and is_word(toks[1], "has", "have"):
+        field_toks = toks[2:]
+    else:
+        fail("Write it like: a book has a title, an author and a year.")
+    name = toks[0].value
+    fields, display, specs = field_list(field_toks, name, fail) if field_toks else ([], {}, {})
+    old = kinds.by_name.get(name)
+    if old is not None:
+        if not parent and old.parent and not old.own:     # "a dog has a breed" after "a dog is a kind of animal"
+            old.fields, old.own, old.field_display, old.field_specs = fields, list(fields), display, specs
+            kinds.register(old)
+            return None
+        fail(f'"{name}" is already described above.')
+    return KindInfo(name, toks[0].text, fields, display, line=sentence.line, file=sentence.file, field_specs=specs,
+                    parent=parent, own=list(fields))
+
+
+def resolve_inheritance(kinds):
+    """A kind of another kind starts with all of its fields. "a kind of thing" has no parent."""
+    done = set()
+
+    def full(k, chain):
+        if k.name in done:
+            return
+        if k.parent == "thing" and "thing" not in kinds.by_name:
+            k.parent = ""
+        if k.parent:
+            p = kinds.by_name.get(k.parent)
+            if p is None:
+                raise EngError(f'I don\'t know the kind "{k.parent}". Describe it first, for example: '
+                               f'a {k.parent} has a name. Or write "a {k.name} is a kind of thing".', k.line, k.file)
+            if p.name in chain:
+                raise EngError(f'A {k.name} can\'t be a kind of {p.name}: {p.name} is already a kind of {k.name}.',
+                               k.line, k.file)
+            full(p, chain | {k.name})
+            for key in k.fields:
+                if key in p.fields:
+                    raise EngError(f'A {k.name} already has a {k.field_display[key]}, because every {p.name} has one.',
+                                   k.line, k.file)
+            k.fields = p.fields + k.fields
+            k.field_display = {**p.field_display, **k.field_display}
+            k.field_specs = {**p.field_specs, **k.field_specs}
+        done.add(k.name)
+
+    for k in list(kinds.by_name.values()):
+        full(k, set())
+    for k in kinds.by_name.values():
+        kinds.register(k)
 
 
 def spec_of(toks, kinds):
@@ -312,17 +414,98 @@ class Funcs:
         self.sigs.append(sig)
         self.by_header[(sig.file, sig.line)] = sig
 
+    def callable(self):
+        """Versions of a family are called through the family's function."""
+        return [s for s in self.sigs if not s.member_of]
+
     def prefix(self, tok):
-        return [s for s in self.sigs if s.returns and s.pattern[0][0] == "lit" and lit_match(s.pattern[0], tok)]
+        return [s for s in self.callable() if s.returns and s.pattern[0][0] == "lit" and lit_match(s.pattern[0], tok)]
 
     def postfix(self, tok):
-        return [s for s in self.sigs if s.returns and s.pattern[0][0] == "param" and lit_match(s.pattern[1], tok)]
+        return [s for s in self.callable() if s.returns and s.pattern[0][0] == "param" and
+                lit_match(s.pattern[1], tok)]
 
     def commands(self, tok):
-        return [s for s in self.sigs if not s.returns and lit_match(s.pattern[0], tok)]
+        return [s for s in self.callable() if not s.returns and lit_match(s.pattern[0], tok)]
 
     def first_words(self):
         return {s.pattern[0][2] for s in self.sigs if s.pattern[0][0] == "lit"}
+
+
+def make_families(funcs, kinds):
+    """Definitions with the same words for different kinds ("to describe an animal", "to describe a dog") form a
+    family. A call goes to one function that picks the version for the kind the value really has."""
+    groups = {}
+    for sig in funcs.sigs:
+        key = (sig.returns, tuple(("param",) if el[0] == "param" else el for el in sig.pattern))
+        groups.setdefault(key, []).append(sig)
+    for members in list(groups.values()):
+        if len(members) < 2:
+            continue
+        pos = None
+        for k in range(len(members[0].params)):
+            ks = [m.param_kinds.get(m.params[k]) for m in members]
+            if all(ks) and len({x.name for x in ks}) == len(ks):
+                pos = k
+                break
+        if pos is None:
+            continue
+        at = [m.param_kinds[m.params[pos]] for m in members]
+        root = kinds.common(at)
+        if root is None:
+            continue
+        base = next((m for m, k in zip(members, at) if k.name == root.name), members[0])
+        lits = [el for el in base.pattern if el[0] == "lit"]
+        name = "".join(ch if ch.isalnum() else "_" for ch in "_".join(str(el[2]) for el in lits)) + \
+            f"_{len(funcs.sigs)}"
+        family = FuncSig(name, base.display, base.pattern, list(base.params), base.returns, base.line, base.file)
+        family.param_kinds = {base.params[pos]: root}
+        for k, p in enumerate(base.params):
+            if k != pos and all(m.param_kinds.get(m.params[k]) is base.param_kinds.get(p) for m in members) and \
+                    p in base.param_kinds:
+                family.param_kinds[p] = base.param_kinds[p]
+        order = sorted(zip(members, at), key=lambda c: -kinds.depth(c[1]))
+        family.dispatch = (pos, order, root)
+        for m in members:
+            m.member_of = name
+        funcs.sigs.append(family)
+
+
+def family_phrase(fam, pos, root):
+    """The family's first line with the deciding value named by the common kind: find the area of a shape."""
+    words = fam.display.split()
+    for k, w in enumerate(words):
+        if w.lower() == fam.params[pos]:
+            words[k] = root.name
+            if k > 0 and words[k - 1].lower() in ("a", "an"):
+                words[k - 1] = "an" if root.name[:1] in "aeiou" else "a"
+            break
+    return " ".join(words)
+
+
+def fill_families(funcs):
+    """The body of a family's function: try the most specific kinds first."""
+    out = []
+    for fam in [s for s in funcs.sigs if s.dispatch is not None]:
+        pos, order, root = fam.dispatch
+
+        def at(node):
+            node.line, node.file = fam.line, fam.file
+            return node
+
+        def var(p):
+            return Var(p, p, "local", fam.name)
+        what = var(fam.params[pos])
+        tail = [at(Fail([Text(f'"{family_phrase(fam, pos, root)}" has no version for the kind'),
+                         Builtin("kind_name", [what]), Text(".")]))]
+        for member, kind in reversed(order):
+            args = [FromJson(var(p), ("kind", kind)) if k == pos else var(p) for k, p in enumerate(fam.params)]
+            call = Call(member, args)
+            step = at(Return(call)) if fam.returns else at(CallStmt(call))
+            tail = [at(If(IsKind(var(fam.params[pos]), kind), [step], tail))]
+        fam.body = tail
+        out.append(FuncDef(fam))
+    return out
 
 
 # ───────────── the parser ─────────────
@@ -882,8 +1065,15 @@ class Parser:
             res += [Builtin("file_exists", [p]) for p in self.expr_full(toks[1:-1])]
         cmps = top_positions(toks, CMPOPS)
         for k in cmps:
-            res += [Cmp(CMPOPS[toks[k].kind], l, r)
-                    for l in self.expr_full(toks[:k]) for r in self.expr_full(toks[k + 1:])]
+            # "pet is a dog": the articles are gone, so a kind's name after "is" checks the kind
+            kind = self.kinds.by_name.get(toks[-1].value) if k == len(toks) - 2 and toks[k].kind in ("IS", "NE") \
+                and toks[-1].kind == "WORD" else None
+            for l in self.expr_full(toks[:k]):
+                if kind is not None:
+                    test = IsKind(l, kind)
+                    res.append(test if toks[k].kind == "IS" else Logic("not", [test]))
+                res += [Cmp(CMPOPS[toks[k].kind], l, r) for r in self.expr_full(toks[k + 1:])
+                        if not (kind is not None and isinstance(r, Text))]
         if not cmps and last not in ("KNOWN", "UNKNOWN", "ISNUMBER", "ISNOTNUMBER", "EXISTS", "ISNOTHING",
                                      "ISSOMETHING"):
             res += self.expr_full(toks)    # a yes/no value on its own: "if ready"
@@ -1430,15 +1620,19 @@ def parse_program(src, file="", lx=None):
     kinds = Kinds()
     for s in sentences:
         if is_kind_decl(s.text):
-            kinds.add(parse_kind_decl(s, lx, kinds))
+            k = parse_kind_decl(s, lx, kinds)
+            if k is not None:
+                kinds.add(k)
     if "moment" not in kinds.by_name:   # what "the current time" gives
         kinds.add(KindInfo("moment", "moment", list(MOMENT_FIELDS), {f: f for f in MOMENT_FIELDS}))
+    resolve_inheritance(kinds)
     resolve_field_specs(kinds)
     lx.protected = {w for words in kinds.fields.values() for w in words}
     funcs = Funcs()
     for s in sentences:
         if starts_with_word(s.text, "to"):
             funcs.add(parse_header(s, lx, len(funcs.sigs), kinds))
+    make_families(funcs, kinds)
     p = Parser(lx, funcs, kinds)
     root = []
     stack = []  # frames: [kind, list, single_line, node]
@@ -1537,5 +1731,6 @@ def parse_program(src, file="", lx=None):
         if is_header(target):
             stack.append(header_frame(target, item.header_colon))
     close_all()
+    root += fill_families(funcs)
     funcs.kinds = kinds
     return root, funcs

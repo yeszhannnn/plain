@@ -15,14 +15,14 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
-                   FromJson, Eval, spec_words, Lambda, Apply)
+                   FromJson, Eval, spec_words, Lambda, Apply, IsKind)
 from .errors import EngError
 
 
 class TVar:
     def __init__(self):
         self.ref = None
-        self.cands = set()    # number kinds that flowed in before the type was known
+        self.cands = set()    # number kinds or kinds of things that flowed in before the type was known
 
 
 class Con:
@@ -84,7 +84,8 @@ def words(t, plural=False):
     t = prune(t)
     if isinstance(t, TVar):
         if t.cands:
-            return words(FLOAT if "Float" in t.cands else INT, plural)
+            settled = settle_cands(t.cands)
+            return words(settled, plural) if settled else ("things" if plural else "something")
         return "things" if plural else "something"
     if t.name == "Int":
         return "whole numbers" if plural else "a whole number"
@@ -146,6 +147,53 @@ class Clash(Exception):
     pass
 
 
+PARENT = {}   # kind name -> the kind it is a kind of ("" for none), for kinds that have a parent or children
+
+
+def is_hier(t):
+    """A kind of thing that has a parent or children: a value of it may stand where its parent is expected."""
+    return isinstance(t, Con) and t.name.startswith("Kind:") and t.name[5:] in PARENT
+
+
+def sub_name(a, b):
+    """Kind a is kind b or a kind of it."""
+    while a:
+        if a == b:
+            return True
+        a = PARENT.get(a, "")
+    return False
+
+
+def sub_kind(s, d):
+    return is_hier(s) and is_hier(d) and sub_name(s.name[5:], d.name[5:])
+
+
+def common_kind(names):
+    """The closest kind all of these are kinds of, or None."""
+    first = names[0]
+    while first:
+        if all(sub_name(n, first) for n in names):
+            return first
+        first = PARENT.get(first, "")
+    return None
+
+
+def cands_fit(cands, b):
+    kinds = [c[5:] for c in cands if c.startswith("Kind:")]
+    if kinds:
+        return len(kinds) == len(cands) and b.name.startswith("Kind:") and all(sub_name(k, b.name[5:]) for k in kinds)
+    return b.name in NUMERIC and not ("Float" in cands and b.name == "Int")
+
+
+def settle_cands(cands):
+    """The type a value takes from what flowed into it: Float over Int, the common kind of things."""
+    kinds = [c[5:] for c in sorted(cands) if c.startswith("Kind:")]
+    if kinds:
+        common = common_kind(kinds) if len(kinds) == len(cands) else None
+        return Con("Kind:" + common) if common else None
+    return FLOAT if "Float" in cands else INT
+
+
 def unify(a, b):
     a, b = prune(a), prune(b)
     if a is b:
@@ -157,7 +205,7 @@ def unify(a, b):
             raise Clash()
         if isinstance(b, TVar):
             b.cands |= a.cands
-        elif a.cands and (b.name not in NUMERIC or ("Float" in a.cands and b.name == "Int")):
+        elif a.cands and not cands_fit(a.cands, b):
             raise Clash()
         a.ref = b
         return
@@ -189,6 +237,10 @@ class Checker:
         for k in kinds:
             for f, spec in k.field_specs.items():
                 unify(self.kind_fields[k.name][f], self.from_spec(spec))
+        for k in kinds:
+            if k.parent:
+                for f in self.kinds.by_name[k.parent].fields:
+                    unify(self.kind_fields[k.name][f], self.kind_fields[k.parent][f])
         self.params, self.ret = {}, {}
         for sig in funcs.sigs:
             self.signature(sig)
@@ -242,17 +294,17 @@ class Checker:
         def step(final):
             s, d = prune(src), prune(dst)
             if isinstance(s, Con) and isinstance(d, Con):
-                if not (s.name == "Int" and d.name == "Float"):
+                if not (s.name == "Int" and d.name == "Float") and not sub_kind(s, d):
                     self.eq(s, d, lambda: what(s, d))
                 return True
             if isinstance(s, Con):
-                if s.name in NUMERIC:
+                if s.name in NUMERIC or is_hier(s):
                     d.cands.add(s.name)
                 else:
                     self.eq(d, s, lambda: what(s, d))
                 return True
             if isinstance(d, Con):
-                if d.name == "Float" and not final:
+                if (d.name == "Float" or is_hier(d)) and not final:
                     return False
                 if d.name != "Float":
                     self.eq(s, d, lambda: what(s, d))
@@ -260,6 +312,7 @@ class Checker:
             if final:
                 self.eq(s, d, lambda: what(s, d))
                 return True
+            d.cands |= {c for c in s.cands if c.startswith("Kind:")}   # kinds that reach src reach dst too
             return False
         if not step(False):
             self.defer(step)
@@ -405,7 +458,20 @@ class Checker:
         if isinstance(e, ErrorText):
             return TEXT
         if isinstance(e, FromJson):
-            self.eq(self.expr(e.expr), TEXT, lambda: f'Only text can be read as {spec_words(e.spec)}.')
+            t = self.expr(e.expr)
+            e.cast = False
+            if e.spec[0] == "kind":
+                # "pet as a dog" for a thing; for text it reads JSON
+                def decide(c):
+                    if c.name.startswith("Kind:"):
+                        e.cast = True
+                        self.thing_of(t, e.expr, e.spec[1], f'"{english(e.expr)}" can\'t be seen as a {e.spec[1].name}')
+                    else:
+                        self.eq(t, TEXT, lambda: f'Only text can be read as {spec_words(e.spec)}.')
+                self.when_known(t, decide, lambda: self.eq(t, TEXT, lambda: f'Only text can be read as '
+                                                                              f'{spec_words(e.spec)}.'))
+                return self.from_spec(e.spec)
+            self.eq(t, TEXT, lambda: f'Only text can be read as {spec_words(e.spec)}.')
             return self.from_spec(e.spec)
         if isinstance(e, Comprehension):
             el = self.each_item(e.var, e.items)
@@ -416,6 +482,10 @@ class Checker:
             el = self.each_item(e.var, e.items)
             self.sortable(self.expr(e.key))
             return el
+        if isinstance(e, IsKind):
+            self.thing_of(self.expr(e.expr), e.expr, e.kind,
+                          f'Only things of a kind can be checked with "is a {e.kind.name}"')
+            return BOOL
         if isinstance(e, Lambda):
             params = []
             for p in e.params:
@@ -433,6 +503,14 @@ class Checker:
                 f'Only things of a kind you described (like "a book has a title") can be nothing, not {words(c)}.'))
             return t
         self.fail(f"internal: unknown expression {e}")
+
+    def thing_of(self, t, x, kind, what):
+        """x (of type t) must be a thing related to kind: the kind itself, a kind of it, or one it is a kind of."""
+
+        def decide(c):
+            if not c.name.startswith("Kind:") or not (sub_name(c.name[5:], kind.name) or sub_name(kind.name, c.name[5:])):
+                self.fail(f'{what}, and "{english(x)}" is {words(c)}.')
+        self.when_known(t, decide)
 
     def from_spec(self, spec):
         if spec[0] == "list":
@@ -534,7 +612,7 @@ class Checker:
         def step(final):
             x, y = con(a), con(b)
             if x is not None and y is not None:
-                if not (x.name in NUMERIC and y.name in NUMERIC):
+                if not (x.name in NUMERIC and y.name in NUMERIC) and not sub_kind(x, y) and not sub_kind(y, x):
                     self.eq(x, y, msg)
                 return True
             if x is not None and x.name not in NUMERIC:
@@ -705,6 +783,8 @@ class Checker:
         if n == "known":
             self.eq(a0, MapT(ts[1], self.new()), lambda: f'"{sub}" is not a table.')
             return BOOL
+        if n == "kind_name":
+            return TEXT
         self.fail(f"internal: unknown builtin {n}")
 
     # ── statements ──
@@ -942,7 +1022,13 @@ class Checker:
             for v in self.tvars:
                 p = prune(v)
                 if isinstance(p, TVar) and p.cands:
-                    p.ref = FLOAT if "Float" in p.cands else INT
+                    settled = settle_cands(p.cands)
+                    if settled is None:
+                        names = sorted(c[5:] if c.startswith("Kind:") else words(Con(c)) for c in p.cands)
+                        self.fail(f'{" and ".join(names)} are different kinds of things, so they can\'t be kept in '
+                                  f'one place. Describe a kind they are all kinds of, for example: '
+                                  f'a {names[0]} is a kind of thing.')
+                    p.ref = settled
                     bound = True
             if bound:
                 continue
@@ -1047,8 +1133,11 @@ def find_generic(funcs):
 def check(prog, funcs):
     kinds = getattr(funcs, "kinds", None)
     KIND_IDS.clear()
+    PARENT.clear()
     if kinds:
         KIND_IDS.update({name: k.id for name, k in kinds.by_name.items()})
+        children = {k.parent for k in kinds.by_name.values() if k.parent}
+        PARENT.update({k.name: k.parent for k in kinds.by_name.values() if k.parent or k.name in children})
     generic = find_generic(funcs)
     c = Checker(funcs, generic)
     setup = [s for s in prog if not isinstance(s, (Handler, FuncDef))]

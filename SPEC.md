@@ -444,7 +444,42 @@ say dune.                                       → book (title: Dune, author: F
 - `the title of dune` и `dune's title` — одно и то же. Если `X of Y` подходит и под поле, и под таблицу, это ошибка неоднозначности.
 - `is` для вещей сравнивает, тот же ли это объект. `nothing` — пустая ссылка: `if the next of node is nothing`. Чтение поля у `nothing` — ошибка выполнения `There is no node here: it is nothing.`
 - При печати вложенные вещи сокращаются после трёх уровней: `node (value: 1, next: node (...))`.
-- Наследования видов нет.
+
+### 6.4.1 Виды видов
+
+```text
+an animal has a name and an age.
+a dog is a kind of animal that has a breed.
+a cat is a kind of animal.
+a cat has a mood.                               поля можно дописать отдельным предложением
+
+to describe an animal, say the name of the animal and then "is an animal.".
+to describe a dog, say the name of the dog and then "is a" and then the breed of the dog.
+
+set pets to (a new dog with name "Rex" and breed "beagle") and (a new cat with name "Tom").
+for every pet in pets, describe pet.            → Rex is a beagle / Tom is an animal.
+if pet is a cat, say the mood of (pet as a cat).
+```
+
+- `a X is a kind of Y` объявляет вид X, у которого есть все поля Y, а потом свои: `… that has A and B` (также `with`, `and has`) или отдельное предложение `a X has …`. Порядок объявлений не важен. `a shape is a kind of thing` объявляет вид без родителя и без полей.
+- Вещь вида X можно положить туда, где ждут Y: в переменную, список, поле, значение команды. Если в одно место попадают вещи разных видов, его тип — ближайший общий вид (`dog` и `cat` → `animal`). Если общего вида нет, это ошибка компиляции.
+- Поле своего вида нельзя назвать как поле родителя.
+- `X is a dog` / `X is not a dog` проверяет, что вещь — собака или вид собаки. `nothing` не является никаким видом.
+- `X as a dog` даёт ту же вещь как собаку, чтобы прочитать её поля. Если это не собака, программа останавливается с ошибкой `"pet" is a cat, not a dog.` Для текста `as a dog` по-прежнему читает JSON.
+- Печать и JSON показывают настоящий вид вещи: собака в переменной-животном печатается как `dog (…)`.
+
+**Версии для разных видов.** Определения с одинаковыми словами, которые отличаются только видом значения (`to describe an animal`, `to describe a dog`), — версии одной команды или функции. При вызове выполняется версия для самого близкого вида, которым вещь является на самом деле. Так вид без собственных полей работает как интерфейс:
+
+```text
+a shape is a kind of thing.
+a circle is a kind of shape that has a radius (decimal).
+a square is a kind of shape that has a side (decimal).
+to find the area of a circle, give back pi times the radius of the circle squared.
+to find the area of a square, give back the side of the square squared.
+say the area of s for every s in shapes.
+```
+
+Если версии для вида нет, это ошибка выполнения `"find the area of a shape" has no version for the kind blob.` Версии функции должны давать значение одного типа.
 
 ### 6.5 Функции как значения
 
@@ -651,7 +686,6 @@ set counts to page as a table of numbers.
 
 ## 13. Чего пока нет
 
-- наследования видов и интерфейсов;
 - потоков и параллельного выполнения;
 - типов ошибок: `try` перехватывает любую ошибку, её описание — только текст;
 - пакетного менеджера и отладчика;

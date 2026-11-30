@@ -74,7 +74,8 @@ pub enum Ex {
     New(Kind, Vec<(String, E)>),
     Field { obj: E, field: String, display: String, kind: RefCell<Option<Kind>> },
     Nothing,
-    FromJson(E, Spec),
+    FromJson(E, Spec, Cell<bool>), // the flag: "pet as a dog" for a thing, not JSON text
+    IsKind(E, Kind),
     ErrorText,
     Comprehension { var: E, items: E, expr: Option<E>, cond: Option<E> },
     BestBy { var: E, items: E, key: E, largest: bool },
@@ -179,7 +180,8 @@ impl fmt::Display for Expr {
             }
             Ex::Field { obj, field, .. } => format!("Field({}, {})", obj, field),
             Ex::Nothing => "Nothing".into(),
-            Ex::FromJson(e, spec) => format!("FromJson({}, {})", e, spec_words(spec)),
+            Ex::FromJson(e, spec, _) => format!("FromJson({}, {})", e, spec_words(spec)),
+            Ex::IsKind(e, k) => format!("IsKind({}, {})", e, k.name),
             Ex::ErrorText => "Error".into(),
             Ex::Comprehension { var, items, expr, cond } => format!(
                 "Each({}, {}{}{})",
@@ -215,6 +217,8 @@ pub struct KindInfo {
     pub file: String,
     pub raw_specs: Vec<(String, Vec<Tok>)>,       // types written in brackets, before they are resolved
     pub field_specs: RefCell<IndexMap<String, Spec>>,
+    pub parent: String,                           // "a dog is a kind of animal": the kind it is a kind of
+    pub own: Vec<String>,                         // the fields written for this kind itself
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -237,6 +241,8 @@ pub struct FuncSig {
     pub param_kinds: IndexMap<String, Kind>,
     #[allow(dead_code)] // kept like plainc: the generic function a copy was made from
     pub origin: Option<Sig>,
+    pub member_of: RefCell<String>, // one version of a family ("to describe a dog"): the family's function
+    pub dispatch: Option<(usize, Vec<(Sig, Kind)>, Kind)>, // the family's function: what decides, versions in order
 }
 
 // ───────────── statements ─────────────
@@ -528,6 +534,7 @@ pub fn english(e: &Expr, top: bool) -> String {
             if *largest { "largest" } else { "smallest" },
             english(key, true)
         ),
+        Ex::IsKind(x, k) => format!("{} is a {}", english(x, true), k.name),
         Ex::Lambda { params, body, .. } => wrap(format!("a function that turns {} into {}", params.join(" and "), english(body, true))),
         Ex::Apply { func, args: xs } => wrap(format!(
             "{} applied to {}",
@@ -594,7 +601,8 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             kind: RefCell::new(kind.borrow().clone()),
         },
         Ex::Nothing => Ex::Nothing,
-        Ex::FromJson(x, spec) => Ex::FromJson(c(x), spec.clone()),
+        Ex::FromJson(x, spec, _) => Ex::FromJson(c(x), spec.clone(), Cell::new(false)),
+        Ex::IsKind(x, k) => Ex::IsKind(c(x), k.clone()),
         Ex::ErrorText => Ex::ErrorText,
         Ex::Comprehension { var, items, expr, cond } => {
             Ex::Comprehension { var: c(var), items: c(items), expr: co(expr), cond: co(cond) }
@@ -685,7 +693,7 @@ pub fn children(e: &E) -> Vec<E> {
         Ex::Bin(_, l, r) | Ex::Random(l, r) => vec![l.clone(), r.clone()],
         Ex::Cmp { left, right, .. } => vec![left.clone(), right.clone()],
         Ex::Logic(_, xs) | Ex::OneOf(xs) | Ex::Concat(xs) | Ex::ListLit(xs) | Ex::Builtin(_, xs) => xs.clone(),
-        Ex::RandomItem(x) | Ex::FromJson(x, _) => vec![x.clone()],
+        Ex::RandomItem(x) | Ex::FromJson(x, _, _) | Ex::IsKind(x, _) => vec![x.clone()],
         Ex::Index { container, index, .. } => {
             let mut v = vec![container.clone()];
             v.extend(index.clone());

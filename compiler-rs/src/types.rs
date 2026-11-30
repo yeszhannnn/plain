@@ -4,7 +4,7 @@
 //! them. Some decisions wait until more is known ("add X to Y" depends on whether Y is a number, a
 //! list or a text), so they are kept as deferred constraints and solved in rounds.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -85,6 +85,7 @@ struct TVar {
     r: Option<Ty>,
     int: bool, // number kinds that flowed in before the type was known
     float: bool,
+    kinds: std::collections::BTreeSet<String>, // kinds of things that flowed in before the type was known
 }
 
 struct Clash;
@@ -129,6 +130,7 @@ pub struct Checker {
     persist: Option<S>,
     handlers: bool,
     types: HashMap<usize, Ty>, // expression id -> type
+    parent: HashMap<String, String>, // kind -> its parent ("" for none), for kinds with a parent or children
 }
 
 impl Checker {
@@ -157,7 +159,14 @@ impl Checker {
             persist: None,
             handlers: false,
             types: HashMap::new(),
+            parent: HashMap::new(),
         };
+        let children: HashSet<String> = kinds.values().filter(|k| !k.parent.is_empty()).map(|k| k.parent.clone()).collect();
+        for k in kinds.values() {
+            if !k.parent.is_empty() || children.contains(&k.name) {
+                c.parent.insert(k.name.clone(), k.parent.clone());
+            }
+        }
         for k in kinds.values() {
             let fields: IndexMap<String, Ty> = k.fields.iter().map(|f| (f.clone(), c.new())).collect();
             c.kind_fields.insert(k.name.clone(), fields);
@@ -172,6 +181,14 @@ impl Checker {
                 let t = c.kind_fields[&k.name][f].clone();
                 let s = c.from_spec(spec);
                 let _ = c.unify(&t, &s);
+            }
+        }
+        for k in kinds.values() {
+            if !k.parent.is_empty() {
+                for f in kinds[&k.parent].fields.clone() {
+                    let (a, b) = (c.kind_fields[&k.name][&f].clone(), c.kind_fields[&k.parent][&f].clone());
+                    let _ = c.unify(&a, &b);
+                }
             }
         }
         for sig in funcs.sigs.clone() {
@@ -190,6 +207,64 @@ impl Checker {
         }
         self.params.insert(sig.name.clone(), ps);
         self.ret.insert(sig.name.clone(), r);
+    }
+
+    // ── kinds of kinds ──
+
+    /// A kind of thing that has a parent or children: a value of it may stand where its parent is expected.
+    fn is_hier(&self, c: &Con) -> bool {
+        c.name.strip_prefix("Kind:").is_some_and(|k| self.parent.contains_key(k))
+    }
+
+    /// Kind a is kind b or a kind of it.
+    fn sub_name(&self, a: &str, b: &str) -> bool {
+        let mut a = a.to_string();
+        while !a.is_empty() {
+            if a == b {
+                return true;
+            }
+            a = self.parent.get(&a).cloned().unwrap_or_default();
+        }
+        false
+    }
+
+    fn sub_kind(&self, s: &Con, d: &Con) -> bool {
+        self.is_hier(s) && self.is_hier(d) && self.sub_name(&s.name[5..], &d.name[5..])
+    }
+
+    /// The closest kind all of these are kinds of.
+    fn common_kind(&self, names: &[String]) -> Option<String> {
+        let mut first = names[0].clone();
+        while !first.is_empty() {
+            if names.iter().all(|n| self.sub_name(n, &first)) {
+                return Some(first);
+            }
+            first = self.parent.get(&first).cloned().unwrap_or_default();
+        }
+        None
+    }
+
+    fn cands_fit(&self, tv: &TVar, c: &Con) -> bool {
+        if !tv.kinds.is_empty() {
+            return !tv.int && !tv.float && c.name.starts_with("Kind:") && tv.kinds.iter().all(|k| self.sub_name(k, &c.name[5..]));
+        }
+        numeric_name(&c.name) && !(tv.float && c.name == "Int")
+    }
+
+    /// The type a value takes from what flowed into it: Float over Int, the common kind of things.
+    fn settle_cands(&self, tv: &TVar) -> Option<Ty> {
+        if !tv.kinds.is_empty() {
+            if tv.int || tv.float {
+                return None;
+            }
+            let names: Vec<String> = tv.kinds.iter().cloned().collect();
+            return self.common_kind(&names).map(|k| mk(&format!("Kind:{}", k), vec![]));
+        }
+        Some(if tv.float { float() } else { int() })
+    }
+
+    fn has_cands(tv: &TVar) -> bool {
+        tv.int || tv.float || !tv.kinds.is_empty()
     }
 
     // ── type variables ──
@@ -265,12 +340,14 @@ impl Checker {
             match &b {
                 Ty::V(bv) => {
                     let (i, f) = (self.tv[av].int, self.tv[av].float);
+                    let ks = self.tv[av].kinds.clone();
                     self.tv[*bv].int |= i;
                     self.tv[*bv].float |= f;
+                    self.tv[*bv].kinds.extend(ks);
                 }
                 Ty::C(c) => {
                     let tv = &self.tv[av];
-                    if (tv.int || tv.float) && (!numeric_name(&c.name) || (tv.float && c.name == "Int")) {
+                    if Self::has_cands(tv) && !self.cands_fit(tv, c) {
                         return Err(Clash);
                     }
                 }
@@ -293,8 +370,10 @@ impl Checker {
         let c = match self.prune(t) {
             Ty::V(i) => {
                 let tv = &self.tv[i];
-                if tv.int || tv.float {
-                    return self.words(&if tv.float { float() } else { int() }, plural);
+                if Self::has_cands(tv) {
+                    if let Some(t) = self.settle_cands(tv) {
+                        return self.words(&t, plural);
+                    }
                 }
                 return if plural { "things".into() } else { "something".into() };
             }
@@ -380,7 +459,7 @@ impl Checker {
             let msg = |s: Ty, d: Ty, w: Msg2| -> Msg { Rc::new(move |c: &Checker| w(c, &s, &d)) };
             match (&s, &d) {
                 (Ty::C(sc), Ty::C(dc)) => {
-                    if !(sc.name == "Int" && dc.name == "Float") {
+                    if !(sc.name == "Int" && dc.name == "Float") && !c.sub_kind(sc, dc) {
                         c.eq(&s, &d, msg(s.clone(), d.clone(), what.clone()))?;
                     }
                     Ok(true)
@@ -392,13 +471,15 @@ impl Checker {
                         } else {
                             c.tv[*dv].float = true;
                         }
+                    } else if c.is_hier(sc) {
+                        c.tv[*dv].kinds.insert(sc.name[5..].to_string());
                     } else {
                         c.eq(&d, &s, msg(s.clone(), d.clone(), what.clone()))?;
                     }
                     Ok(true)
                 }
                 (Ty::V(_), Ty::C(dc)) => {
-                    if dc.name == "Float" && !fin {
+                    if (dc.name == "Float" || c.is_hier(dc)) && !fin {
                         return Ok(false);
                     }
                     if dc.name != "Float" {
@@ -410,6 +491,10 @@ impl Checker {
                     if fin {
                         c.eq(&s, &d, msg(s.clone(), d.clone(), what.clone()))?;
                         return Ok(true);
+                    }
+                    if let (Ty::V(sv), Ty::V(dv)) = (&s, &d) {
+                        let ks = c.tv[*sv].kinds.clone(); // kinds that reach src reach dst too
+                        c.tv[*dv].kinds.extend(ks);
                     }
                     Ok(false)
                 }
@@ -690,11 +775,44 @@ impl Checker {
             }
             Ex::Field { .. } => self.field(e),
             Ex::ErrorText => Ok(text_t()),
-            Ex::FromJson(x, spec) => {
+            Ex::FromJson(x, spec, cast) => {
                 let t = self.expr(x)?;
+                cast.set(false);
                 let words = spec_words(spec);
+                if let Spec::Kind(kind) = spec {
+                    // "pet as a dog" for a thing; for text it reads JSON
+                    let (e2, x2, t2, kind2, w2) = (e.clone(), x.clone(), t.clone(), kind.clone(), words.clone());
+                    let (t3, w3) = (t.clone(), words.clone());
+                    self.when_known(
+                        t.clone(),
+                        move |c, k| {
+                            if k.name.starts_with("Kind:") {
+                                if let Ex::FromJson(_, _, cast) = &e2.k {
+                                    cast.set(true);
+                                }
+                                let what = format!("\"{}\" can't be seen as a {}", en(&x2), kind2.name);
+                                c.thing_of(t2.clone(), &x2, &kind2, what)
+                            } else {
+                                let w = w2.clone();
+                                c.eq(&t2, &text_t(), Rc::new(move |_| format!("Only text can be read as {}.", w)))
+                            }
+                        },
+                        Some(Box::new(move |c| {
+                            let w = w3.clone();
+                            c.eq(&t3, &text_t(), Rc::new(move |_| format!("Only text can be read as {}.", w)))
+                        })),
+                        false,
+                    )?;
+                    return Ok(self.from_spec(spec));
+                }
                 self.eq(&t, &text_t(), Rc::new(move |_| format!("Only text can be read as {}.", words)))?;
                 Ok(self.from_spec(spec))
+            }
+            Ex::IsKind(x, kind) => {
+                let t = self.expr(x)?;
+                let what = format!("Only things of a kind can be checked with \"is a {}\"", kind.name);
+                self.thing_of(t, x, kind, what)?;
+                Ok(boolean())
             }
             Ex::Comprehension { var, items, expr, cond } => {
                 let el = self.each_item(var, items)?;
@@ -784,6 +902,23 @@ impl Checker {
                 Ok(t)
             }
         }
+    }
+
+    /// x (of type t) must be a thing related to kind: the kind itself, a kind of it, or one it is a kind of.
+    fn thing_of(&mut self, t: Ty, x: &E, kind: &Kind, what: String) -> Res<()> {
+        let (x2, kind2) = (x.clone(), kind.name.clone());
+        self.when_known(
+            t,
+            move |c, k| {
+                let ok = k.name.strip_prefix("Kind:").is_some_and(|n| c.sub_name(n, &kind2) || c.sub_name(&kind2, n));
+                if !ok {
+                    return c.fail(format!("{}, and \"{}\" is {}.", what, en(&x2), c.wc(&k, false)));
+                }
+                Ok(())
+            },
+            None,
+            false,
+        )
     }
 
     fn from_spec(&self, spec: &Spec) -> Ty {
@@ -996,7 +1131,7 @@ impl Checker {
         fn step(c: &mut Checker, a: &Ty, b: &Ty, msg: &Msg, fin: bool) -> Res<bool> {
             let (x, y) = (c.con(a), c.con(b));
             if let (Some(x), Some(y)) = (&x, &y) {
-                if !(numeric_name(&x.name) && numeric_name(&y.name)) {
+                if !(numeric_name(&x.name) && numeric_name(&y.name)) && !c.sub_kind(x, y) && !c.sub_kind(y, x) {
                     c.eq(&Ty::C(x.clone()), &Ty::C(y.clone()), msg.clone())?;
                 }
                 return Ok(true);
@@ -1115,6 +1250,8 @@ impl Checker {
             uses_bot: Cell::new(false),
             param_kinds: sig.param_kinds.clone(),
             origin: Some(sig.clone()),
+            member_of: RefCell::new(String::new()),
+            dispatch: None,
         });
         self.signature(&inst);
         self.instances.push(inst.clone());
@@ -1294,6 +1431,7 @@ impl Checker {
                 self.eq(&a0, &map_t(ts[1].clone(), v), Rc::new(move |_| format!("\"{}\" is not a table.", sub3)))?;
                 Ok(boolean())
             }
+            "kind_name" => Ok(text_t()),
             _ => self.fail(format!("internal: unknown builtin {}", n)),
         }
     }
@@ -1754,8 +1892,26 @@ impl Checker {
             let mut bound = false;
             for i in 0..self.tv.len() {
                 if let Ty::V(p) = self.prune(&Ty::V(i)) {
-                    if self.tv[p].int || self.tv[p].float {
-                        self.tv[p].r = Some(if self.tv[p].float { float() } else { int() });
+                    if Self::has_cands(&self.tv[p]) {
+                        match self.settle_cands(&self.tv[p]) {
+                            Some(t) => self.tv[p].r = Some(t),
+                            None => {
+                                let tv = &self.tv[p];
+                                let mut names: Vec<String> = tv.kinds.iter().cloned().collect();
+                                if tv.int {
+                                    names.push("a whole number".into());
+                                }
+                                if tv.float {
+                                    names.push("a decimal number".into());
+                                }
+                                names.sort();
+                                return self.fail(format!(
+                                    "{} are different kinds of things, so they can't be kept in one place. Describe a kind they are all kinds of, for example: a {} is a kind of thing.",
+                                    names.join(" and "),
+                                    names[0]
+                                ));
+                            }
+                        }
                         bound = true;
                     }
                 }
