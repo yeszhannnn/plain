@@ -24,7 +24,11 @@ static const char *runner =
     "out.write(json.dumps(f(*json.load(sys.stdin))))\n";
 
 static char *temp_with(const char *text) {
-    char *path = pl_strdup("/tmp/plain-py-XXXXXX");
+    const char *dir = getenv("TMPDIR");
+    Buf b = {0};
+    buf_puts(&b, dir && *dir ? dir : "/tmp");
+    buf_puts(&b, "/plain-py-XXXXXX");
+    char *path = buf_take(&b);
     int fd = mkstemp(path);
     if (fd < 0) pl_fail_kind("python", "I can't make a temporary file to call Python.");
     FILE *f = fdopen(fd, "wb");
