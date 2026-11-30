@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
-                   lambdas_in, walk_stmts, ToMoney)
+                   lambdas_in, walk_stmts, ToMoney, Foreign)
 from .errors import EngError
 
 
@@ -550,6 +550,8 @@ class Checker:
             return FnT(self.expr(e.body), params)
         if isinstance(e, Apply):
             return self.apply(e)
+        if isinstance(e, Foreign):
+            return FnT(self.from_spec(e.ret), [self.from_spec(p) for p in e.params])
         if isinstance(e, Parallel):
             el = self.new()
             it = self.expr(e.items)

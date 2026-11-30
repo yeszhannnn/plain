@@ -161,6 +161,30 @@ def json_text(v, t):
     return json.dumps(to_data(v, t), ensure_ascii=False, separators=(", ", ": "))
 
 
+def fits(v, t):
+    """Whether JSON data has the shape of type t (fields of a thing may be missing)."""
+    name = t.name
+    if v is None:
+        return False
+    if name.startswith("Kind:"):
+        return isinstance(v, dict) and all(fits(v[k] if k in v else v[d], ft)
+                                           for k, d, ft in KINDS[name[5:]] if k in v or d in v)
+    if name == "List":
+        return isinstance(v, list) and all(fits(x, t.args[0]) for x in v)
+    if name == "Map":
+        return isinstance(v, dict) and all(fits(x, t.args[1]) for x in v.values())
+    number = isinstance(v, (int, float)) and not isinstance(v, bool)
+    if name == "Int":
+        return isinstance(v, int) and not isinstance(v, bool)
+    if name == "Float" or name.startswith("Money:"):
+        return number
+    if name == "Text":
+        return isinstance(v, str)
+    if name == "Bool":
+        return isinstance(v, bool)
+    return False
+
+
 def from_data(v, t):
     """JSON data read into a type; anything missing or of the wrong kind becomes zero / empty."""
     name = t.name

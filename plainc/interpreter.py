@@ -15,10 +15,10 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
-                   Lambda, Apply, IsKind, Parallel, ToMoney)
+                   Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase)
 from .errors import EngError
 from .types import prune
-from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, join_parts, json_text, lines_of, lower,
+from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, join_parts, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
                      form_fields, path_match, content_type)
 from fractions import Fraction
@@ -66,6 +66,14 @@ class FnVal:
     def __init__(self, lam, env):
         self.lam = lam
         self.env = env
+
+
+class ForeignVal:
+    """A C or Python function as a value."""
+    __slots__ = ("node",)
+
+    def __init__(self, node):
+        self.node = node
 
 
 class Telegram:
@@ -326,6 +334,8 @@ class Interpreter:
             return FnVal(e, {inner.name: self.ev(outer) for inner, outer in e.captures})
         if isinstance(e, Apply):
             return self.apply(e)
+        if isinstance(e, Foreign):
+            return ForeignVal(e)
         if isinstance(e, Parallel):
             return self.parallel(e)
         if isinstance(e, ToMoney):
@@ -646,7 +656,51 @@ class Interpreter:
                 out.append(item if value is None else self.call_value(value, [item]))
         return out
 
+    def call_foreign(self, node, args):
+        ft = self.T(node)
+        if node.lang == "C":
+            import ctypes
+            import ctypes.util
+            kinds = {"Int": ctypes.c_longlong, "Float": ctypes.c_double, "Text": ctypes.c_char_p, "Bool": ctypes.c_int}
+            try:
+                lib = ctypes.CDLL(ctypes.util.find_library(node.library) or node.library) if node.library \
+                    else ctypes.CDLL(None)
+                fn = getattr(lib, node.symbol)
+            except (OSError, AttributeError):
+                where = f' in the library "{node.library}"' if node.library else ""
+                self.fail_as("library", f'I can\'t find the C function "{node.symbol}"{where}.')
+            fn.argtypes = [kinds[t.name] for t in ft.args[1:]]
+            fn.restype = kinds[ft.args[0].name]
+            got = fn(*[v.encode("utf-8") if t.name == "Text" else v for v, t in zip(args, ft.args[1:])])
+            rt = ft.args[0].name
+            return (got or b"").decode("utf-8", "replace") if rt == "Text" else (got != 0) if rt == "Bool" else got
+        data = "[" + ", ".join(json_text(v, t) for v, t in zip(args, ft.args[1:])) + "]"
+        self.out.flush()
+        p = subprocess.run([os.environ.get("PLAIN_PYTHON") or "python3", "-c", PY_RUNNER, node.symbol],
+                           input=data.encode("utf-8"), capture_output=True)
+        err = p.stderr.decode("utf-8", "replace")
+        if p.returncode != 0:
+            lines = [l for l in err.splitlines() if l.strip()]
+            self.fail_as("python", f'The Python function "{node.symbol}" failed: {lines[-1] if lines else "no answer"}')
+        sys.stderr.write(err)       # what the function printed
+        raw = p.stdout.decode("utf-8", "replace")
+
+        def strict(c):
+            raise ValueError(c)
+        try:
+            data, ok = json.loads(raw, parse_constant=strict), True
+            ok = fits(data, ft.args[0])
+        except ValueError:
+            ok = False
+        if not ok:
+            shown = raw if len(raw) <= 60 else raw[:57] + "..."
+            self.fail_as("python", f'The Python function "{node.symbol}" gave back {shown}, which is not '
+                                   f'{spec_phrase(node.ret)}.')
+        return from_data(data, ft.args[0])
+
     def call_value(self, fv, args):
+        if isinstance(fv, ForeignVal):
+            return self.call_foreign(fv.node, args)
         lam = fv.lam
         ft = self.T(lam)
         frame = {name: zero(t) for name, t in self.local_types.get(lam.name, {}).items()}

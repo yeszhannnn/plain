@@ -717,6 +717,12 @@
       "all at once",
       "simultaneously"
     ],
+    "CFUNC": [
+      "c function"
+    ],
+    "PYFUNC": [
+      "python function"
+    ],
     "ON_OPEN": [
       "when someone opens",
       "when someone visits",

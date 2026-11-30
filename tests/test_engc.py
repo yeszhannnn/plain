@@ -791,6 +791,40 @@ class Speed(unittest.TestCase):
         self.assertEqual(a[1], "prog.eng, line 2:\nThere is no item 3: the list has 2 items.\n")
 
 
+BRIDGE_ERRORS = [
+    'set f to the C function "strlen" taking a list of numbers and giving back a number.\n',
+    'set f to the Python function "math.gcd" taking a colour and giving back a number.\n',
+    'set f to the C function "a;b" taking a number and giving back a number.\n',
+    'set f to the C function "labs" taking a number and giving back a number.\nsay f applied to "x".\n',
+]
+
+
+class Bridge(unittest.TestCase):
+    """C and Python functions: the interpreter and native code agree, errors included."""
+
+    def test_uncaught_python_error(self):
+        text = ('set root to the Python function "math.sqrt" taking a decimal and giving back a decimal.\n'
+                'say root applied to 16.0.\nsay root applied to -1.0.\n')
+        expected = ("4.0\n", 'prog.eng, line 3:\nThe Python function "math.sqrt" failed: ValueError: math domain error\n', 1)
+        self.assertEqual(interpreted(text), expected)
+        self.assertEqual(native(text), expected)
+
+    def test_text_and_yes_no_from_c(self):
+        text = ('set digit check to the C function "isdigit" taking a number and giving back yes/no.\n'
+                'if digit check applied to 55, say "digit".\nif not digit check applied to 65, say "letter".\n'
+                'set setting to the C function "getenv" taking text and giving back text.\n'
+                'say setting applied to "PLAIN_BRIDGE_TEST" and then "!".\n')
+        os.environ["PLAIN_BRIDGE_TEST"] = "on"
+        expected = "digit\nletter\non!\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+    def test_bad_bridges(self):
+        for text in BRIDGE_ERRORS:
+            with self.subTest(text=text), self.assertRaises(EngError):
+                engc.compile_source(text)
+
+
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
@@ -842,7 +876,7 @@ BAD_PROGRAMS = [
     'when someone opens "/", reply "a".\nwhen someone sends "/start", reply "b".\n',
     'when someone opens "notes", reply "a".\n',
     'run the query "select 1".\n',
-]
+] + BRIDGE_ERRORS
 
 
 @unittest.skipUnless(shutil.which("cargo"), "the Rust compiler needs cargo")

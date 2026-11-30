@@ -15,7 +15,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
-                   ToMoney)
+                   ToMoney, Foreign)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -705,6 +705,8 @@ class Parser:
             return res
         if k in ("FUNC_TURNS", "FUNC_TAKES"):
             return self.function_value(toks, i)
+        if k in ("CFUNC", "PYFUNC"):
+            return self.foreign(toks, i)
         if k == "LISTOF":
             items, j = self.item_list(toks, i + 1)
             return [(ListLit(items), j)] if items else []
@@ -894,6 +896,47 @@ class Parser:
     def glued_full(self, toks):
         """A value, or several glued with "and then"."""
         return [parts[0] if len(parts) == 1 else Concat(parts) for parts, j in self.print_args(toks, 0) if j == len(toks)]
+
+    def foreign(self, toks, i):
+        """the C function "cbrt" from "m" taking a decimal and giving back a decimal
+        the Python function "statistics.median" taking a list of decimals and giving back a decimal"""
+        lang = "C" if toks[i].kind == "CFUNC" else "Python"
+        j = i + 1
+        if j >= len(toks) or toks[j].kind != "STR":
+            return []      # a piece of a longer sentence
+        symbol, library = toks[j].value, ""
+        j += 1
+        if lang == "C" and j + 1 < len(toks) and toks[j].kind == "FROM" and toks[j + 1].kind == "STR":
+            library = toks[j + 1].value
+            j += 2
+        if j >= len(toks) or not is_word(toks[j], "taking"):
+            return []
+        back = next((k for k in range(j + 1, len(toks)) if toks[k].kind == "GIVES_BACK"), None)
+        if back is None or back + 1 >= len(toks):
+            return []
+        params = []
+        for part in split_top(toks[j + 1:back], ("COMMA", "AND")):
+            if not part:
+                continue
+            spec = spec_of(part, self.kinds)
+            if spec is None:
+                self.err(f'I don\'t know the type "{show(part)}". Use number, decimal, text, yes/no, the name of '
+                         f'a kind, or "a list of ...".')
+            params.append(spec)
+        ret = spec_of(toks[back + 1:], self.kinds)
+        if ret is None:
+            self.err(f'I don\'t know the type "{show(toks[back + 1:])}". Use number, decimal, text, yes/no, the '
+                     f'name of a kind, or "a list of ...".')
+        if lang == "C" and any(p[0] not in ("int", "float", "text", "bool") for p in params + [ret]):
+            self.err("A C function can only take and give back numbers, decimals, text and yes/no values.")
+        if not params:
+            return []
+        if not all(ch.isalnum() or ch in "._" for ch in symbol) or not symbol or \
+                not all(ch.isalnum() or ch in "._-+" for ch in library):
+            self.err(f'"{symbol}" is not the name of a function: use letters, digits, "_" and ".".')
+        fid = self.file_ids.setdefault(self.file, len(self.file_ids))
+        name = f"ffi.{fid}.{self.line}.{toks[i].pos}"
+        return [(Foreign(name, lang, symbol, library, params, ret), len(toks))]
 
     def apply_args(self, toks, i, count=None):
         """The values after "applied to": a, a and b, a, b and c ... The last one is read tightly."""

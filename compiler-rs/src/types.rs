@@ -1050,6 +1050,10 @@ impl Checker {
                 let r = self.expr(body)?;
                 Ok(fn_t(r, ps))
             }
+            Ex::Foreign { params, ret, .. } => {
+                let ps = params.iter().map(|p| self.from_spec(p)).collect();
+                Ok(fn_t(self.from_spec(ret), ps))
+            }
             Ex::Parallel { items, value, keep } => {
                 let el = self.new();
                 let it = self.expr(items)?;
@@ -1152,7 +1156,7 @@ impl Checker {
         )
     }
 
-    fn from_spec(&self, spec: &Spec) -> Ty {
+    pub fn from_spec(&self, spec: &Spec) -> Ty {
         match spec {
             Spec::List(s) => list_t(self.from_spec(s)),
             Spec::Table(s) => map_t(text_t(), self.from_spec(s)),

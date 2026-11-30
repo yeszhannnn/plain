@@ -356,6 +356,44 @@ int64_t pl_json_read(J *j, const char *d) {
     }
 }
 
+/* Whether JSON data has the shape of the type desc (fields of a thing may be missing). */
+int pl_json_fits(J *j, const char *d) {
+    if (!j) return 0;
+    switch (*d) {
+    case 'i': return j->type == J_NUM && !j->is_float;
+    case 'f':
+    case 'C': return j->type == J_NUM;
+    case 's': return j->type == J_STR;
+    case 'b': return j->type == J_BOOL;
+    case 'F': return 0;
+    case 'K': {
+        if (j->type != J_OBJ) return 0;
+        const Kind *k = pl_kind(d);
+        for (int i = 0; i < k->nfields; i++) {
+            char *key = pl_strdup(k->fields[i]);
+            for (char *p = key; *p; p++)
+                if (*p == ' ') *p = '_';
+            J *f = jget(j, key);
+            if (!f) f = jget(j, k->fields[i]);
+            if (f && !pl_json_fits(f, k->descs[i])) return 0;
+        }
+        return 1;
+    }
+    case 'L':
+        if (j->type != J_ARR) return 0;
+        for (int k = 0; k < j->len; k++)
+            if (!pl_json_fits(j->items[k], d + 1)) return 0;
+        return 1;
+    default: {
+        if (j->type != J_OBJ) return 0;
+        const char *vd = pl_skip_desc(d + 1);
+        for (int k = 0; k < j->len; k++)
+            if (!pl_json_fits(j->items[k], vd)) return 0;
+        return 1;
+    }
+    }
+}
+
 char *pl_to_json(int64_t v, const char *desc) {
     Buf b = {0};
     pl_json_write(&b, v, desc);

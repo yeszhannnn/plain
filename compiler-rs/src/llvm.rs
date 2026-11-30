@@ -14,7 +14,8 @@ use crate::types::{float, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 12] = [
+pub const RUNTIME: [(&str, &str); 13] = [
+    ("python.c", include_str!("../../runtime/python.c")),
     ("web.c", include_str!("../../runtime/web.c")),
     ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
@@ -99,6 +100,8 @@ struct Gen<'a> {
     main_locals: HashSet<String>,
     builders: HashSet<(String, String)>,
     extra: Vec<String>,
+    cdecls: IndexMap<String, String>, // C functions the program calls: symbol -> declaration
+    links: Vec<String>,               // their libraries
     one_file: bool,
     sig: Option<Sig>,
 }
@@ -131,6 +134,8 @@ impl<'a> Gen<'a> {
             main_locals: HashSet::new(),
             builders,
             extra: vec![],
+            cdecls: IndexMap::new(),
+            links: vec![],
             one_file: files.len() <= 1, // then the file name is set once, at start-up
             sig: None,
         };
@@ -493,6 +498,11 @@ impl<'a> Gen<'a> {
                 env
             }
             Ex::Apply { .. } => self.apply(e)?,
+            Ex::Foreign { name, .. } => {
+                let env = self.call("ptr", "pl_alloc", "i64 8");
+                self.emit(format!("store ptr @plain.{}, ptr {}", san(name), env));
+                env
+            }
             Ex::ToMoney { expr, digits, source, cents, .. } => {
                 let src = source.borrow().clone();
                 if src == "written" {
@@ -1671,6 +1681,82 @@ impl<'a> Gen<'a> {
         Ok(self.f.text())
     }
 
+    /// Calls a C function with C types, or a Python function with JSON.
+    fn foreign_function(&mut self, node: &E) -> String {
+        let (name, lang, symbol, library, spec) = match &node.k {
+            Ex::Foreign { name, lang, symbol, library, ret, .. } => (name, lang, symbol, library, ret),
+            _ => unreachable!(),
+        };
+        let ft = self.ty(node);
+        let ret = ft.arg(0).clone();
+        let n = match &node.k {
+            Ex::Foreign { params, .. } => params.len(),
+            _ => 0,
+        };
+        let params: Vec<Ty> = (1..=n).map(|k| ft.arg(k).clone()).collect();
+        let ps: String = params.iter().enumerate().map(|(k, t)| format!(", {} %p{}", llt(t), k)).collect();
+        self.f = Fn::new(format!("define internal {} @plain.{}(ptr %env{})", llt(&ret), san(name), ps));
+        self.sig = None;
+        if lang == "C" {
+            let ctype = |t: &Ty| match t.name() {
+                "Int" => "i64",
+                "Float" => "double",
+                "Text" => "ptr",
+                _ => "i32",
+            };
+            let mut args = Vec::new();
+            for (k, t) in params.iter().enumerate() {
+                let mut v = format!("%p{}", k);
+                if t.name() == "Bool" {
+                    let r = self.t();
+                    self.emit(format!("{} = zext i1 {} to i32", r, v));
+                    v = r;
+                }
+                args.push(format!("{} {}", ctype(t), v));
+            }
+            if !DECLS.contains(&format!("@{}(", symbol)) && !self.cdecls.contains_key(symbol) {
+                let decl = format!(
+                    "declare {} @{}({})",
+                    ctype(&ret),
+                    symbol,
+                    params.iter().map(ctype).collect::<Vec<_>>().join(", ")
+                );
+                self.cdecls.insert(symbol.clone(), decl);
+            }
+            if !library.is_empty() && !self.links.contains(library) {
+                self.links.push(library.clone());
+            }
+            let mut r = self.t();
+            self.emit(format!("{} = call {} @{}({})", r, ctype(&ret), symbol, args.join(", ")));
+            if ret.name() == "Bool" {
+                let b = self.t();
+                self.emit(format!("{} = icmp ne i32 {}, 0", b, r));
+                r = b;
+            } else if ret.name() == "Text" {
+                r = self.call("ptr", "pl_strdup", &format!("ptr {}", r));
+            }
+            self.term(format!("ret {} {}", llt(&ret), r));
+            return self.f.text();
+        }
+        let n = params.len();
+        self.alloca("%args", &format!("[{} x ptr]", n));
+        for (k, t) in params.iter().enumerate() {
+            let s = self.to_slot(format!("%p{}", k), t);
+            let d = self.desc(t);
+            let j = self.call("ptr", "pl_to_json", &format!("i64 {}, ptr {}", s, d));
+            let g = self.t();
+            self.emit(format!("{} = getelementptr inbounds [{} x ptr], ptr %args, i64 0, i64 {}", g, n, k));
+            self.emit(format!("store ptr {}, ptr {}", j, g));
+        }
+        let sym = self.string(symbol);
+        let d = self.desc(&ret);
+        let want = self.string(&spec_phrase(spec));
+        let slot = self.call("i64", "pl_py_call", &format!("ptr {}, i32 {}, ptr %args, ptr {}, ptr {}", sym, n, d, want));
+        let v = self.from_slot(slot, &ret);
+        self.term(format!("ret {} {}", llt(&ret), v));
+        self.f.text()
+    }
+
     /// The work for one item, as the runtime calls it from a thread: the item and the result as slots.
     fn slot_function(&mut self, lam: &E) -> String {
         let name = match &lam.k {
@@ -1862,8 +1948,13 @@ impl<'a> Gen<'a> {
         for lam in parallel_lambdas(&self.prog.clone()) {
             fns.push(self.slot_function(&lam));
         }
+        for node in foreign_in(&self.prog.clone()) {
+            fns.push(self.foreign_function(&node));
+        }
         let main = self.main()?;
-        let mut out = vec!["; generated by engc from Plain source; link with runtime/*.c and -lgc".to_string(), String::new()];
+        let mut out = vec!["; generated by engc from Plain source; link with runtime/*.c and -lgc".to_string()];
+        out.extend(self.links.iter().map(|l| format!("; plain-link: {}", l)));
+        out.push(String::new());
         for (name, _, t) in &self.globals {
             if self.main_locals.contains(name) {
                 continue;
@@ -1889,6 +1980,7 @@ impl<'a> Gen<'a> {
         out.extend(self.extra.iter().cloned());
         out.push(String::new());
         out.push(DECLS.trim_end_matches('\n').to_string());
+        out.extend(self.cdecls.values().cloned());
         out.push(String::new());
         out.extend(fns);
         out.push(main);
@@ -1957,7 +2049,7 @@ fn is_web(prog: &[S]) -> bool {
     prog.iter().any(|s| crate::parser::is_web_rule(s))
 }
 
-fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, lto: bool) -> Res<Vec<PathBuf>> {
+fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, py: bool, lto: bool) -> Res<Vec<PathBuf>> {
     let mut parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
     if lto {
         parts.push("-flto");
@@ -1982,6 +2074,9 @@ fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, lto: bool) -> Res<
     }
     if db {
         sources.push("db.c");
+    }
+    if py {
+        sources.push("python.c");
     }
     let mut objs = Vec::new();
     for name in sources {
@@ -2019,7 +2114,8 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let net = ir.contains("call ptr @pl_fetch(") || ir.contains("call ptr @pl_post(");
     let web = is_web(prog);
     let db = ir.contains("call ptr @pl_db_query(");
-    let objs = runtime_objects(bot && !web, net, web, db, lto)?;
+    let py = ir.contains("call i64 @pl_py_call(");
+    let objs = runtime_objects(bot && !web, net, web, db, py, lto)?;
     let mut cmd = Command::new("clang");
     cmd.arg("-O3");
     if lto {
@@ -2031,6 +2127,12 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     }
     if db {
         cmd.arg("-lsqlite3");
+    }
+    for line in ir.lines() {
+        if let Some(lib) = line.strip_prefix("; plain-link: ") {
+            let lib = lib.strip_prefix("lib").unwrap_or(lib);
+            cmd.arg(format!("-l{}", lib.split(".so").next().unwrap_or(lib)));
+        }
     }
     let r = run(&mut cmd);
     let _ = std::fs::remove_dir_all(&dir);

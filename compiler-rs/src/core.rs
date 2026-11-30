@@ -52,6 +52,19 @@ pub fn spec_words(spec: &Spec) -> String {
     }
 }
 
+/// The type in words, as one value: a number, text, a book, a list of decimals.
+pub fn spec_phrase(spec: &Spec) -> String {
+    match spec {
+        Spec::List(_) | Spec::Table(_) => spec_words(spec),
+        Spec::Kind(k) => format!("{} {}", if k.name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" }, k.name),
+        Spec::Money(c) => format!("money in {}", c),
+        Spec::Int => "a whole number".into(),
+        Spec::Float => "a decimal".into(),
+        Spec::Text => "text".into(),
+        Spec::Bool => "yes or no".into(),
+    }
+}
+
 #[derive(Debug)]
 pub enum Ex {
     Num(i64),
@@ -89,6 +102,9 @@ pub enum Ex {
     /// 5 dollars, 19.99 tenge: an amount of money, kept exactly in its smallest unit (cents, tiyn).
     /// source: int | written | float, decided by the type checker; cents: the written amount.
     ToMoney { expr: E, currency: String, name: String, digits: u32, source: RefCell<String>, cents: Cell<i64> },
+    /// the C function "cbrt" from "m" taking a decimal and giving back a decimal: a function value that calls
+    /// into a C library, or (lang "Python") into a Python function, with values passed as JSON.
+    Foreign { name: String, lang: String, symbol: String, library: String, params: Vec<Spec>, ret: Spec },
     Msg,
     Name,
     MsgNum,
@@ -209,6 +225,14 @@ impl fmt::Display for Expr {
                 keep.as_ref().map(|k| format!(", where {}", k)).unwrap_or_default()
             ),
             Ex::ToMoney { expr, currency, .. } => format!("Money({}, {})", expr, currency),
+            Ex::Foreign { lang, symbol, library, params, ret, .. } => format!(
+                "Foreign({}, {}, {}; {} -> {})",
+                lang,
+                crate::pyfmt::json_str(symbol),
+                crate::pyfmt::json_str(library),
+                params.iter().map(spec_words).collect::<Vec<_>>().join(", "),
+                spec_words(ret)
+            ),
             Ex::Msg => "Message".into(),
             Ex::Name => "SenderName".into(),
             Ex::MsgNum => "MessageNumber".into(),
@@ -556,6 +580,7 @@ pub fn english(e: &Expr, top: bool) -> String {
         ),
         Ex::IsKind(x, k) => format!("{} is a {}", english(x, true), k.name),
         Ex::ToMoney { expr, name, .. } => format!("{} {}", english(expr, false), name),
+        Ex::Foreign { lang, symbol, .. } => format!("the {} function \"{}\"", lang, symbol),
         Ex::Parallel { items, value, keep } => {
             let lam = value.as_ref().or(keep.as_ref()).unwrap();
             let param = match &lam.k {
@@ -663,6 +688,14 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             digits: *digits,
             source: RefCell::new(String::new()),
             cents: Cell::new(0),
+        },
+        Ex::Foreign { name, lang, symbol, library, params, ret } => Ex::Foreign {
+            name: name.clone(),
+            lang: lang.clone(),
+            symbol: symbol.clone(),
+            library: library.clone(),
+            params: params.clone(),
+            ret: ret.clone(),
         },
         Ex::Msg => Ex::Msg,
         Ex::Name => Ex::Name,
@@ -798,6 +831,26 @@ pub fn lambdas_in(prog: &[S]) -> Vec<E> {
             walk_expr(&top, &mut all);
             for e in all {
                 if let Ex::Lambda { name, .. } = &e.k {
+                    if seen.insert(name.clone()) {
+                        out.push(e.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Every C or Python function used in the program, once each, in a fixed order (plainc has the same).
+pub fn foreign_in(prog: &[S]) -> Vec<E> {
+    let mut out: Vec<E> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for s in walk(prog) {
+        for top in stmt_exprs(&s) {
+            let mut all = Vec::new();
+            walk_expr(&top, &mut all);
+            for e in all {
+                if let Ex::Foreign { name, .. } = &e.k {
                     if seen.insert(name.clone()) {
                         out.push(e.clone());
                     }

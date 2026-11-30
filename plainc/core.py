@@ -182,6 +182,16 @@ def spec_words(spec):
         return f"money in {spec[1]}"
     return {"int": "numbers", "float": "decimals", "text": "texts", "bool": "yes/no values"}[spec[0]]
 
+def spec_phrase(spec):
+    """The type in words, as one value: a number, text, a book, a list of decimals."""
+    if spec[0] in ("list", "table"):
+        return spec_words(spec)
+    if spec[0] == "kind":
+        return ("an " if spec[1].name[0] in "aeiou" else "a ") + spec[1].name
+    if spec[0] == "money":
+        return f"money in {spec[1]}"
+    return {"int": "a whole number", "float": "a decimal", "text": "text", "bool": "yes or no"}[spec[0]]
+
 @dataclass(eq=False)
 class ErrorText:
     def __str__(self): return "Error"
@@ -224,6 +234,20 @@ class Apply:
     fn: object
     args: list
     def __str__(self): return f"Apply({self.fn}, {_args(self.args)})"
+
+@dataclass(eq=False)
+class Foreign:
+    """the C function "cbrt" from "m" taking a decimal and giving back a decimal: a function value that calls
+    into a C library, or (lang "Python") into a Python function, with values passed as JSON."""
+    name: str                 # unique: "ffi.<file>.<line>.<place>"
+    lang: str                 # "C" | "Python"
+    symbol: str               # "cbrt", "statistics.median"
+    library: str              # "m" ("" for the C library itself)
+    params: list              # specs of the values it takes
+    ret: tuple                # spec of what it gives back
+    def __str__(self):
+        return (f"Foreign({self.lang}, {json.dumps(self.symbol)}, {json.dumps(self.library)}; "
+                f"{', '.join(spec_words(p) for p in self.params)} -> {spec_words(self.ret)})")
 
 @dataclass(eq=False)
 class ToMoney:
@@ -589,6 +613,8 @@ def english(e, top=True):
         return f"{english(e.expr)} is a {e.kind.name}"
     if isinstance(e, ToMoney):
         return f"{english(e.expr, False)} {e.name}"
+    if isinstance(e, Foreign):
+        return f'the {e.lang} function "{e.symbol}"'
     if isinstance(e, Parallel):
         lam = e.value if e.value is not None else e.keep
         base = f"every {lam.params[0]} in {english(e.items)}"
@@ -691,6 +717,34 @@ def stmt_exprs(s):
     if isinstance(s, Ask):
         return [s.prompt, s.target]
     return []
+
+
+def foreign_in(prog):
+    """Every C or Python function used in the program, once each, in a fixed order."""
+    out, seen = [], set()
+    for s in walk_stmts(prog):
+        for top in stmt_exprs(s):
+            for e in walk_expr(top):
+                if isinstance(e, Foreign) and e.name not in seen:
+                    seen.add(e.name)
+                    out.append(e)
+    return out
+
+
+PY_RUNNER = ("import json, sys, importlib\n"
+             "parts, err = sys.argv[1].split('.'), None\n"
+             "for k in range(len(parts) - 1, -1, -1):\n"
+             "    try:\n"
+             "        f = importlib.import_module('.'.join(parts[:k]) or 'builtins')\n"
+             "        break\n"
+             "    except ImportError as e:\n"
+             "        err = err or e\n"
+             "for p in parts[k:]:\n"
+             "    if err and not hasattr(f, p):\n"
+             "        raise err\n"
+             "    f = getattr(f, p)\n"
+             "out, sys.stdout = sys.stdout, sys.stderr\n"
+             "out.write(json.dumps(f(*json.load(sys.stdin))))\n")
 
 
 def lambdas_in(prog):

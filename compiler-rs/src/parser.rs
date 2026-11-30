@@ -1140,6 +1140,9 @@ impl<'a> Parser<'a> {
         if k == "FUNC_TURNS" || k == "FUNC_TAKES" {
             return self.function_value(toks, i);
         }
+        if k == "CFUNC" || k == "PYFUNC" {
+            return self.foreign(toks, i);
+        }
         if k == "LISTOF" {
             let (items, j) = self.item_list(toks, i + 1)?;
             return Ok(if items.is_empty() { vec![] } else { vec![(ex(Ex::ListLit(items)), j)] });
@@ -1380,6 +1383,68 @@ impl<'a> Parser<'a> {
         let cands = ustr(got?);
         let params: Vec<String> = names.keys().cloned().collect();
         Ok(cands.into_iter().map(|e| (Self::lambda_of(&frame, params.clone(), e), toks.len())).collect())
+    }
+
+    /// the C function "cbrt" from "m" taking a decimal and giving back a decimal
+    /// the Python function "statistics.median" taking a list of decimals and giving back a decimal
+    fn foreign(&mut self, toks: &[Tok], i: usize) -> Res<Cands> {
+        let lang = if toks[i].kind == "CFUNC" { "C" } else { "Python" };
+        let mut j = i + 1;
+        if j >= toks.len() || toks[j].kind != "STR" {
+            return Ok(vec![]); // a piece of a longer sentence
+        }
+        let symbol = toks[j].value.clone();
+        let mut library = String::new();
+        j += 1;
+        if lang == "C" && j + 1 < toks.len() && toks[j].kind == "FROM" && toks[j + 1].kind == "STR" {
+            library = toks[j + 1].value.clone();
+            j += 2;
+        }
+        if j >= toks.len() || !toks[j].is_word(&["taking"]) {
+            return Ok(vec![]);
+        }
+        let back = match (j + 1..toks.len()).find(|&k| toks[k].kind == "GIVES_BACK") {
+            Some(b) if b + 1 < toks.len() => b,
+            _ => return Ok(vec![]),
+        };
+        let unknown = |part: &[Tok]| {
+            format!(
+                "I don't know the type \"{}\". Use number, decimal, text, yes/no, the name of a kind, or \"a list of ...\".",
+                show(part)
+            )
+        };
+        let mut params = Vec::new();
+        for part in split_top(&toks[j + 1..back], &["COMMA", "AND"]) {
+            if part.is_empty() {
+                continue;
+            }
+            match spec_of(part, self.kinds) {
+                Some(s) => params.push(s),
+                None => return self.err(unknown(part)),
+            }
+        }
+        let ret = match spec_of(&toks[back + 1..], self.kinds) {
+            Some(s) => s,
+            None => return self.err(unknown(&toks[back + 1..])),
+        };
+        let scalar = |s: &Spec| matches!(s, Spec::Int | Spec::Float | Spec::Text | Spec::Bool);
+        if lang == "C" && !(params.iter().all(scalar) && scalar(&ret)) {
+            return self.err("A C function can only take and give back numbers, decimals, text and yes/no values.");
+        }
+        if params.is_empty() {
+            return Ok(vec![]);
+        }
+        if symbol.is_empty()
+            || !symbol.chars().all(|c| c.is_alphanumeric() || c == '.' || c == '_')
+            || !library.chars().all(|c| c.is_alphanumeric() || "._-+".contains(c))
+        {
+            return self.err(format!("\"{}\" is not the name of a function: use letters, digits, \"_\" and \".\".", symbol));
+        }
+        let n = self.file_ids.len();
+        let fid = *self.file_ids.entry(self.file.clone()).or_insert(n);
+        let name = format!("ffi.{}.{}.{}", fid, self.line, toks[i].pos);
+        let lang = lang.to_string();
+        Ok(vec![(ex(Ex::Foreign { name, lang, symbol, library, params, ret }), toks.len())])
     }
 
     /// A function value from what was read in frame: it copies the outside names its body uses.

@@ -691,6 +691,24 @@ set found to rows as a list of notes.
 - Ответ — текст JSON: список строк, каждая строка — объект `{"столбец": значение}`. Его читают прямо в свои виды: `rows as a list of notes`.
 - Ошибка базы — ошибка выполнения вида `database`: `The database said: no such table: x.`
 
+### 9.9 Функции из C и Python
+
+```text
+set cube root to the C function "cbrt" from "m" taking a decimal and giving back a decimal.
+say cube root applied to 27.0.
+set median to the Python function "statistics.median" taking a list of decimals and giving back a decimal.
+say median applied to (3.0, 1.0 and 7.0).
+```
+
+- `the C function "имя" [from "библиотека"] taking ТИПЫ and giving back ТИП` даёт значение-функцию (6.5), её вызывают через `applied to`. Библиотека пишется без `lib` и расширения: `"m"` линкуется как `-lm`; без `from` функция берётся из стандартной библиотеки C.
+- Функция C принимает и возвращает только числа (`long long`), дроби (`double`), текст (`const char *`) и да/нет (`int`). Возвращённый текст копируется; `NULL` становится пустым текстом.
+- `the Python function "модуль.имя" taking ТИПЫ and giving back ТИП` вызывает функцию Python в отдельном процессе (`python3` или программа из `PLAIN_PYTHON`). Значения передаются как JSON, поэтому годятся любые типы: списки, таблицы, свои виды, деньги. Имя ищется от самого длинного модуля: `os.path.join`, `str.upper`, `len`.
+- Ошибка Python — ошибка выполнения вида `python`: `The Python function "math.sqrt" failed: ValueError: math domain error`.
+- Ответ проверяется по объявленному типу: `The Python function "math.floor" gave back 2, which is not text.` — тоже ошибка вида `python`. У вида могут не хватать полей (они станут нулевыми), но лишний или чужой тип не проходит.
+- Что функция печатает через `print`, уходит в stderr и не мешает ответу.
+- Если функции C нет, интерпретатор сообщает об ошибке вида `library` при вызове, а `build` не собирает программу.
+- Интерпретатор вызывает C через `ctypes`, бинарник вызывает его напрямую.
+
 ## 10. Ошибки
 
 Программа с ошибкой компиляции не запускается. Ошибка выполнения останавливает программу с кодом 1, если её не перехватили. Сообщения пишутся по-английски, с файлом и номером строки, и совпадают у `engc.py run`, у бинарника `engc.py build` и у бинарника `plain`.
