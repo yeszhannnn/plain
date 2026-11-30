@@ -965,6 +965,28 @@ class Packages(unittest.TestCase):
             server.shutdown()
 
 
+class Editions(unittest.TestCase):
+    """Within an edition the meaning of words never changes: phrases may be added, never changed or removed."""
+
+    def test_vocabulary_of_the_edition(self):
+        import json
+        with open(os.path.join(ROOT, "lexicon.json"), encoding="utf-8") as f:
+            now = json.load(f)
+        path = os.path.join(ROOT, "editions", f"{now['edition']}.json")
+        self.assertTrue(os.path.exists(path), f"a new edition needs its snapshot in editions/{now['edition']}.json")
+        with open(path, encoding="utf-8") as f:
+            frozen = json.load(f)
+        meaning = {form: kw for kw, forms in now["words"].items() for form in forms}
+        for kw, forms in frozen["words"].items():
+            for form in forms:
+                with self.subTest(phrase=form):
+                    self.assertEqual(meaning.get(form), kw)
+        for table in frozen:
+            if table not in ("words", "edition"):
+                with self.subTest(table=table):
+                    self.assertEqual(now[table], frozen[table])
+
+
 BRIDGE_ERRORS = [
     'set f to the C function "strlen" taking a list of numbers and giving back a number.\n',
     'set f to the Python function "math.gcd" taking a colour and giving back a number.\n',

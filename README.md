@@ -1,6 +1,12 @@
 # Plain
 
-Язык программирования, на котором код пишется обычными английскими предложениями. Компилятор `plain` переводит такой текст через LLVM в нативный исполняемый файл. В языке есть свои типы данных с полями, обобщённые функции, перехват ошибок, списки и таблицы с сортировкой и отбором, HTTP и JSON, файлы, модули и Telegram-боты с памятью на диске.
+**A new programming language for the age of AI.** A Plain program is a list of plain English
+sentences, so a person reads exactly what a model wrote, and the model reads exactly what a person
+meant. The compiler never guesses: if a sentence can be read two ways, it is an error that shows
+both readings. A program that compiles means one thing, and it compiles through LLVM to a native
+binary.
+
+[Русская версия](README.ru.md)
 
 ```text
 a book has a title, an author, a year and a rating.
@@ -18,186 +24,166 @@ say "After 1950:" and then the title of book for every book in modern.
 say "Best rated:" and then the title of (the book in books with the highest rating).
 ```
 
-Ни одного объявления типа и ни одной фигурной скобки. Типы компилятор выводит сам, а если фразу можно понять двумя способами, он не угадывает и просит её уточнить.
+No type declarations, no braces. Types are inferred from use.
 
-Документация:
-- [SPEC.md](SPEC.md): спецификация языка, все конструкции и правила;
-- [BLUEPRINT.md](BLUEPRINT.md): устройство компилятора и план развития;
-- [bench/README.md](bench/README.md): замеры скорости против C и Python.
+## Why a language for AI
 
-## Что нужно установить
+Models now write much of the code, and people have to review it. Review is reading, and the easiest
+thing to read is a sentence. But English is ambiguous, and a compiler that guesses what a sentence
+meant will one day guess wrong without anyone noticing. Plain keeps the sentences and removes the
+guessing:
 
-| Задача | Нужно |
+- **Every reading is found.** The parser returns all parses of a sentence. More than one different
+  meaning is a compile error with the readings listed:
+
+  ```text
+  program.eng, line 2:
+  This sentence can mean 2 different things:
+    1) say 1 plus (2 times 3)
+    2) say (1 plus 2) times 3
+  Please add brackets or rewrite it so that only one reading is possible.
+  ```
+
+- **You can see how it was read.** `plain explain` prints every sentence back with brackets that show
+  what goes with what: `say (price times 3) and then ((price times 0.15) rounded).`
+- **Mistakes are caught before running.** Types are checked across the whole program; money must be
+  rounded before it is kept; work done in parallel is proven not to change anything outside itself.
+- **Messages are plain English** and usually say how to write it instead:
+  `"age" holds a whole number, so it can't become text.`
+- **The meaning of words is frozen.** The vocabulary (`lexicon.json`) belongs to an edition (2026). A
+  program that compiles today gives the same program in five years.
+
+## For AI agents
+
+- [AGENTS.md](AGENTS.md) teaches a model to write Plain. Every example in it is compiled and run by
+  the tests.
+- `python3 engc.py mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with the
+  tools `plain_check`, `plain_explain`, `plain_run` and `plain_guide`.
+- `plain check program.eng --json` gives one line of JSON:
+  `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
+- `python3 engc.py lsp` is a language server: problems as you type, and hovering over a sentence shows
+  how it was read.
+
+## What the language has
+
+| | |
 |---|---|
-| компилятор `plain` | Rust 1.75+ (`cargo`) |
-| собирать и запускать программы | clang 15+, Boehm GC (`libgc`), libcurl с заголовками |
-| ускорение через LTO (необязательно) | lld |
-| эталонный компилятор и интерпретатор `engc.py` (необязательно) | Python 3 (проверено на 3.13) |
+| values | whole numbers, decimals, text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
+| your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind |
+| functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`) |
+| control | `if` / `otherwise`, loops over lists, ranges and conditions, `try` with kinds of errors |
+| lists | sorting by any key, `every x in xs where …`, `… for every x in xs`, `the x in xs with the largest …` |
+| parallel | `… for every x in xs, at the same time` runs in threads, checked to be safe |
+| outside world | files, JSON straight into your types, HTTP, the time, environment variables, shell commands |
+| sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, HTML templates, SQLite with `?` parameters only |
+| other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
+| modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"` with `plain get` and a SHA-256 lock file |
+
+The full reference is [SPEC.md](SPEC.md) (in Russian for now); [BLUEPRINT.md](BLUEPRINT.md) describes the
+compiler.
+
+## Install
+
+| For | You need |
+|---|---|
+| the `plain` compiler | Rust 1.75+ (`cargo`) |
+| building programs | clang 15+, Boehm GC (`libgc`); libcurl for HTTP, SQLite for databases |
+| faster binaries (optional) | lld (link-time optimization) |
+| the reference compiler and interpreter `engc.py`, the MCP and LSP servers | Python 3 (tested on 3.13) |
 
 ```bash
 # Ubuntu / Debian
-sudo apt install clang lld libgc-dev libcurl4-openssl-dev
+sudo apt install clang lld libgc-dev libcurl4-openssl-dev libsqlite3-dev
 curl https://sh.rustup.rs -sSf | sh
 
-# macOS: clang и libcurl ставятся с инструментами Xcode, сборщик мусора через Homebrew
+# macOS
 xcode-select --install
 brew install bdw-gc rust
 ```
 
-Затем сам компилятор:
-
 ```bash
 git clone https://github.com/yeszhannnn/plain
 cd plain
-cargo install --path compiler-rs        # команда plain появится в ~/.cargo/bin
+cargo install --path compiler-rs        # puts plain in ~/.cargo/bin
 ```
 
-На Windows используйте WSL.
+On Windows use WSL.
 
-## Быстрый старт
+## Quick start
 
 ```bash
-echo 'say Hello five times.' > hello.eng
-plain run hello.eng                 # собрать во временную папку и запустить
-plain build hello.eng -o hello      # собрать исполняемый файл
+echo 'say "Hello" five times.' > hello.eng
+plain run hello.eng                 # build into a temporary folder and run
+plain build hello.eng -o hello      # build an executable
 ./hello
 ```
 
-## Коротко о языке
-
-```text
-Note: comments start with "Note:" or "#".
-
-set price to 9.99.
-the guests are "Ana", "Bob" and "Dana".
-add "Eve" to the guests.
-for every guest in the guests, say "Welcome," and then the guest and then "!".
-sort the guests from highest to lowest.
-
-the menu of "coffee" is 900.
-if the menu of "tea" is unknown, say "no tea".
-
-to greet someone, say "Hi" and then someone.
-greet "Ana".
-
-to find the first of some things, give back item 1 of the things.
-say the first of (5, 6 and 7) and then the first of ("a" and "b").
-
-try the following.
-  read the file "notes.txt" into notes.
-if something goes wrong
-  say "Could not read notes:" and then the error.
-that's all.
-
-a weather has a temperature (decimal) and a windspeed (decimal).
-fetch "https://example.com/weather.json" into page.
-set now to page as a weather.
-say the temperature of now with 1 decimals and then "°C".
-```
-
-Длинное предложение можно перенести на следующую строку, если строка кончается запятой или связкой вроде `and`, `with`, `and then`. Полный список конструкций и правил лежит в [SPEC.md](SPEC.md).
-
-## Свой Telegram-бот за пять минут
-
-1. В Telegram откройте [@BotFather](https://t.me/BotFather), отправьте `/newbot` и получите токен вида `123456789:AA...`.
-2. Создайте файл `bot.eng`:
-
-   ```text
-   remember everything in "bot-memory.json".
-
-   when someone sends "/start", reply "Hi" and then their name and then "! Send me tasks." with buttons "My list".
-   when someone sends "My list", reply "Your tasks:" and then their tasks.
-   when someone sends anything else
-     add the message to their tasks.
-     reply "Added. You have" and then the number of items in their tasks and then "tasks.".
-   that's all.
-   ```
-
-3. Запустите:
-
-   ```bash
-   export TELEGRAM_BOT_TOKEN=ваш_токен
-   plain run bot.eng
-   ```
-
-У каждого пользователя свой список (`their tasks`), а `remember everything in` сохраняет память на диск, так что после перезапуска бот ничего не забывает. Бот посложнее, на своём виде `note` и с выгрузкой в JSON, лежит в `examples/bots/notes_bot.eng`.
-
-Не храните токен в `.eng`-файлах и не коммитьте его: он передаётся только через переменную окружения.
-
-## Бот на сервере
-
-На сервере с Ubuntu или Debian один скрипт собирает бота, создаёт пользователя `plain`, спрашивает токен и запускает бота как systemd-сервис, который сам поднимается после сбоя и перезагрузки:
+## Commands
 
 ```bash
-git clone https://github.com/yeszhannnn/plain && cd plain
-sudo deploy/install.sh examples/bots/showcase.eng
-journalctl -u plain-bot -f          # логи
-sudo systemctl restart plain-bot    # перезапуск после обновления
+plain run     FILE [ARGS...]    # build and run
+plain build   FILE -o OUT       # build an executable
+plain check   FILE [--json]     # check only
+plain explain FILE              # each sentence as the compiler read it
+plain fmt     FILE [--check]    # the standard layout; words and meaning never change
+plain get     FILE              # download packages used by address, write plain.lock
+plain core    FILE              # the Core IR
+plain ir      FILE              # the LLVM IR
 ```
 
-Скрипт берёт `plain`, если он установлен, ставит его через `cargo`, если есть Rust, и в остальных случаях собирает эталонным `engc.py`. Бот живёт в `/opt/plain-bot`, токен лежит в `/opt/plain-bot/bot.env` с правами `600`, файл памяти пишется туда же.
+`engc.py` (Python) has the same commands and is the reference implementation; its `run` interprets the
+program without building it, and it also serves `mcp` and `lsp`. The two compilers give byte-for-byte
+the same Core IR, LLVM IR, messages, `explain`, `fmt` and lock files; the tests check this.
 
-## Примеры
+## Speed
 
-| Файл | Что показывает |
-|---|---|
-| `examples/library.eng` | свой вид `book`, сортировка по полю, отбор, лучший по рейтингу |
-| `examples/generic.eng` | виды внутри видов, обобщённые функции |
-| `examples/errors.eng` | `try`, `fail with`, `the error` |
-| `examples/stats.eng` | дробные числа, `with 2 decimals`, выравнивание, график из символов |
-| `examples/weather.eng` | HTTP-запрос и JSON прямо в свой вид |
-| `examples/grades.eng` | таблица списков, своя функция |
-| `examples/wordcount.eng` | чтение файла, подсчёт слов в таблице |
-| `examples/quiz.eng` | вопросы и ответы с клавиатуры |
-| `examples/todo.eng` | список дел в файле, команды через аргументы |
-| `examples/modules/main.eng` | подключение другого файла через `use` |
-| `examples/fizzbuzz.eng`, `collatz.eng`, `primes.eng`, `table.eng`, `interest.eng` | небольшие расчёты |
-| `examples/bots/echo.eng`, `double.eng`, `counter.eng` | простые боты |
-| `examples/bots/guess.eng`, `magic8.eng`, `shop.eng` | игра, случайные ответы, меню на кнопках |
-| `examples/bots/todo_bot.eng`, `notes_bot.eng` | память для каждого пользователя, свой вид, JSON |
-| `examples/bots/showcase.eng` | витрина: все программы в одном боте с меню, [@plainlangbot](https://t.me/plainlangbot) |
+Five benchmarks, each written in Plain, C and Python (`bench/run.sh`, best of five runs):
 
-## Команды
-
-```bash
-plain run   FILE [ARGS...]      # собрать и запустить
-plain build FILE -o OUT         # собрать исполняемый файл
-plain check FILE                # только проверить программу
-plain core  FILE                # внутреннее дерево программы
-plain ir    FILE                # LLVM IR
-```
-
-`engc.py` с теми же командами (`run`, `build`, `core`, `ir`) остаётся эталонной реализацией. Его `run` выполняет программу интерпретатором без сборки, это удобно там, где нет clang.
-
-## Скорость
-
-Пять замеров, каждый написан на Plain, C и Python (`bench/run.sh`, лучшее из пяти запусков):
-
-| Замер | C | Plain | Python |
+| Benchmark | C | Plain | Python |
 |---|---|---|---|
-| решето до 5 000 000 | 0.03 с | 0.12 с | 1.82 с |
-| n-body, 5 млн шагов | 0.29 с | 0.29 с | 21.15 с |
-| fib(40) рекурсией | 0.28 с | 0.28 с | 11.28 с |
-| 5 млн слов в таблице | 0.11 с | 0.19 с | 1.41 с |
-| текст из миллиона чисел | 0.05 с | 0.09 с | 0.10 с |
+| sieve up to 5,000,000 | 0.03 s | 0.12 s | 1.82 s |
+| n-body, 5 million steps | 0.29 s | 0.29 s | 21.15 s |
+| fib(40), recursive | 0.28 s | 0.28 s | 11.28 s |
+| 5 million words in a table | 0.11 s | 0.19 s | 1.41 s |
+| text of a million numbers | 0.05 s | 0.09 s | 0.10 s |
 
-На числах и вызовах функций Plain идёт вровень с C. Решето отстаёт в 4 раза, потому что список чисел в Plain занимает 8 байт на элемент, а C хранит решето в байтах. Подробности в [bench/README.md](bench/README.md).
+On numbers and function calls Plain runs as fast as C. The sieve is 4× slower because a list of
+numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](bench/README.md).
 
-## Если что-то не компилируется
+## Examples
 
-Компилятор отвечает по-английски и подсказывает, как исправить:
+| File | Shows |
+|---|---|
+| `examples/library.eng` | your own kind, sorting by a field, filtering, the best by rating |
+| `examples/kinds.eng` | kinds of kinds, versions by the real kind, a kind as an interface |
+| `examples/functions.eng` | functions as values, closures, higher-order functions |
+| `examples/parallel.eng` | work done at the same time |
+| `examples/money.eng` | exact money and explicit rounding |
+| `examples/words.eng` | your own adjectives, names of several words, kinds of errors |
+| `examples/web/notes.eng` | a site with forms, a database and a template |
+| `examples/bridge.eng` | calling C and Python |
+| `examples/generic.eng` | things inside things, generic functions |
+| `examples/errors.eng` | `try`, `fail with`, `the error` |
+| `examples/weather.eng` | HTTP and JSON straight into your kind |
+| `examples/wordcount.eng`, `todo.eng`, `quiz.eng` | files, arguments, questions and answers |
+| `examples/modules/main.eng` | `use` |
 
-```text
-bot.eng, line 3:
-I don't know the word "prnit". Did you mean "print"?
-```
-
-Если фраза нормально звучит по-английски, а компилятор её не понял, создайте issue с этой фразой. По таким фразам и пополняется словарь.
-
-## Тесты
+## Tests
 
 ```bash
 python3 -m unittest discover tests
 ```
 
-Тесты прогоняют каждый пример через интерпретатор, через бинарник от `engc.py` и через бинарник от `plain` и сравнивают вывод с эталоном. Отдельный тест проверяет, что оба компилятора выдают одинаковые дерево программы, LLVM IR и сообщения об ошибках. Боты разговаривают с фейковым сервером Telegram (`tests/mock_telegram.py`), а HTTP проверяется на локальном сервере, так что ни токен, ни интернет не нужны. Для тестов нужны clang, libgc, libcurl и cargo.
+Every example runs through the interpreter, the binary from `engc.py` and the binary from `plain`, and
+the output is compared with the recorded one. Other tests check that both compilers agree on every
+program and every error, that AGENTS.md is correct, that `fmt` restores the layout of every example,
+and that the vocabulary of the 2026 edition has not changed. HTTP, sites and packages are tested
+against local servers, so no internet is needed. The tests need clang, libgc, libcurl, SQLite and cargo.
+
+## Contributing and license
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). If a sentence sounds like normal English but the compiler does
+not understand it, open an issue with the sentence: that is how the vocabulary grows, edition by edition.
+
+Plain is licensed under either of the [MIT license](LICENSE-MIT) or the
+[Apache License 2.0](LICENSE-APACHE), at your option.

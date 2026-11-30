@@ -2,7 +2,9 @@
 name = "plain"
 version = "0.1.0"
 edition = "2021"
-description = "Compiler for Plain, a programming language written as plain English"
+description = "Compiler for Plain, a programming language for the age of AI, written as plain English"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yeszhannnn/plain"
 
 [[bin]]
 name = "plain"
