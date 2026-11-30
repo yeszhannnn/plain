@@ -21,6 +21,8 @@ sentence. So a program that compiles means exactly one thing, and you can check 
    what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
    is not what you meant, change the sentence.
 5. Run it: `engc.py run program.eng` or `plain run program.eng`.
+6. `plain fmt program.eng` lays the program out the standard way (indentation from its real
+   structure). It never changes words or meaning.
 
 MCP server: `python3 engc.py mcp` (stdio). Tools: `plain_check`, `plain_explain`, `plain_run`
 (with input, arguments and a time limit) and `plain_guide` (this file). An editor can use
@@ -258,6 +260,13 @@ say the title of copy.
 ```
 
 `fetch "https://…" into page.` reads a page; `send x to "https://…"` posts JSON.
+
+## Other files and packages
+
+`use "helpers.eng".` brings in another file next to this one. `use "https://example.com/lib/geometry.eng".`
+brings in a file by its address: run `plain get program.eng` once to download it (and what it uses)
+into `plain-packages/` and record its hash in `plain.lock`. Compiling never uses the network and
+refuses a downloaded file whose hash is not the one in `plain.lock`.
 
 ## Sites and databases
 

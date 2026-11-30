@@ -823,6 +823,32 @@ class Tools(unittest.TestCase):
                                    "   2 | say (price times 3) and then ((price times 0.15) rounded).\n"
                                    "   3 | for every n in 1, 2, 3:\n   4 |   if n is 2:\n   4 |     say n.\n")
 
+    def test_fmt_restores_the_layout(self):
+        """Every example loses its indentation and gets trailing spaces; fmt gives the original back."""
+        import re
+        for program in sorted(glob.glob(os.path.join(EX, "**", "*.expected"), recursive=True)):
+            program = program[:-len(".expected")] + ".eng"
+            with open(program, encoding="utf-8") as f:
+                original = f.read()
+            folder = tempfile.mkdtemp(dir=BUILD)
+            for other in glob.glob(os.path.join(os.path.dirname(program), "*")):
+                if os.path.isfile(other):
+                    shutil.copy(other, folder)
+            path = os.path.join(folder, os.path.basename(program))
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(r"(?m)^[ \t]+", "", original).replace("\n", "  \n") + "\n\n\n")
+            with self.subTest(program=os.path.relpath(program, EX)):
+                for tool in ([sys.executable, os.path.join(ROOT, "engc.py")],
+                             [PLAIN_RS] if os.path.exists(PLAIN_RS) else []):
+                    if not tool:
+                        continue
+                    shutil.copy(path, path + ".work")
+                    p = subprocess.run([*tool, "fmt", path], capture_output=True, text=True, cwd=folder)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    with open(path, encoding="utf-8") as f:
+                        self.assertEqual(f.read(), original)
+                    shutil.copy(path + ".work", path)
+
     def test_check_json(self):
         import json
         path = os.path.join(BUILD, "checkme.eng")
@@ -892,11 +918,60 @@ class Tools(unittest.TestCase):
         self.assertIn("say x plus (1 times 2).", hover)
 
 
+class Packages(unittest.TestCase):
+    """use "https://...": plain get downloads and locks, compiling checks the lock, both compilers agree."""
+
+    def test_get_lock_and_check(self):
+        import http.server
+        import json
+        import threading
+        site = tempfile.mkdtemp(dir=BUILD)
+        os.makedirs(os.path.join(site, "lib"))
+        with open(os.path.join(site, "lib", "geometry.eng"), "w") as f:
+            f.write('use "units.eng".\nto find the area of a width by a height, give back the width times the height.\n')
+        with open(os.path.join(site, "lib", "units.eng"), "w") as f:
+            f.write("to find a length in centimetres, give back the length times 100.\n")
+        handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=site)
+        http.server.SimpleHTTPRequestHandler.log_message = lambda *a: None
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            url = f"http://127.0.0.1:{server.server_address[1]}/lib/geometry.eng"
+            tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
+            locks = []
+            for tool in tools:
+                app = tempfile.mkdtemp(dir=BUILD)
+                main = os.path.join(app, "main.eng")
+                with open(main, "w") as f:
+                    f.write(f'use "{url}".\nsay the area of 3 by 4.\nsay 2 in centimetres.\n')
+                run = lambda: subprocess.run([*tool, "run", main], capture_output=True, text=True, cwd=app)
+                p = run()
+                self.assertEqual(p.returncode, 1)
+                self.assertIn("is not downloaded yet. Run: plain get main.eng", p.stderr)
+                p = subprocess.run([*tool, "get", main], capture_output=True, text=True, cwd=app)
+                self.assertEqual(p.stdout, "got 2 packages; wrote plain.lock\n", p.stderr)
+                with open(os.path.join(app, "plain.lock")) as f:
+                    locks.append(f.read())
+                self.assertEqual(run().stdout, "12\n200\n")
+                with open(os.path.join(app, "plain-packages", f"127.0.0.1_{server.server_address[1]}", "lib",
+                                       "units.eng"), "a") as f:
+                    f.write("say 1.\n")
+                self.assertIn("is not the one recorded in plain.lock", run().stderr)
+            self.assertEqual(len(set(locks)), 1)
+            packages = json.loads(locks[0])["packages"]
+            self.assertEqual(sorted(packages), [url[:-len("geometry.eng")] + "geometry.eng",
+                                                url[:-len("geometry.eng")] + "units.eng"])
+        finally:
+            server.shutdown()
+
+
 BRIDGE_ERRORS = [
     'set f to the C function "strlen" taking a list of numbers and giving back a number.\n',
     'set f to the Python function "math.gcd" taking a colour and giving back a number.\n',
     'set f to the C function "a;b" taking a number and giving back a number.\n',
     'set f to the C function "labs" taking a number and giving back a number.\nsay f applied to "x".\n',
+    'use "https://example.com/../x.eng".\n',
+    'use "https://example.com/lib/missing.eng".\n',
 ]
 
 

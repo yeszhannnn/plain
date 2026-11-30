@@ -141,7 +141,7 @@ pub struct Sentence {
     pub header_colon: bool,
 }
 
-fn normalize_quotes(src: &str) -> String {
+pub fn normalize_quotes(src: &str) -> String {
     src.replace(['\u{201c}', '\u{201d}'], "\"").replace(['\u{2018}', '\u{2019}'], "'")
 }
 
@@ -149,14 +149,14 @@ fn is_apostrophe(s: &[char], i: usize) -> bool {
     i > 0 && i + 1 < s.len() && s[i - 1].is_alphanumeric() && s[i + 1].is_alphanumeric()
 }
 
-fn is_comment(line: &str) -> bool {
+pub fn is_comment(line: &str) -> bool {
     let s = line.trim().to_lowercase();
     s.starts_with("note:") || s.starts_with('#')
 }
 
 const CONTINUE_WORDS: [&str; 6] = ["and", "or", "with", "of", "to", "by"];
 
-fn continues(text: &str) -> bool {
+pub fn continues(text: &str) -> bool {
     let t = text.trim_end();
     if t.is_empty() || t.ends_with(['.', ':', '"', '\'']) {
         return false;

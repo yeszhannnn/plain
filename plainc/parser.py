@@ -1782,17 +1782,36 @@ def starts_with_word(text, *words):
     return bool(first) and first[0].lower() in words
 
 
-def load_sentences(src, file, seen, lx):
-    """All sentences of a file, with "use" lines replaced by the used file's sentences."""
+def use_target(s, lx):
+    """use "helpers.eng": the file it names, or None for another sentence."""
+    if not starts_with_word(s.text, "use"):
+        return None
+    toks = canonical(s.text, s.line, s.file, lx)
+    if len(toks) != 2 or toks[0].kind != "USE" or toks[1].kind != "STR":
+        raise EngError('Write it like: use "helpers.eng".', s.line, s.file)
+    return toks[1].value
+
+
+def load_sentences(src, file, seen, lx, main=None, url=None):
+    """All sentences of a file, with "use" lines replaced by the used file's sentences.
+    main: the program's own file (packages live next to it); url: where this file was downloaded from."""
+    from .packages import is_address, joined, open_package
+    main = main or file
     out = []
     for s in split_sentences(src, file):
-        if not starts_with_word(s.text, "use"):
+        target = use_target(s, lx)
+        if target is None:
             out.append(s)
             continue
-        toks = canonical(s.text, s.line, s.file, lx)
-        if len(toks) != 2 or toks[0].kind != "USE" or toks[1].kind != "STR":
-            raise EngError('Write it like: use "helpers.eng".', s.line, s.file)
-        path = os.path.join(os.path.dirname(file), toks[1].value) if file else toks[1].value
+        if is_address(target) or url:
+            address = target if is_address(target) else joined(url, target)
+            if address in seen:
+                continue
+            seen.add(address)
+            path, used = open_package(os.path.dirname(os.path.abspath(main)), main, address, s.line, s.file)
+            out += load_sentences(used, path, seen, lx, main, address)
+            continue
+        path = os.path.join(os.path.dirname(file), target) if file else target
         key = os.path.abspath(path)
         if key in seen:
             continue
@@ -1801,8 +1820,8 @@ def load_sentences(src, file, seen, lx):
             with open(path, encoding="utf-8") as f:
                 used = f.read()
         except OSError:
-            raise EngError(f'I can\'t find the file "{toks[1].value}".', s.line, s.file)
-        out += load_sentences(used, path, seen, lx)
+            raise EngError(f'I can\'t find the file "{target}".', s.line, s.file)
+        out += load_sentences(used, path, seen, lx, main)
     return out
 
 

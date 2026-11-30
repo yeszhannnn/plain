@@ -2,7 +2,9 @@
 
 mod core;
 mod explain;
+mod fmt;
 mod llvm;
+mod packages;
 mod parser;
 mod pyfmt;
 mod syntax;
@@ -21,7 +23,9 @@ Usage:
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
+    plain get   FILE                download the packages FILE uses by address; write plain.lock
     plain explain FILE              show how each sentence was read, with brackets
+    plain fmt   FILE [--check]      lay the program out the one standard way (the words stay)
 
 Telegram bots (programs with \"when someone sends ...\") read the token from the
 TELEGRAM_BOT_TOKEN environment variable.";
@@ -34,8 +38,12 @@ struct Program {
 
 fn compile(path: &str) -> Result<Program, EngError> {
     let src = std::fs::read_to_string(path).map_err(|_| EngError::new(format!("I can't find the file {}.", path), 0, ""))?;
+    compile_source(&src, path)
+}
+
+fn compile_source(src: &str, path: &str) -> Result<Program, EngError> {
     let mut lx = Lexicon::load();
-    let (mut prog, funcs) = parser::parse_program(&src, path, &mut lx)?;
+    let (mut prog, funcs) = parser::parse_program(src, path, &mut lx)?;
     let types = types::check(&mut prog, &funcs)?;
     Ok(Program { prog, types, file: path.to_string() })
 }
@@ -62,9 +70,14 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "check", "ir", "core", "explain"].contains(&cmd) {
+    if !["run", "build", "check", "ir", "core", "explain", "fmt", "get"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
+    }
+    if cmd == "get" {
+        let n = packages::get(path, &Lexicon::load()).unwrap_or_else(|e| report(e));
+        println!("got {} package{}; wrote plain.lock", n, if n == 1 { "" } else { "s" });
+        exit(0);
     }
     if cmd == "check" && as_json {
         let name = pyfmt::basename(path);
@@ -90,6 +103,26 @@ fn main() {
     match cmd {
         "check" => println!("{}: no problems found.", pyfmt::basename(path)),
         "core" => println!("{}", core::dump_program(&program.prog)),
+        "fmt" => {
+            let src = std::fs::read_to_string(path).unwrap_or_default();
+            let text = fmt::layout(&src, &program.prog, &program.file);
+            let same = compile_source(&text, path)
+                .map(|p| core::dump_program(&p.prog) == core::dump_program(&program.prog))
+                .unwrap_or(false);
+            if !same {
+                report(EngError::new("fmt would change what the program means, so it changed nothing. Please report this.", 0, ""));
+            }
+            let name = pyfmt::basename(path);
+            if text == src {
+                println!("{} is already formatted.", name);
+            } else if args.iter().any(|a| a == "--check") {
+                println!("{} is not formatted.", name);
+                exit(1);
+            } else {
+                std::fs::write(path, &text).unwrap_or_else(|e| report(EngError::new(e.to_string(), 0, "")));
+                println!("formatted {}", name);
+            }
+        }
         "explain" => println!("{}", explain::explain(&program.prog, &program.types, &program.file)),
         "ir" => print!("{}", llvm::emit(&program.prog, &program.types, &program.file).unwrap_or_else(|e| report(e))),
         "build" => {

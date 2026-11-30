@@ -3021,11 +3021,11 @@ fn header_frame(node: &S, single_line: bool) -> Frame {
     }
 }
 
-fn starts_with_word(text: &str, words: &[&str]) -> bool {
+pub fn starts_with_word(text: &str, words: &[&str]) -> bool {
     text.split_whitespace().next().is_some_and(|w| words.contains(&w.to_lowercase().as_str()))
 }
 
-fn dirname(path: &str) -> String {
+pub fn dirname(path: &str) -> String {
     match path.rfind('/') {
         Some(0) => "/".into(),
         Some(i) => path[..i].to_string(),
@@ -3033,7 +3033,7 @@ fn dirname(path: &str) -> String {
     }
 }
 
-fn join_path(dir: &str, name: &str) -> String {
+pub fn join_path(dir: &str, name: &str) -> String {
     if name.starts_with('/') || dir.is_empty() {
         name.to_string()
     } else if dir.ends_with('/') {
@@ -3064,27 +3064,49 @@ pub fn abspath(path: &str) -> String {
     format!("/{}", parts.join("/"))
 }
 
+/// use "helpers.eng": the file it names, or None for another sentence.
+pub fn use_target(s: &Sentence, lx: &Lexicon) -> Res<Option<String>> {
+    if !starts_with_word(&s.text, &["use"]) {
+        return Ok(None);
+    }
+    let toks = canonical(&s.text, s.line, &s.file, lx)?;
+    if toks.len() != 2 || toks[0].kind != "USE" || toks[1].kind != "STR" {
+        return Err(EngError::new("Write it like: use \"helpers.eng\".", s.line, &s.file));
+    }
+    Ok(Some(toks[1].value.clone()))
+}
+
 /// All sentences of a file, with "use" lines replaced by the used file's sentences.
-fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexicon) -> Res<Vec<Sentence>> {
+/// main: the program's own file (packages live next to it); url: where this file was downloaded from.
+fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexicon, main: &str, url: Option<&str>) -> Res<Vec<Sentence>> {
+    use crate::packages::{is_address, joined, open_package};
     let mut out = Vec::new();
     for s in split_sentences(src, file)? {
-        if !starts_with_word(&s.text, &["use"]) {
-            out.push(s);
+        let target = match use_target(&s, lx)? {
+            Some(t) => t,
+            None => {
+                out.push(s);
+                continue;
+            }
+        };
+        if is_address(&target) || url.is_some() {
+            let address = if is_address(&target) { target.clone() } else { joined(url.unwrap(), &target) };
+            if !seen.insert(address.clone()) {
+                continue;
+            }
+            let (path, used) = open_package(&dirname(&abspath(main)), main, &address, s.line, &s.file)?;
+            out.extend(load_sentences(&used, &path, seen, lx, main, Some(&address))?);
             continue;
         }
-        let toks = canonical(&s.text, s.line, &s.file, lx)?;
-        if toks.len() != 2 || toks[0].kind != "USE" || toks[1].kind != "STR" {
-            return Err(EngError::new("Write it like: use \"helpers.eng\".", s.line, &s.file));
-        }
-        let path = if file.is_empty() { toks[1].value.clone() } else { join_path(&dirname(file), &toks[1].value) };
+        let path = if file.is_empty() { target.clone() } else { join_path(&dirname(file), &target) };
         let key = abspath(&path);
         if seen.contains(&key) {
             continue;
         }
         seen.insert(key);
         let used = std::fs::read_to_string(&path)
-            .map_err(|_| EngError::new(format!("I can't find the file \"{}\".", toks[1].value), s.line, &s.file))?;
-        out.extend(load_sentences(&used, &path, seen, lx)?);
+            .map_err(|_| EngError::new(format!("I can't find the file \"{}\".", target), s.line, &s.file))?;
+        out.extend(load_sentences(&used, &path, seen, lx, main, None)?);
     }
     Ok(out)
 }
@@ -3094,7 +3116,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
     if !file.is_empty() {
         seen.insert(abspath(file));
     }
-    let sentences = load_sentences(src, file, &mut seen, lx)?;
+    let sentences = load_sentences(src, file, &mut seen, lx, file, None)?;
     let mut decls: Vec<KindInfo> = Vec::new();
     for s in &sentences {
         if is_kind_decl(&s.text) {

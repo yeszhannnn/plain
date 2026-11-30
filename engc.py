@@ -7,7 +7,9 @@ Usage:
     engc.py ir    FILE                print the LLVM IR       (alias: --emit-llvm)
     engc.py core  FILE                print the Core IR       (alias: --dump-core)
     engc.py explain FILE              show how each sentence was read, with brackets
+    engc.py fmt   FILE [--check]      lay the program out the one standard way (the words stay)
     engc.py check FILE [--json]       only check the program
+    engc.py get   FILE                download the packages FILE uses by address; write plain.lock
     engc.py mcp                       serve the tools to AI agents (Model Context Protocol, stdio)
     engc.py lsp                       serve editors (Language Server Protocol, stdio)
 
@@ -64,6 +66,16 @@ def build(program, output):
 ALIASES = {"--emit-llvm": "ir", "--dump-core": "core"}
 
 
+def format_program(src, program):
+    """The program laid out the standard way; its Core IR must stay the same."""
+    from plainc.fmt import layout
+    from plainc.syntax import HERE as LEXICON_DIR
+    text = layout(src, program.prog, program.file, os.path.join(LEXICON_DIR, "lexicon.json"))
+    if dump_program(compile_source(text, program.file).prog) != dump_program(program.prog):
+        raise EngError("fmt would change what the program means, so it changed nothing. Please report this.")
+    return text
+
+
 def check_report(path, error=None):
     """The result of checking, as one line of JSON (compiler-rs prints the same)."""
     import json
@@ -89,6 +101,19 @@ def main(argv):
         print(__doc__.strip())
         return 2
     cmd, path = ALIASES.get(argv[0], argv[0]), argv[1]
+    if cmd == "get":
+        from plainc import packages
+        from plainc.syntax import Lexicon
+        try:
+            n = packages.get(path, packages.download, Lexicon())
+        except EngError as e:
+            print(e.report(os.path.basename(path)), file=sys.stderr)
+            return 1
+        except FileNotFoundError:
+            print(f"I can't find the file {path}.", file=sys.stderr)
+            return 1
+        print(f"got {n} package{'' if n == 1 else 's'}; wrote plain.lock")
+        return 0
     if cmd == "check" and as_json:
         try:
             compile_file(path)
@@ -105,6 +130,19 @@ def main(argv):
             run(program, argv[2:])
         elif cmd == "core":
             print(dump_program(program.prog))
+        elif cmd == "fmt":
+            with open(path, encoding="utf-8") as f:
+                src = f.read()
+            text = format_program(src, program)
+            if text == src:
+                print(f"{os.path.basename(path)} is already formatted.")
+            elif "--check" in argv:
+                print(f"{os.path.basename(path)} is not formatted.")
+                return 1
+            else:
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                print(f"formatted {os.path.basename(path)}")
         elif cmd == "check":
             print(f"{os.path.basename(path)}: no problems found.")
         elif cmd == "explain":
