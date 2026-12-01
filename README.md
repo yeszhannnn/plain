@@ -85,6 +85,14 @@ The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes
 
 ## Install
 
+```bash
+curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh
+```
+
+The installer takes the newest release for Linux or macOS (x86_64 or arm64), checks its SHA-256, puts `plain` in
+`~/.local/bin` and says what else building programs needs. Releases are built by
+`.github/workflows/release.yml` when a version tag is pushed. Or build it from the source:
+
 | For | You need |
 |---|---|
 | the `plain` compiler | Rust 1.75+ (`cargo`) |
@@ -100,6 +108,7 @@ curl https://sh.rustup.rs -sSf | sh
 # macOS
 xcode-select --install
 brew install bdw-gc rust
+export CPATH="$(brew --prefix)/include" LIBRARY_PATH="$(brew --prefix)/lib"   # so clang finds the GC
 ```
 
 ```bash
@@ -108,7 +117,8 @@ cd plain
 cargo install --path compiler-rs        # puts plain in ~/.cargo/bin
 ```
 
-On Windows use WSL.
+On Windows use WSL. Programs can be built for Windows from Linux (`--target windows`); CI runs the examples built
+this way on Windows and compares what they print.
 
 ## Quick start
 
@@ -183,7 +193,7 @@ numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](be
 | `examples/wordcount.eng`, `todo.eng`, `quiz.eng` | files, arguments, questions and answers |
 | `examples/modules/main.eng` | `use` |
 
-## Tests
+## Tests and CI
 
 ```bash
 python3 -m unittest discover tests
@@ -194,6 +204,9 @@ the output is compared with the recorded one. Other tests check that both compil
 program and every error, that AGENTS.md is correct, that `fmt` restores the layout of every example,
 and that the vocabulary of the 2026 edition has not changed. HTTP, sites and packages are tested
 against local servers, so no internet is needed. The tests need clang, libgc, libcurl, SQLite and cargo.
+
+`.github/workflows/ci.yml` runs the tests on Linux (with WebAssembly and Windows builds), builds and runs every
+example on macOS, and runs the examples built for Windows on Windows itself.
 
 ## Contributing and license
 

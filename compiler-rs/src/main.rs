@@ -20,6 +20,7 @@ use crate::syntax::{EngError, Lexicon};
 const USAGE: &str = "plain: compiler for Plain, a programming language written as plain English.
 
 Usage:
+    plain --version                 the version and the edition of the vocabulary
     plain run   FILE [ARGS...]      build the program and run it right away
     plain build FILE [-o OUT] [--target wasm|windows]
                                     compile to a native executable (LLVM + clang), or to WebAssembly
@@ -58,6 +59,11 @@ fn main() {
     let all: Vec<String> = std::env::args().skip(1).collect();
     let as_json = all.iter().any(|a| a == "--json");
     let args: Vec<String> = all.into_iter().filter(|a| a != "--json").collect();
+    if args.first().is_some_and(|a| a == "--version" || a == "version") {
+        let lexicon: serde_json::Value = serde_json::from_str(syntax::LEXICON_JSON).unwrap_or_default();
+        println!("plain {} (edition {})", env!("CARGO_PKG_VERSION"), lexicon["edition"].as_str().unwrap_or("?"));
+        exit(0);
+    }
     if args.len() < 2 {
         println!("{}", USAGE);
         exit(2);
