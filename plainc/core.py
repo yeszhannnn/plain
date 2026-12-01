@@ -272,6 +272,19 @@ class Parallel:
                 (f", where {self.keep}" if self.keep is not None else "") + ")")
 
 @dataclass(eq=False)
+class Background:
+    """E, in the background: worked out in its own thread while the program goes on.
+    work is a function value of no values; what it uses from outside is copied when it starts."""
+    work: object
+    def __str__(self): return f"Background({self.work})"
+
+@dataclass(eq=False)
+class Await:
+    """the result of job: waits for background work to finish and gives its value."""
+    job: object
+    def __str__(self): return f"Await({self.job})"
+
+@dataclass(eq=False)
 class Msg:
     def __str__(self): return "Message"
 
@@ -712,6 +725,11 @@ def english(e, top=True):
         if e.keep is not None:
             base += f" where {english(e.keep.body)}"
         return base + " at the same time"
+    if isinstance(e, Background):
+        s = f"{english(e.work.body)}, in the background"
+        return s if top else f"({s})"
+    if isinstance(e, Await):
+        return f"the result of {english(e.job, False)}"
     if isinstance(e, Lambda):
         s = f"a function that turns {' and '.join(e.params)} into {english(e.body)}"
         return s if top else f"({s})"
@@ -759,6 +777,10 @@ def children(e):
         return [e.fn] + list(e.args)
     if isinstance(e, Parallel):
         return [e.items] + [x for x in (e.value, e.keep) if x is not None]
+    if isinstance(e, Background):
+        return [e.work]
+    if isinstance(e, Await):
+        return [e.job]
     return []
 
 

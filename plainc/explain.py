@@ -3,7 +3,7 @@
 Brackets show what goes with what: "say (price times 3) and then ((price times 0.15) rounded)".
 compiler-rs/src/explain.rs prints exactly the same."""
 
-from .core import (AddTo, Ask, Assign, Break, Builtin, CallStmt, Continue, DeleteFile, Eval, Exit, Fail, ForEach,
+from .core import (AddTo, Ask, Assign, Await, Break, Builtin, CallStmt, Continue, DeleteFile, Eval, Exit, Fail, ForEach,
                    ForRange, FuncDef, Handler, If, Persist, Print, RemoveAt, RemoveKey, RemoveValue, Repeat, Reply,
                    Return, Reverse, Sort, Text, Truth, Try, While, WriteFile, english)
 import os
@@ -67,6 +67,8 @@ def describe(s):
     if isinstance(s, Sort):
         by = f" by {english(s.key)} for every {english(s.var)}" if s.key is not None else ""
         return f"sort {english(s.items)}{by}{' from largest to smallest' if s.descending else ''}.", []
+    if isinstance(s, Eval) and isinstance(s.expr, Await):
+        return f"wait for {english(s.expr.job)}.", []
     if isinstance(s, Eval):
         run = "run " if isinstance(s.expr, Builtin) and s.expr.name == "db_query" else ""
         return f"{run}{english(s.expr)}.", []

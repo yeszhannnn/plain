@@ -113,6 +113,8 @@ def fmt(v, t, depth=0):
         return "true" if v else "false"
     if name == "Function":
         return "function"
+    if name == "Job":
+        return "background work"
     if name == "Float":
         return fmt_float(float(v))
     if name == "Int":
@@ -150,7 +152,7 @@ def to_data(v, t):
         return {str(k): to_data(x, t.args[1]) for k, x in v.items()}
     if name == "Float":
         return float(v)
-    if name == "Function":
+    if name in ("Function", "Job"):
         return None
     if name.startswith("Money:"):
         return v / 10 ** CURRENCY[name[6:]]["digits"]
@@ -210,7 +212,7 @@ def from_data(v, t):
                 k = int(m.group(1))
             out[k] = from_data(x, t.args[1])
         return out
-    if name == "Function":
+    if name in ("Function", "Job"):
         return None
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
     if name.startswith("Money:"):

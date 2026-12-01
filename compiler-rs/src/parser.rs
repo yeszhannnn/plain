@@ -1316,6 +1316,10 @@ impl<'a> Parser<'a> {
             for (p, j) in self.tight(toks, i + 1)? {
                 res.push((builtin("file_text", vec![p]), j));
             }
+        } else if t.value == "result" && !known && !self.tables.contains(&t.value) && is_word(nxt, &["of"]) && self.funcs.prefix(t).is_empty() {
+            for (x, j) in self.tight(toks, i + 2)? {
+                res.push((ex(Ex::Await(x)), j));
+            }
         }
         if known {
             return Ok(res);
@@ -1477,6 +1481,26 @@ impl<'a> Parser<'a> {
         self.last_var = saved;
         let cands = ustr(got?);
         Ok(cands.into_iter().map(|e| Self::lambda_of(&frame, vec![tok.value.clone()], e)).collect())
+    }
+
+    /// E, in the background: a function value of no values that a thread works out.
+    fn background_values(&mut self, toks: &[Tok]) -> Res<Vec<E>> {
+        let n0 = self.file_ids.len();
+        let fid = *self.file_ids.entry(self.file.clone()).or_insert(n0);
+        let name = format!("fn.{}.{}.{}", fid, self.line, toks[toks.len() - 1].pos);
+        let body = strip_commas(&toks[..toks.len() - 1]);
+        if body.is_empty() {
+            return Ok(vec![]);
+        }
+        let copy: Rc<Vec<Tok>> = Rc::new(body.to_vec());
+        self.keep.push(copy.clone());
+        self.frames.borrow_mut().push(FnFrame { name, names: IndexMap::new(), caps: IndexMap::new() });
+        let saved = self.last_var.clone();
+        let got = self.value_cands(&copy);
+        let frame = self.frames.borrow_mut().pop().unwrap();
+        self.last_var = saved;
+        let cands = ustr(got?);
+        Ok(cands.into_iter().map(|e| ex(Ex::Background(Self::lambda_of(&frame, vec![], e)))).collect())
     }
 
     /// A value, or several glued with "and then".
@@ -2071,6 +2095,9 @@ impl<'a> Parser<'a> {
         if toks.last().is_some_and(|t| t.kind == "PARALLEL") {
             return self.parallel_values(toks);
         }
+        if toks.last().is_some_and(|t| t.kind == "BACKGROUND") {
+            return self.background_values(toks);
+        }
         let mut res = Vec::new();
         let n = toks.len();
         let wheres = top_positions(toks, &["WHERE"]);
@@ -2584,6 +2611,10 @@ impl<'a> Parser<'a> {
             return Ok(self.at(St::Eval(post)));
         }
         if k == "WAIT" {
+            if n >= 3 && toks[1].is_word(&["for"]) {
+                let job = self.one_expr(&toks[2..], "the background work to wait for")?;
+                return Ok(self.at(St::Eval(ex(Ex::Await(job)))));
+            }
             if n >= 3 && toks[n - 1].is_word(&["second", "seconds", "millisecond", "milliseconds"]) {
                 let ms = if toks[n - 1].value.starts_with("milli") { 1 } else { 1000 };
                 let amount = self.one_expr(&toks[1..n - 1], "how long to wait")?;

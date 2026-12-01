@@ -112,6 +112,11 @@ pub enum Ex {
     /// the C function "cbrt" from "m" taking a decimal and giving back a decimal: a function value that calls
     /// into a C library, or (lang "Python") into a Python function, with values passed as JSON.
     Foreign { name: String, lang: String, symbol: String, library: String, params: Vec<Spec>, ret: Spec },
+    /// E, in the background: worked out in its own thread while the program goes on (work: a function value of
+    /// no values; what it uses from outside is copied when it starts).
+    Background(E),
+    /// the result of job: waits for background work to finish and gives its value.
+    Await(E),
     Msg,
     Name,
     MsgNum,
@@ -240,6 +245,8 @@ impl fmt::Display for Expr {
                 params.iter().map(spec_words).collect::<Vec<_>>().join(", "),
                 spec_words(ret)
             ),
+            Ex::Background(w) => format!("Background({})", w),
+            Ex::Await(j) => format!("Await({})", j),
             Ex::Msg => "Message".into(),
             Ex::Name => "SenderName".into(),
             Ex::MsgNum => "MessageNumber".into(),
@@ -716,6 +723,11 @@ pub fn english(e: &Expr, top: bool) -> String {
             }
             base + " at the same time"
         }
+        Ex::Background(w) => match &w.k {
+            Ex::Lambda { body, .. } => wrap(format!("{}, in the background", english(body, true))),
+            _ => String::new(),
+        },
+        Ex::Await(j) => format!("the result of {}", english(j, false)),
         Ex::Lambda { params, body, .. } => wrap(format!("a function that turns {} into {}", params.join(" and "), english(body, true))),
         Ex::Apply { func, args: xs } => wrap(format!(
             "{} applied to {}",
@@ -813,6 +825,8 @@ fn ce(e: &E, old: &str, new: &str) -> E {
             params: params.clone(),
             ret: ret.clone(),
         },
+        Ex::Background(w) => Ex::Background(c(w)),
+        Ex::Await(j) => Ex::Await(c(j)),
         Ex::Msg => Ex::Msg,
         Ex::Name => Ex::Name,
         Ex::MsgNum => Ex::MsgNum,
@@ -892,6 +906,7 @@ pub fn children(e: &E) -> Vec<E> {
         Ex::Cmp { left, right, .. } => vec![left.clone(), right.clone()],
         Ex::Logic(_, xs) | Ex::OneOf(xs) | Ex::Concat(xs) | Ex::ListLit(xs) | Ex::Builtin(_, xs) => xs.clone(),
         Ex::RandomItem(x) | Ex::FromJson(x, _, _) | Ex::IsKind(x, _) | Ex::ToMoney { expr: x, .. } => vec![x.clone()],
+        Ex::Background(x) | Ex::Await(x) => vec![x.clone()],
         Ex::Index { container, index, .. } => {
             let mut v = vec![container.clone()];
             v.extend(index.clone());

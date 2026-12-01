@@ -244,6 +244,21 @@ Each item is worked out in its own thread; results keep their order. The compile
 changes nothing outside itself (no printing, no changing shared names), so the result is always
 the same as one at a time.
 
+## Work in the background
+
+```plain
+set numbers to 1, 2 and 3.
+set job to the sum of numbers, in the background.
+add 10 to numbers.
+say "the program goes on".
+say the result of job.
+```
+
+`X, in the background` starts working out `X` in its own thread and gives background work at once;
+`the result of job` waits and gives the value (`wait for job` only waits). What the work uses from
+outside is copied when it starts, so the example says `6`. Like work at the same time, it may only
+work out values, and functions it calls may not read shared names: pass in what it needs.
+
 ## Files, JSON, the network
 
 ```plain

@@ -67,6 +67,11 @@ fn map_t(k: Ty, v: Ty) -> Ty {
     mk("Map", vec![k, v])
 }
 /// A function value: what it gives back, then the values it takes.
+/// Background work that gives result.
+fn job_t(result: Ty) -> Ty {
+    mk("Job", vec![result])
+}
+
 fn fn_t(ret: Ty, params: Vec<Ty>) -> Ty {
     let mut args = vec![ret];
     args.extend(params);
@@ -465,6 +470,7 @@ impl Checker {
                     format!("an amount in {} that still has to be rounded", name)
                 }
             }
+            "Job" => if plural { "background jobs".into() } else { "background work".into() },
             "Function" => {
                 let n = c.args.len() - 1;
                 if plural {
@@ -1081,6 +1087,29 @@ impl Checker {
                 }
                 self.parallel.push((e.clone(), self.line, self.file.clone()));
                 Ok(list_t(out))
+            }
+            Ex::Background(work) => {
+                let ft = self.expr(work)?;
+                let ret = self.prune(&ft).arg(0).clone();
+                self.parallel.push((e.clone(), self.line, self.file.clone()));
+                Ok(job_t(ret))
+            }
+            Ex::Await(job) => {
+                let res = self.new();
+                let jt = self.expr(job)?;
+                let (job2, jt2) = (job.clone(), jt.clone());
+                self.eq(
+                    &jt,
+                    &job_t(res.clone()),
+                    Rc::new(move |c| {
+                        format!(
+                            "\"{}\" is {}, not background work. Start the work with: set job to ..., in the background.",
+                            en(&job2),
+                            c.words(&jt2, false)
+                        )
+                    }),
+                )?;
+                Ok(res)
             }
             Ex::Apply { func, args } => {
                 let f = self.expr(func)?;
@@ -2378,6 +2407,7 @@ fn check_parallel(c: &Checker, prog: &[S]) -> Res<()> {
     struct P<'a> {
         prog: &'a [S],
         pure: HashMap<String, String>, // function name -> what it does that is seen outside, or ""
+        background: bool,              // work in the background also may not read shared names
     }
     fn root_var(x: &E) -> Option<VarRef> {
         let mut x = x.clone();
@@ -2439,7 +2469,23 @@ fn check_parallel(c: &Checker, prog: &[S]) -> Res<()> {
             }
             self.pure.insert(sig.name.clone(), String::new()); // a function that calls itself is judged by the rest
             let mut why = String::new();
-            for st in walk(&sig.body.borrow()) {
+            if self.background {
+                'found: for st in walk(&sig.body.borrow()) {
+                    for top in stmt_exprs(&st) {
+                        let mut all = Vec::new();
+                        walk_expr(&top, &mut all);
+                        for x in all {
+                            if let Ex::Var(v) = &x.k {
+                                if v.scope == "global" || v.scope == "user" {
+                                    why = format!("read the shared name \"{}\"", if v.display.is_empty() { &v.name } else { &v.display });
+                                    break 'found;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            for st in if why.is_empty() { walk(&sig.body.borrow()) } else { vec![] } {
                 why = match &st.k {
                     St::Print(_) => "say something".into(),
                     St::Reply { .. } => "reply".into(),
@@ -2476,7 +2522,7 @@ fn check_parallel(c: &Checker, prog: &[S]) -> Res<()> {
             why
         }
     }
-    let mut p = P { prog, pure: HashMap::new() };
+    let mut p = P { prog, pure: HashMap::new(), background: false };
     for (e, line, file) in &c.parallel {
         if let Ex::Parallel { value, keep, .. } = &e.k {
             for lam in [value, keep].into_iter().flatten() {
@@ -2492,6 +2538,25 @@ fn check_parallel(c: &Checker, prog: &[S]) -> Res<()> {
                             file,
                         ));
                     }
+                }
+            }
+        }
+    }
+    p.background = true;
+    p.pure.clear();
+    for (e, line, file) in &c.parallel {
+        if let Ex::Background(work) = &e.k {
+            if let Ex::Lambda { body, .. } = &work.k {
+                let why = p.in_expr(body);
+                if !why.is_empty() {
+                    return Err(EngError::new(
+                        format!(
+                            "Work in the background may only work out values from what it is given, but here it would {}. Pass what it needs into it, and do the rest after \"the result of\".",
+                            why
+                        ),
+                        *line,
+                        file,
+                    ));
                 }
             }
         }
@@ -2563,6 +2628,7 @@ impl Types {
             "Text" => "s".into(),
             "Bool" => "b".into(),
             "Function" => "F".into(),
+            "Job" => "J".into(),
             n if n.starts_with("Money:") => {
                 let (name, digits) = &self.c.currencies[&n[6..]];
                 format!("C{}{}.", digits, name)

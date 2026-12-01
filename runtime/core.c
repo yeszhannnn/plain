@@ -235,6 +235,9 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
     case 'F':
         buf_puts(b, "function");
         return d + 1;
+    case 'J':
+        buf_puts(b, "background work");
+        return d + 1;
     case 'C':
         pl_money_text(b, v, d);
         return pl_skip_desc(d);
@@ -703,6 +706,135 @@ List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, co
     for (int64_t i = 0; i < j->n; i++)
         if (j->keep[i]) pl_list_add(out, j->vals[i]);
     return out;
+}
+
+/* ── "E, in the background": work in its own thread while the program goes on ── */
+
+typedef int64_t (*JobFn)(void *env);
+
+typedef struct {
+    JobFn fn;
+    void *env;
+    pthread_t thread;
+    int started, joined, failed;
+    int64_t value;
+    char *err;
+    const char *err_kind, *err_file, *file;
+    int err_line, line;
+    unsigned long long seed;
+    pthread_mutex_t mu;
+} BgJob;
+
+static void *job_worker(void *arg) {
+    BgJob *j = arg;
+    cat_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
+    error_cell = GC_MALLOC_UNCOLLECTABLE(sizeof(char *));
+    *error_cell = "";
+    rng_state = j->seed ^ (unsigned long long)(uintptr_t)cat_buf;
+    pl_line = j->line;
+    pl_file = j->file;
+    Trap t;
+    t.prev = NULL;
+    traps = &t;
+    if (setjmp(t.jb) == 0) {
+        j->value = j->fn(j->env);
+    } else {
+        j->failed = 1;
+        j->err = last_error;
+        j->err_kind = error_kind;
+        j->err_line = pl_line;
+        j->err_file = pl_file;
+    }
+    traps = NULL;
+    GC_FREE(cat_buf);
+    GC_FREE(error_cell);
+    cat_buf = NULL;
+    error_cell = NULL;
+    return NULL;
+}
+
+void *pl_job_start(JobFn fn, void *env) {
+    BgJob *j = GC_MALLOC_UNCOLLECTABLE(sizeof *j);   /* the thread holds it until the program waits */
+    j->fn = fn;
+    j->env = env;
+    j->line = pl_line;
+    j->file = pl_file;
+    j->seed = rng_state ^ 0xD1B54A32D192ED03ULL;
+    pthread_mutex_init(&j->mu, NULL);
+    j->started = pthread_create(&j->thread, NULL, job_worker, j) == 0;
+    if (!j->started) job_worker(j);                  /* no thread to be had: do the work now */
+    return j;
+}
+
+int64_t pl_job_wait(void *job, const char *what) {
+    BgJob *j = job;
+    if (!j) pl_fail_kind("function", "\"%s\" holds no background work yet.", what);
+    pthread_mutex_lock(&j->mu);
+    if (j->started && !j->joined) {
+        pthread_join(j->thread, NULL);
+        j->joined = 1;
+    }
+    pthread_mutex_unlock(&j->mu);
+    if (j->failed) {
+        pl_line = j->err_line;
+        pl_file = j->err_file;
+        pl_fail_kind(j->err_kind, "%s", j->err);
+    }
+    return j->value;
+}
+
+/* A copy of a value that shares nothing that can change: lists, tables, things and texts are copied all
+ * the way down (a thing met again is the same copy again, so rings of things stay rings). */
+typedef struct {
+    int64_t *from, *to;
+    int64_t n, cap;
+} Seen;
+
+static int64_t deep(int64_t v, const char *d, Seen *seen) {
+    switch (*d) {
+    case 's': return (int64_t)(intptr_t)pl_strdup((const char *)(intptr_t)v);
+    case 'L': {
+        List *l = (List *)(intptr_t)v, *c = pl_list_of(d + 1);
+        for (int64_t i = 0; l && i < l->len; i++) pl_list_add(c, deep(l->items[i], d + 1, seen));
+        return (int64_t)(intptr_t)c;
+    }
+    case 'M': {
+        Map *m = (Map *)(intptr_t)v;
+        Map *c = pl_map_new(d[1] == 's');
+        const char *vd = pl_skip_desc(d + 1);
+        List *keys = pl_map_keys(m);
+        for (int64_t i = 0; i < keys->len; i++) {
+            int64_t k = keys->items[i];
+            pl_map_set(c, d[1] == 's' ? deep(k, "s", seen) : k, deep(pl_map_value_at(m, k), vd, seen));
+        }
+        return (int64_t)(intptr_t)c;
+    }
+    case 'K': {
+        int64_t *o = (int64_t *)(intptr_t)v;
+        if (!o) return 0;
+        for (int64_t i = 0; i < seen->n; i++)
+            if (seen->from[i] == v) return seen->to[i];
+        const Kind *k = &kinds[o[0]];
+        int64_t *c = pl_alloc((k->nfields + 1) * sizeof(int64_t));
+        c[0] = o[0];
+        if (seen->n == seen->cap) {
+            seen->cap = seen->cap ? seen->cap * 2 : 16;
+            int64_t *f = GC_MALLOC(seen->cap * sizeof(int64_t)), *t = GC_MALLOC(seen->cap * sizeof(int64_t));
+            if (seen->n) memcpy(f, seen->from, seen->n * sizeof(int64_t)), memcpy(t, seen->to, seen->n * sizeof(int64_t));
+            seen->from = f, seen->to = t;
+        }
+        seen->from[seen->n] = v;
+        seen->to[seen->n++] = (int64_t)(intptr_t)c;
+        for (int i = 0; i < k->nfields; i++) c[i + 1] = deep(o[i + 1], k->descs[i], seen);
+        return (int64_t)(intptr_t)c;
+    }
+    default: return v;   /* numbers, yes/no, money, functions: nothing in them can change */
+    }
+}
+
+int64_t pl_deep_copy(int64_t v, const char *desc) {
+    Seen seen = {0};
+    return deep(v, desc, &seen);
 }
 
 /* ── money: whole cents in a slot; money that still has to be rounded is an exact fraction of cents ── */

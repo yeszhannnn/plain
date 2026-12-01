@@ -15,7 +15,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
-                   ToMoney, Foreign)
+                   ToMoney, Foreign, Background, Await)
 from .errors import AmbiguityError, EngError
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
@@ -797,6 +797,9 @@ class Parser:
             res += [(Index(c, idx), m) for c, m in self.tight(toks, i + 3)]
         elif t.value == "file" and nxt is not None:
             res += [(Builtin("file_text", [p]), j) for p, j in self.tight(toks, i + 1)]
+        elif t.value == "result" and not known and t.value not in self.tables and is_word(nxt, "of") and \
+                not self.funcs.prefix(t):
+            res += [(Await(x), j) for x, j in self.tight(toks, i + 2)]
         if known:
             return res
         if "." in t.value:
@@ -892,6 +895,23 @@ class Parser:
                 keeps = self.in_frame(name + ".k", body[p + 1], body[end + 1:], self.conds) if end < n else [None]
                 res += [Parallel(it, v, k) for it in items for v in values for k in keeps]
         return res
+
+    def background_values(self, toks):
+        """E, in the background: a function value of no values that a thread works out."""
+        fid = self.file_ids.setdefault(self.file, len(self.file_ids))
+        name = f"fn.{fid}.{self.line}.{toks[-1].pos}"
+        body = strip_commas(toks[:-1])
+        if not body:
+            return []
+        frame = {"name": name, "names": {}, "caps": {}}
+        saved = self.last_var
+        self.frames.append(frame)
+        try:
+            cands = unique(self.value_cands(list(body)))
+        finally:
+            self.frames.pop()
+            self.last_var = saved
+        return [Background(self.lambda_of(frame, [], e)) for e in cands]
 
     def glued_full(self, toks):
         """A value, or several glued with "and then"."""
@@ -1269,6 +1289,8 @@ class Parser:
         X in L with the largest K."""
         if toks and toks[-1].kind == "PARALLEL":
             return self.parallel_values(toks)
+        if toks and toks[-1].kind == "BACKGROUND":
+            return self.background_values(toks)
         res = []
         n = len(toks)
         where = [p for p in top_positions(toks, ("WHERE",))]
@@ -1562,6 +1584,8 @@ class Parser:
                 return self.at(Assign(self.define(toks[-1]), post))
             return self.at(Eval(post))
         if k == "WAIT":
+            if n >= 3 and is_word(toks[1], "for"):
+                return self.at(Eval(Await(self.one_expr(toks[2:], "the background work to wait for"))))
             if n >= 3 and is_word(toks[-1], "second", "seconds", "millisecond", "milliseconds"):
                 ms = 1 if toks[-1].value.startswith("milli") else 1000
                 return self.at(Eval(Builtin("wait", [self.one_expr(toks[1:-1], "how long to wait"), Num(ms)])))

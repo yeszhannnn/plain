@@ -278,7 +278,7 @@ impl<'a> Gen<'a> {
             "Text" => self.string(""),
             n if n.starts_with("Kind:") => "null".into(),
             n if n.starts_with("Money:") => "0".into(),
-            "Function" => "null".into(),
+            "Function" | "Job" => "null".into(),
             "List" => {
                 let d = self.desc(t.arg(0));
                 self.call("ptr", "pl_list_of", &format!("ptr {}", d))
@@ -498,6 +498,34 @@ impl<'a> Gen<'a> {
                 env
             }
             Ex::Apply { .. } => self.apply(e)?,
+            Ex::Background(work) => {
+                let (name, captures) = match &work.k {
+                    Ex::Lambda { name, captures, .. } => (name.clone(), captures.clone()),
+                    _ => unreachable!(),
+                };
+                let env = self.call("ptr", "pl_alloc", &format!("i64 {}", 8 * (captures.len() + 1)));
+                self.emit(format!("store ptr @plain.{}, ptr {}", san(&name), env));
+                for (k, (_, outer)) in captures.iter().enumerate() {
+                    let ot = self.ty(outer);
+                    let v = self.expr(outer)?;
+                    let mut v = self.to_slot(v, &ot);
+                    if ["List", "Map", "Text"].contains(&ot.name()) || ot.name().starts_with("Kind:") {
+                        let d = self.desc(&ot);
+                        v = self.call("i64", "pl_deep_copy", &format!("i64 {}, ptr {}", v, d)); // the program goes on
+                    }
+                    let p = self.t();
+                    self.emit(format!("{} = getelementptr inbounds i64, ptr {}, i64 {}", p, env, k + 1));
+                    self.emit(format!("store i64 {}, ptr {}", v, p));
+                }
+                self.call("ptr", "pl_job_start", &format!("ptr @plain.{}.job, ptr {}", san(&name), env))
+            }
+            Ex::Await(job) => {
+                let j = self.expr(job)?;
+                let what = self.string(&en(job));
+                let slot = self.call("i64", "pl_job_wait", &format!("ptr {}, ptr {}", j, what));
+                let t = self.ty(e);
+                self.from_slot(slot, &t)
+            }
             Ex::Foreign { name, .. } => {
                 let env = self.call("ptr", "pl_alloc", "i64 8");
                 self.emit(format!("store ptr @plain.{}, ptr {}", san(name), env));
@@ -752,7 +780,7 @@ impl<'a> Gen<'a> {
             self.emit(format!("{} = icmp {} i32 {}, 0", r, pred, c));
             return Ok(r);
         }
-        if lt.name().starts_with("Kind:") || lt.name() == "Function" {
+        if lt.name().starts_with("Kind:") || lt.name() == "Function" || lt.name() == "Job" {
             self.emit(format!("{} = icmp {} ptr {}, {}", r, pred, a, b));
             return Ok(r);
         }
@@ -1757,6 +1785,21 @@ impl<'a> Gen<'a> {
         self.f.text()
     }
 
+    /// Background work, as the runtime calls it from its thread: the result as a slot.
+    fn job_function(&mut self, lam: &E) -> String {
+        let name = match &lam.k {
+            Ex::Lambda { name, .. } => san(name),
+            _ => unreachable!(),
+        };
+        let ret = self.ty(lam).arg(0).clone();
+        self.f = Fn::new(format!("define internal i64 @plain.{}.job(ptr %env)", name));
+        let r = self.t();
+        self.emit(format!("{} = call {} @plain.{}(ptr %env)", r, llt(&ret), name));
+        let out = self.to_slot(r, &ret);
+        self.term(format!("ret i64 {}", out));
+        self.f.text()
+    }
+
     /// The work for one item, as the runtime calls it from a thread: the item and the result as slots.
     fn slot_function(&mut self, lam: &E) -> String {
         let name = match &lam.k {
@@ -1948,6 +1991,9 @@ impl<'a> Gen<'a> {
         for lam in parallel_lambdas(&self.prog.clone()) {
             fns.push(self.slot_function(&lam));
         }
+        for lam in background_lambdas(&self.prog.clone()) {
+            fns.push(self.job_function(&lam));
+        }
         for node in foreign_in(&self.prog.clone()) {
             fns.push(self.foreign_function(&node));
         }
@@ -2006,6 +2052,28 @@ fn parallel_lambdas(prog: &[S]) -> Vec<E> {
                             if seen.insert(name.clone()) {
                                 out.push(l.clone());
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The function values of background work, in a fixed order.
+fn background_lambdas(prog: &[S]) -> Vec<E> {
+    let mut out: Vec<E> = Vec::new();
+    let mut seen = HashSet::new();
+    for s in walk(prog) {
+        for top in stmt_exprs(&s) {
+            let mut all = Vec::new();
+            walk_expr(&top, &mut all);
+            for e in all {
+                if let Ex::Background(work) = &e.k {
+                    if let Ex::Lambda { name, .. } = &work.k {
+                        if seen.insert(name.clone()) {
+                            out.push(work.clone());
                         }
                     }
                 }

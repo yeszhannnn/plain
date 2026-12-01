@@ -15,7 +15,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Msg, MsgNum, Name, Num, OneOf, Persist, Print, Random, RandomItem, RemoveAt, RemoveKey,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
-                   Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase)
+                   Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
+                   Await)
 from .errors import EngError
 from .types import prune
 from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, join_parts, json_text, lines_of, lower,
@@ -66,6 +67,16 @@ class FnVal:
     def __init__(self, lam, env):
         self.lam = lam
         self.env = env
+
+
+class JobVal:
+    """Background work. The interpreter works it out at once: it can't see or change anything the
+    program does meanwhile, so the result is the same as in a thread. An error waits for "the result of"."""
+    __slots__ = ("value", "error")
+
+    def __init__(self, value, error):
+        self.value = value
+        self.error = error
 
 
 class ForeignVal:
@@ -338,6 +349,21 @@ class Interpreter:
             return ForeignVal(e)
         if isinstance(e, Parallel):
             return self.parallel(e)
+        if isinstance(e, Background):
+            fv, here = self.ev(e.work), (self.line, self.file)
+            try:
+                return JobVal(self.call_value(fv, []), None)
+            except EngError as err:
+                return JobVal(None, err)
+            finally:
+                self.line, self.file = here
+        if isinstance(e, Await):
+            job = self.ev(e.job)
+            if job is None:
+                self.fail_as("function", f'"{english(e.job)}" holds no background work yet.')
+            if job.error is not None:
+                raise job.error
+            return job.value
         if isinstance(e, ToMoney):
             v = self.ev(e.expr)
             if e.source == "int":

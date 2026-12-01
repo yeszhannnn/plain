@@ -965,6 +965,21 @@ class Packages(unittest.TestCase):
             server.shutdown()
 
 
+class InTheBackground(unittest.TestCase):
+    def test_uncaught_error_comes_out_where_the_program_waits(self):
+        text = ("set numbers to 1 and 2.\nset job to item 5 of numbers, in the background.\nsay \"waiting\".\n"
+                "say the result of job.\n")
+        expected = ("waiting\n", "prog.eng, line 2:\nThere is no item 5: the list has 2 items.\n", 1)
+        self.assertEqual(interpreted(text), expected)
+        self.assertEqual(native(text), expected)
+
+    def test_waiting_twice_and_nothing_to_wait_for(self):
+        text = ("a task has a job (a number).\nset j to 6 times 7, in the background.\nwait for j.\n"
+                "say the result of j and then the result of j.\n")
+        self.assertEqual(run_text(text), "42 42\n")
+        self.assertEqual(native(text)[0], "42 42\n")
+
+
 class Editions(unittest.TestCase):
     """Within an edition the meaning of words never changes: phrases may be added, never changed or removed."""
 
@@ -993,6 +1008,11 @@ BRIDGE_ERRORS = [
     'set f to the C function "a;b" taking a number and giving back a number.\n',
     'set f to the C function "labs" taking a number and giving back a number.\nsay f applied to "x".\n',
     'use "https://example.com/../x.eng".\n',
+    'set seen to 0.\nto find the marked of a number, give back number plus seen.\n'
+    'set j to the marked of 1, in the background.\n',
+    'set j to 5.\nsay the result of j.\n',
+    'to find the noisy of a number\n  say number.\n  give back number.\nthat\'s all.\n'
+    'set j to the noisy of 1, in the background.\n',
     'use "https://example.com/lib/missing.eng".\n',
 ]
 

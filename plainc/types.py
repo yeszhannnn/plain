@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, FuncSig, clone_body, Try, Fail, ErrorText, Comprehension, BestBy,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
-                   lambdas_in, walk_stmts, ToMoney, Foreign)
+                   lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
 
 
@@ -103,6 +103,11 @@ def con(t):
     return t if isinstance(t, Con) else None
 
 
+def JobT(result):
+    """Background work that gives result."""
+    return Con("Job", result)
+
+
 def is_fn(t):
     t = con(t)
     return t is not None and t.name == "Function"
@@ -143,6 +148,8 @@ def words(t, plural=False):
     if t.name == "Function":
         n = len(t.args) - 1
         return "functions" if plural else f"a function of {'one value' if n == 1 else f'{n} values'}"
+    if t.name == "Job":
+        return "background jobs" if plural else "background work"
     return "tables" if plural else f"a table from {words(t.args[0], True)} to {words(t.args[1], True)}"
 
 
@@ -166,6 +173,8 @@ def desc(t):
         return f"K{KIND_IDS[t.name[5:]]}."
     if t.name == "Function":
         return "F"
+    if t.name == "Job":
+        return "J"
     if t.name.startswith("Money:"):
         cur = CURRENCY[t.name[6:]]
         return f"C{cur['digits']}{cur['name']}."
@@ -568,6 +577,15 @@ class Checker:
                     out = ft.args[0]
             self.parallel.append((e, self.line, self.file))
             return ListT(out)
+        if isinstance(e, Background):
+            ft = self.expr(e.work)
+            self.parallel.append((e, self.line, self.file))
+            return JobT(ft.args[0])
+        if isinstance(e, Await):
+            res, jt = self.new(), self.expr(e.job)
+            self.eq(jt, JobT(res), lambda: f'"{english(e.job)}" is {words(jt)}, not background work. Start the work '
+                                           f'with: set job to ..., in the background.')
+            return res
         if isinstance(e, ToMoney):
             t, res = self.expr(e.expr), self.new()
 
@@ -1298,8 +1316,10 @@ def root_var(x):
 def check_parallel(checker, prog):
     """Work done at the same time may only work out values: nothing it does may be seen outside of it.
     So it may not print, ask, write files or run commands, and it may not change names, lists, tables or
-    things that existed before it started."""
+    things that existed before it started. Work in the background also may not read shared names: the
+    program goes on and may change them meanwhile (what it uses from outside is copied when it starts)."""
     pure = {}           # function name -> what it does that is seen outside, or ""
+    background = [False]
 
     def in_expr(e):
         for x in walk_expr(e):
@@ -1330,7 +1350,18 @@ def check_parallel(checker, prog):
             return pure[sig.name]
         pure[sig.name] = ""       # a function that calls itself is judged by the rest of its body
         why = ""
-        for st in walk_stmts(sig.body):
+        if background[0]:
+            for st in walk_stmts(sig.body):
+                for top in stmt_exprs(st):
+                    for x in walk_expr(top):
+                        if isinstance(x, Var) and x.scope in ("global", "user"):
+                            why = f'read the shared name "{x.display or x.name}"'
+                            break
+                    if why:
+                        break
+                if why:
+                    break
+        for st in ([] if why else walk_stmts(sig.body)):
             if type(st) in SIDE_EFFECTS:
                 why = SIDE_EFFECTS[type(st)]
             elif isinstance(st, CHANGES):
@@ -1349,12 +1380,20 @@ def check_parallel(checker, prog):
         pure[sig.name] = why
         return why
 
-    for e, line, file in checker.parallel:
+    for e, line, file in [p for p in checker.parallel if isinstance(p[0], Parallel)]:
         for lam in (e.value, e.keep):
             why = in_expr(lam.body) if lam is not None else ""
             if why:
                 raise EngError(f'Work done at the same time may only work out values, but here it would {why}. '
                                f'Do that after the work is done, with the values it gives back.', line, file)
+    background[0] = True
+    pure.clear()
+    for e, line, file in [p for p in checker.parallel if isinstance(p[0], Background)]:
+        why = in_expr(e.work.body)
+        if why:
+            raise EngError(f'Work in the background may only work out values from what it is given, but here it '
+                           f'would {why}. Pass what it needs into it, and do the rest after "the result of".',
+                           line, file)
 
 
 def walk(body):

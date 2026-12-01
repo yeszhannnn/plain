@@ -70,6 +70,10 @@ fn describe(s: &Stmt) -> (String, Subs) {
             };
             (format!("sort {}{}{}.", en(items), by, if *descending { " from largest to smallest" } else { "" }), vec![])
         }
+        St::Eval(e) if matches!(e.k, Ex::Await(_)) => match &e.k {
+            Ex::Await(j) => (format!("wait for {}.", en(j)), vec![]),
+            _ => unreachable!(),
+        },
         St::Eval(e) => {
             let run = if matches!(&e.k, Ex::Builtin(n, _) if n == "db_query") { "run " } else { "" };
             (format!("{}{}.", run, en(e)), vec![])
