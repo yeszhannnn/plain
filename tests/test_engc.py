@@ -980,6 +980,23 @@ class InTheBackground(unittest.TestCase):
         self.assertEqual(native(text)[0], "42 42\n")
 
 
+class ExactNumbers(unittest.TestCase):
+    def test_exact_arithmetic_text_and_json(self):
+        text = ("say 0.1 exactly + 0.2 exactly and then 1 exactly / 3 and then (2 exactly / 3) with 3 decimals.\n"
+                "set discount to 1999 * 0.1 exactly.\nsay discount and then discount rounded and then discount rounded down.\n"
+                "set parts to 0.7 exactly, 0.1 exactly and 0.2 exactly.\nsort parts.\n"
+                "say parts and then the sum of parts and then the average of parts.\n"
+                "an item has a cost (exact number).\nset pen to a new item with cost (1.5 exactly).\n"
+                "say pen as json and then (\"{\\\"cost\\\": 0.3}\" as an item).\n"
+                "say (2 exactly / 3) to the power of -2 and then \" 2.50 \" exactly * 4.\n"
+                "try to say \"abc\" exactly, and if that fails, say the error kind and then \":\" and then the error.\n"
+                "try to say (10 exactly) to the power of 30, and if that fails, say the error.\n")
+        expected = ("0.3 1/3 0.667\n199.9 200 199\n0.1, 0.2 and 0.7 1 1/3\n{\"cost\": 1.5} item (cost: 0.3)\n"
+                    "2.25 10\nnumber: \"abc\" is not a number.\nThis exact number is too large.\n")
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+
 class Editions(unittest.TestCase):
     """Within an edition the meaning of words never changes: phrases may be added, never changed or removed."""
 
@@ -1011,6 +1028,10 @@ BRIDGE_ERRORS = [
     'set seen to 0.\nto find the marked of a number, give back number plus seen.\n'
     'set j to the marked of 1, in the background.\n',
     'set j to 5.\nsay the result of j.\n',
+    'say 0.1 exactly + 0.5.\n',
+    'set x to 0.5.\nsay x * 2 exactly.\nsay (x * 2) exactly.\n',
+    'say 5 exactly mod 2.\n',
+    'say (1 exactly / 2) to the power of (1 exactly / 2).\n',
     'to find the noisy of a number\n  say number.\n  give back number.\nthat\'s all.\n'
     'set j to the noisy of 1, in the background.\n',
     'use "https://example.com/lib/missing.eng".\n',

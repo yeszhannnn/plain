@@ -498,6 +498,10 @@
     "ASTEXT": [
       "as text"
     ],
+    "EXACTLY": [
+      "exactly",
+      "as exact number"
+    ],
     "ISNUMBER": [
       "is number",
       "is whole number"

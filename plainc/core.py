@@ -180,7 +180,8 @@ def spec_words(spec):
         return spec[1].name
     if spec[0] == "money":
         return f"money in {spec[1]}"
-    return {"int": "numbers", "float": "decimals", "text": "texts", "bool": "yes/no values"}[spec[0]]
+    return {"int": "numbers", "float": "decimals", "text": "texts", "bool": "yes/no values",
+            "ratio": "exact numbers"}[spec[0]]
 
 def spec_phrase(spec):
     """The type in words, as one value: a number, text, a book, a list of decimals."""
@@ -191,7 +192,8 @@ def spec_phrase(spec):
         return ("an " if spec[1].name[0] in "aeiou" else "a ") + spec[1].name
     if spec[0] == "money":
         return f"money in {spec[1]}"
-    return {"int": "a whole number", "float": "a decimal", "text": "text", "bool": "yes or no"}[spec[0]]
+    return {"int": "a whole number", "float": "a decimal", "text": "text", "bool": "yes or no",
+            "ratio": "an exact number"}[spec[0]]
 
 @dataclass(eq=False)
 class ErrorText:
@@ -613,6 +615,7 @@ BUILTIN_FORMS = {
     "run_output": "the output of running {0}",
     "random_float": "a random decimal from {0} to {1}",
     "kind_name": "the kind name of {0}",
+    "to_exact": "{0} exactly",
 }
 
 

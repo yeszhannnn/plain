@@ -34,7 +34,7 @@ SPEC_WORDS = {"number": ("int",), "numbers": ("int",), "decimal": ("float",), "d
 MOMENT_FIELDS = ["year", "month", "day", "hour", "minute", "second", "weekday"]
 POSTFIX_BUILTINS = {"SQUARED": "squared", "ROUNDED": "round", "ROUNDUP": "round_up", "ROUNDDOWN": "round_down",
                     "UPPER": "upper", "LOWER": "lower", "TRIMMED": "trim", "ASNUMBER": "to_int",
-                    "ASDECIMAL": "to_float", "ASTEXT": "to_text"}
+                    "ASDECIMAL": "to_float", "ASTEXT": "to_text", "EXACTLY": "to_exact"}
 INDEX_WORDS = {"item", "letter", "character"}
 SLICE_WORDS = {"items", "letters", "characters"}
 VALUE_MARKERS = {"find", "calculate", "compute", "get"}
@@ -337,6 +337,8 @@ def spec_of(toks, kinds):
     if is_word(t, "table") and len(toks) > 1 and is_word(toks[1], "of"):
         inner = spec_of(toks[2:], kinds)
         return inner and ("table", inner)
+    if len(toks) == 2 and is_word(t, "exact") and is_word(toks[1], "number", "numbers"):
+        return ("ratio",)
     if len(toks) != 1 and not (len(toks) == 3 and toks[1].text == "/"):
         return None
     words = "".join(x.text.lower() for x in toks)

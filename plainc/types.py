@@ -36,6 +36,7 @@ class Con:
 
 
 INT, FLOAT, TEXT, BOOL, NOTHING = Con("Int"), Con("Float"), Con("Text"), Con("Bool"), Con("Nothing")
+RATIO = Con("Ratio")      # an exact number: "0.1 exactly"
 NUMERIC = ("Int", "Float")
 
 
@@ -129,6 +130,8 @@ def words(t, plural=False):
         return "whole numbers" if plural else "a whole number"
     if t.name == "Float":
         return "decimal numbers" if plural else "a decimal number"
+    if t.name == "Ratio":
+        return "exact numbers" if plural else "an exact number"
     if t.name == "Text":
         return "texts" if plural else "text"
     if t.name == "Bool":
@@ -175,6 +178,8 @@ def desc(t):
         return "F"
     if t.name == "Job":
         return "J"
+    if t.name == "Ratio":
+        return "R"
     if t.name.startswith("Money:"):
         cur = CURRENCY[t.name[6:]]
         return f"C{cur['digits']}{cur['name']}."
@@ -233,7 +238,9 @@ def cands_fit(cands, b):
     kinds = [c[5:] for c in cands if c.startswith("Kind:")]
     if kinds:
         return len(kinds) == len(cands) and b.name.startswith("Kind:") and all(sub_name(k, b.name[5:]) for k in kinds)
-    return b.name in NUMERIC and not ("Float" in cands and b.name == "Int")
+    if b.name == "Ratio":
+        return "Float" not in cands
+    return b.name in NUMERIC and not ("Float" in cands and b.name == "Int") and "Ratio" not in cands
 
 
 def settle_cands(cands):
@@ -242,6 +249,8 @@ def settle_cands(cands):
     if kinds:
         common = common_kind(kinds) if len(kinds) == len(cands) else None
         return Con("Kind:" + common) if common else None
+    if "Ratio" in cands:
+        return None if "Float" in cands else RATIO
     return FLOAT if "Float" in cands else INT
 
 
@@ -348,25 +357,27 @@ class Checker:
             if isinstance(s, Con) and s.name.startswith("Exact:"):
                 self.fail(UNROUNDED.format(unit=self.unit(s)))
             if isinstance(s, Con) and isinstance(d, Con):
-                if not (s.name == "Int" and d.name == "Float") and not sub_kind(s, d):
+                if not (s.name == "Int" and d.name in ("Float", "Ratio")) and not sub_kind(s, d):
                     self.eq(s, d, lambda: what(s, d))
                 return True
             if isinstance(s, Con):
-                if s.name in NUMERIC or is_hier(s):
+                if s.name in NUMERIC + ("Ratio",) or is_hier(s):
+                    if s.name in ("Float", "Ratio") and ({"Float", "Ratio"} - {s.name}) & d.cands:
+                        self.fail(what(s, Con(({"Float", "Ratio"} - {s.name}).pop())))
                     d.cands.add(s.name)
                 else:
                     self.eq(d, s, lambda: what(s, d))
                 return True
             if isinstance(d, Con):
-                if (d.name == "Float" or is_hier(d)) and not final:
+                if (d.name in ("Float", "Ratio") or is_hier(d)) and not final:
                     return False
-                if d.name != "Float":
+                if d.name not in ("Float", "Ratio"):
                     self.eq(s, d, lambda: what(s, d))
                 return True
             if final:
                 self.eq(s, d, lambda: what(s, d))
                 return True
-            d.cands |= {c for c in s.cands if c.startswith("Kind:")}   # kinds that reach src reach dst too
+            d.cands |= s.cands      # numbers and kinds that reach src reach dst too
             return False
         if not step(False):
             self.defer(step)
@@ -379,7 +390,7 @@ class Checker:
         self.when_known(t, lambda c: c.name.startswith("Exact:") and self.fail(UNROUNDED.format(unit=self.unit(c))),
                         lambda: None)
 
-    def numeric(self, t, what):
+    def numeric(self, t, what, exact=False):
         def step(final):
             c = con(t)
             if c is None:
@@ -387,7 +398,7 @@ class Checker:
                     self.eq(t, INT, what)
                     return True
                 return False
-            if c.name not in NUMERIC:
+            if c.name not in NUMERIC and not (exact and c.name == "Ratio"):
                 self.fail(what() if callable(what) else what)
             return True
         if not step(False):
@@ -631,7 +642,7 @@ class Checker:
             return kind_con(spec[1])
         if spec[0] == "money":
             return MoneyT(spec[1])
-        return {"int": INT, "float": FLOAT, "text": TEXT, "bool": BOOL}[spec[0]]
+        return {"int": INT, "float": FLOAT, "text": TEXT, "bool": BOOL, "ratio": RATIO}[spec[0]]
 
     def each_item(self, var, items):
         """The type of the items of a list that var goes through."""
@@ -642,7 +653,7 @@ class Checker:
         return el
 
     def sortable(self, t):
-        self.when_known(t, lambda c: c.name in NUMERIC + ("Text", "Bool") or c.name.startswith("Money:") or self.fail(
+        self.when_known(t, lambda c: c.name in NUMERIC + ("Text", "Bool", "Ratio") or c.name.startswith("Money:") or self.fail(
             f'I can\'t put {words(c, True)} in order. Sort by a number or a text instead, for example by a field.'))
 
     def field(self, e):
@@ -676,6 +687,14 @@ class Checker:
                     self.eq(l if a is None else r, INT, what)
                     a, b = con(l), con(r)
                 self.money_arith(e, a, b, res)
+                return True
+            if (a is not None and a.name == "Ratio") or (b is not None and b.name == "Ratio"):
+                if a is None or b is None:
+                    if not final:
+                        return False
+                    self.eq(l if a is None else r, INT, what)
+                    a, b = con(l), con(r)
+                self.ratio_arith(e, a, b, res)
                 return True
             for c in (a, b):
                 if c is not None and c.name not in NUMERIC:
@@ -733,6 +752,21 @@ class Checker:
         e.money = kind
         self.eq(res, FLOAT if kind == "ratio" else (ExactT(cur) if kind == "exact" else MoneyT(cur)), "")
 
+    def ratio_arith(self, e, a, b, res):
+        """Exact numbers stay exact with exact and whole numbers; a decimal number is never mixed in."""
+        other = b if a.name == "Ratio" else a
+        if other.name == "Float":
+            self.fail(f'"{english(e)}" mixes an exact number with a decimal number. Make the decimal exact '
+                      f'(0.5 exactly) or the exact number a decimal (x as a decimal).')
+        if other.name not in ("Int", "Ratio"):
+            self.fail(f'I can only do arithmetic with numbers, but "{english(e)}" uses {words(other)}.')
+        if e.op == "^" and b.name != "Int":
+            self.fail(f'An exact number can only be raised to a whole number, in "{english(e)}".')
+        if e.op == "%":
+            self.fail(f'"mod" doesn\'t work with exact numbers, in "{english(e)}".')
+        e.money = "rational"
+        self.eq(res, RATIO, "")
+
     def compare(self, e):
         l, r = self.expr(e.left), self.expr(e.right)
         op = e.op
@@ -761,7 +795,7 @@ class Checker:
         self.rounded(r)
         if op in (">", "<", ">=", "<="):
             def check(c):
-                if c.name not in NUMERIC + ("Text",) and not c.name.startswith("Money:"):
+                if c.name not in NUMERIC + ("Text", "Ratio") and not c.name.startswith("Money:"):
                     self.fail(f'Only numbers and texts can be bigger or smaller, in "{english(e)}".')
             self.when_known(l, check)
             self.same_kind(l, r, bad)
@@ -773,13 +807,14 @@ class Checker:
         def step(final):
             x, y = con(a), con(b)
             if x is not None and y is not None:
-                if not (x.name in NUMERIC and y.name in NUMERIC) and not sub_kind(x, y) and not sub_kind(y, x):
+                pair = {x.name, y.name}
+                if not (pair <= set(NUMERIC) or pair <= {"Int", "Ratio"}) and not sub_kind(x, y) and not sub_kind(y, x):
                     self.eq(x, y, msg)
                 return True
-            if x is not None and x.name not in NUMERIC:
+            if x is not None and x.name not in NUMERIC + ("Ratio",):
                 self.eq(b, x, msg)
                 return True
-            if y is not None and y.name not in NUMERIC:
+            if y is not None and y.name not in NUMERIC + ("Ratio",):
                 self.eq(a, y, msg)
                 return True
             if final:
@@ -865,6 +900,8 @@ class Checker:
             self.eq(a0, ListT(el), lambda: f'"{english(e)}" needs a list, but "{sub}" is {words(a0)}.')
             if is_money(el):
                 return ExactT(con(el).name[6:]) if n == "average" else el
+            if con(el) is RATIO:
+                return RATIO
             msg = lambda: f'I can only add up numbers, and "{sub}" holds {words(el, True)}.'
             if n == "average" and con(el) is None:
                 res = self.new()      # decimal for numbers, money still to be rounded for money
@@ -872,6 +909,8 @@ class Checker:
                 def decide(c):
                     if c.name.startswith("Money:"):
                         self.eq(res, ExactT(c.name[6:]), "")
+                    elif c.name == "Ratio":
+                        self.eq(res, RATIO, "")
                     elif c.name in NUMERIC:
                         self.eq(res, FLOAT, "")
                     else:
@@ -879,27 +918,37 @@ class Checker:
                 self.when_known(el, decide, lambda: (self.eq(el, INT, msg), decide(INT)))
                 return res
             if n in ("sum", "average"):
-                self.when_known(el, lambda c: c.name in NUMERIC or c.name.startswith("Money:") or self.fail(msg()),
+                self.when_known(el, lambda c: c.name in NUMERIC + ("Ratio",) or c.name.startswith("Money:") or
+                                self.fail(msg()),
                                 lambda: self.eq(el, INT, msg))
             return FLOAT if n == "average" else el
         if n == "sqrt":
             self.numeric(a0, num_msg)
             return FLOAT
         if n in ("abs", "squared"):
-            self.numeric(a0, num_msg)
+            self.numeric(a0, num_msg, exact=True)
             return a0
+        if n == "to_exact":
+            def decide(c):
+                if c.name == "Float" and not isinstance(e.args[0], Dec):
+                    self.fail(f'Only a written number can become exact: 0.1 exactly. "{sub}" is a decimal number '
+                              f'the program worked out, and it is already rounded.')
+                if c.name not in ("Int", "Float", "Text", "Ratio"):
+                    self.fail(f'{words(c).capitalize()} can\'t become an exact number.')
+            self.when_known(a0, decide)
+            return RATIO
         if n in ("round", "round_up", "round_down"):
             if is_money(a0):
                 return MoneyT(con(a0).name[6:])
             if con(a0) is not None:
-                self.numeric(a0, num_msg)
+                self.numeric(a0, num_msg, exact=True)
                 return INT
             res = self.new()          # whole cents for money, a whole number for numbers
 
             def decide(c):
                 if c.name.startswith(("Money:", "Exact:")):
                     self.eq(res, MoneyT(c.name[6:]), "")
-                elif c.name in NUMERIC:
+                elif c.name in NUMERIC + ("Ratio",):
                     self.eq(res, INT, "")
                 else:
                     self.fail(num_msg())
@@ -924,7 +973,7 @@ class Checker:
             def decide(c):
                 if c.name.startswith("Money:") and n == "to_float":
                     return
-                if c.name not in ("Text", "Int", "Float"):
+                if c.name not in ("Text", "Int", "Float", "Ratio"):
                     self.fail(f'{words(c).capitalize()} can\'t be turned into a number.')
             self.when_known(a0, decide)
             return INT if n == "to_int" else FLOAT
@@ -967,7 +1016,7 @@ class Checker:
             if n == "repeat_text":
                 self.eq(a0, TEXT, lambda: f'Only text can be repeated, and "{sub}" is {words(a0)}.')
             if n == "decimals":
-                self.numeric(a0, num_msg)
+                self.numeric(a0, num_msg, exact=True)
             self.eq(ts[1], INT, "The width or number of decimals must be a whole number.")
             return TEXT
         if n == "wait":
@@ -1114,7 +1163,7 @@ class Checker:
             self.eq(items, ListT(el), lambda: f'Only lists can be sorted or reversed, and "{english(s.items)}" '
                                               f'is {words(items)}.')
             if isinstance(s, Sort):
-                self.when_known(el, lambda c: c.name in NUMERIC + ("Text", "Bool") or c.name.startswith("Money:") or
+                self.when_known(el, lambda c: c.name in NUMERIC + ("Text", "Bool", "Ratio") or c.name.startswith("Money:") or
                                 self.fail(f'I can\'t sort {words(c, True)}.'))
         elif isinstance(s, Ask):
             if self.in_handler:
@@ -1152,7 +1201,7 @@ class Checker:
         def as_kind(kind):
             s.kind = kind
             if kind == "num":
-                self.numeric(vt, lambda: msg(vt, tt))
+                self.numeric(vt, lambda: msg(vt, tt), exact=True)
                 self.flow(vt, tt, msg)
             elif kind == "list":
                 el = self.new()
@@ -1165,7 +1214,7 @@ class Checker:
         def step(final):
             t = prune(tt)
             if isinstance(t, Con):
-                if t.name in NUMERIC:
+                if t.name in NUMERIC + ("Ratio",):
                     as_kind("num")
                 elif t.name == "List":
                     as_kind("list")

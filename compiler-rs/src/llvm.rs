@@ -10,7 +10,7 @@ use indexmap::IndexMap;
 use crate::core::*;
 use crate::pyfmt::basename;
 use crate::syntax::{EngError, Res};
-use crate::types::{float, text_t, Ty, Types};
+use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
@@ -241,6 +241,9 @@ impl<'a> Gen<'a> {
             self.emit(format!("{} = sitofp i64 {} to double", r, v));
             return r;
         }
+        if src.name() == "Int" && dst.name() == "Ratio" {
+            return self.call("ptr", "pl_ratio_from_int", &format!("i64 {}", v));
+        }
         v
     }
 
@@ -279,6 +282,7 @@ impl<'a> Gen<'a> {
             n if n.starts_with("Kind:") => "null".into(),
             n if n.starts_with("Money:") => "0".into(),
             "Function" | "Job" => "null".into(),
+            "Ratio" => self.call("ptr", "pl_ratio_from_int", "i64 0"),
             "List" => {
                 let d = self.desc(t.arg(0));
                 self.call("ptr", "pl_list_of", &format!("ptr {}", d))
@@ -645,6 +649,19 @@ impl<'a> Gen<'a> {
             Ex::Bin(op, l, r) => (op.as_str(), l, r),
             _ => unreachable!(),
         };
+        if kind == "rational" {
+            let (lt, rt) = (self.ty(l), self.ty(r));
+            let a = self.expr(l)?;
+            let a = self.conv(a, &lt, &ratio_t());
+            if op == "^" {
+                let n = self.expr(r)?;
+                return Ok(self.call("ptr", "pl_ratio_pow", &format!("ptr {}, i64 {}", a, n)));
+            }
+            let b = self.expr(r)?;
+            let b = self.conv(b, &rt, &ratio_t());
+            let code = "+-*/".find(op).unwrap();
+            return Ok(self.call("ptr", "pl_ratio_op", &format!("ptr {}, ptr {}, i32 {}", a, b, code)));
+        }
         if kind == "money" {
             let (a, b) = (self.expr(l)?, self.expr(r)?);
             let res = self.t();
@@ -753,6 +770,21 @@ impl<'a> Gen<'a> {
             return Ok(self.truthy("pl_map_has", &format!("ptr {}, i64 {}", a, v)));
         }
         let r = self.t();
+        if lt.name() == "Ratio" || rt.name() == "Ratio" {
+            let a = self.conv(a, &lt, &ratio_t());
+            let b = self.conv(b, &rt, &ratio_t());
+            let c = self.call("i32", "pl_ratio_cmp", &format!("ptr {}, ptr {}", a, b));
+            let pred = match op {
+                ">" => "sgt",
+                "<" => "slt",
+                ">=" => "sge",
+                "<=" => "sle",
+                "==" => "eq",
+                _ => "ne",
+            };
+            self.emit(format!("{} = icmp {} i32 {}, 0", r, pred, c));
+            return Ok(r);
+        }
         if (lt.name() == "Int" || lt.name() == "Float") && (lt.name() == "Float" || rt.name() == "Float") {
             let a = self.conv(a, &lt, &float());
             let b = self.conv(b, &rt, &float());
@@ -890,6 +922,34 @@ impl<'a> Gen<'a> {
         let atn = at.as_ref().map(|t| t.name().to_string()).unwrap_or_default();
         let fl = float();
         Ok(match n {
+            "sum" | "average" if t.name() == "Ratio" => self.call("ptr", &format!("pl_ratio_{}", n), &format!("ptr {}", a)),
+            "to_exact" => match atn.as_str() {
+                "Ratio" => a,
+                "Int" => self.call("ptr", "pl_ratio_from_int", &format!("i64 {}", a)),
+                "Text" => self.call("ptr", "pl_ratio_from_text", &format!("ptr {}", a)),
+                _ => {
+                    let x = match &args[0].k {
+                        Ex::Dec(x) => *x,
+                        _ => 0.0,
+                    };
+                    match exact_of(&crate::pyfmt::float_repr(x)) {
+                        Some((num, den)) => self.call("ptr", "pl_ratio_new", &format!("i64 {}, i64 {}", num, den)),
+                        None => {
+                            self.call("void", "pl_ratio_too_large", "");
+                            "null".into()
+                        }
+                    }
+                }
+            },
+            "abs" if atn == "Ratio" => self.call("ptr", "pl_ratio_abs", &format!("ptr {}", a)),
+            "squared" if atn == "Ratio" => self.call("ptr", "pl_ratio_op", &format!("ptr {}, ptr {}, i32 2", a, a)),
+            "round" | "round_up" | "round_down" if atn == "Ratio" => {
+                let mode = ["round", "round_up", "round_down"].iter().position(|x| *x == n).unwrap();
+                self.call("i64", "pl_ratio_round", &format!("ptr {}, i32 {}", a, mode))
+            }
+            "to_int" if atn == "Ratio" => self.call("i64", "pl_ratio_to_int", &format!("ptr {}", a)),
+            "to_float" if atn == "Ratio" => self.call("double", "pl_ratio_to_float", &format!("ptr {}", a)),
+            "decimals" if atn == "Ratio" => self.call("ptr", "pl_ratio_decimals", &format!("ptr {}, i64 {}", a, vs[1])),
             "length" => {
                 let func = match atn.as_str() {
                     "Text" => "pl_text_len",
@@ -1359,6 +1419,12 @@ impl<'a> Gen<'a> {
                 if kind == "text" {
                     let r = self.call("ptr", "pl_text_glue", &format!("ptr {}, ptr {}", cur, v));
                     self.write_target(target, r, &text_t())?;
+                    return Ok(());
+                }
+                if t.name() == "Ratio" {
+                    let v = self.conv(v, &vt, &ratio_t());
+                    let r = self.call("ptr", "pl_ratio_op", &format!("ptr {}, ptr {}, i32 0", cur, v));
+                    self.write_target(target, r, &t)?;
                     return Ok(());
                 }
                 let r = self.t();
@@ -2059,6 +2125,43 @@ fn parallel_lambdas(prog: &[S]) -> Vec<E> {
         }
     }
     out
+}
+
+/// The exact value of a decimal as Python writes it ("0.1", "1e-05", "1.5e+17"), in lowest terms, if it fits.
+fn exact_of(text: &str) -> Option<(i64, i64)> {
+    let (mant, exp) = match text.split_once('e') {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (text, 0),
+    };
+    let neg = mant.starts_with('-');
+    let mant = mant.trim_start_matches('-');
+    let (whole, frac) = mant.split_once('.').unwrap_or((mant, ""));
+    let mut num: i128 = format!("{}{}", whole, frac).parse().ok()?;
+    let mut den: i128 = 1;
+    let shift = exp - frac.len() as i32;
+    for _ in 0..shift.max(0) {
+        num = num.checked_mul(10)?;
+    }
+    for _ in 0..(-shift).max(0) {
+        den = den.checked_mul(10)?;
+    }
+    let (mut a, mut b) = (num, den);
+    while b != 0 {
+        let t = a % b;
+        a = b;
+        b = t;
+    }
+    if a > 1 {
+        num /= a;
+        den /= a;
+    }
+    if neg {
+        num = -num;
+    }
+    if num.abs() >= 1i128 << 63 || den >= 1i128 << 63 {
+        return None;
+    }
+    Some((num as i64, den as i64))
 }
 
 /// The function values of background work, in a fixed order.

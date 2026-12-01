@@ -19,7 +19,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, join_parts, json_text, lines_of, lower,
+from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
                      form_fields, path_match, content_type)
 from fractions import Fraction
@@ -51,12 +51,16 @@ def zero(t):
         return []
     if t.name == "Map":
         return {}
+    if t.name == "Ratio":
+        return Fraction(0)
     return {"Int": 0, "Float": 0.0, "Text": "", "Bool": False}.get(t.name)
 
 
 def coerce(v, t):
     if t.name == "Float" and isinstance(v, int) and not isinstance(v, bool):
         return float(v)
+    if t.name == "Ratio" and isinstance(v, int) and not isinstance(v, bool):
+        return Fraction(v)
     return v
 
 
@@ -389,7 +393,27 @@ class Interpreter:
             self.fail_as("money", "This amount of money is too large.")
         return f
 
+    def ratio(self, f):
+        """An exact number must fit 64 bits on top and bottom, as in the runtime."""
+        if abs(f.numerator) >= 2 ** 63 or f.denominator >= 2 ** 63:
+            self.fail_as("math", "This exact number is too large.")
+        return f
+
     def money_arith(self, e, a, b):
+        if e.money == "rational":
+            x, y = Fraction(a), Fraction(b) if e.op != "^" else b
+            if e.op == "^":
+                if x == 0 and y < 0:
+                    self.fail_as("math", "Division by zero.")
+                if abs(x.numerator) == x.denominator:      # 1 or -1: no need to multiply
+                    return self.ratio(x ** (y % 2 if x.numerator < 0 else 0))
+                r, base = Fraction(1), (1 / x if y < 0 else x)
+                for _ in range(abs(y)):
+                    r = self.ratio(r * base)
+                return r
+            if e.op == "/" and y == 0:
+                self.fail_as("math", "Division by zero.")
+            return self.ratio({"+": lambda: x + y, "-": lambda: x - y, "*": lambda: x * y, "/": lambda: x / y}[e.op]())
         if e.money == "money":
             return wrap(a + b if e.op == "+" else a - b if e.op == "-" else a * b)
         if e.money == "ratio":
@@ -463,11 +487,21 @@ class Interpreter:
         a = args[0] if args else None
         if n == "length":
             return len(a)
+        if n == "sum" and self.T(e).name == "Ratio":
+            total = Fraction(0)
+            for x in a:
+                total = self.ratio(total + x)
+            return total
         if n == "sum":
             return sum(a, 0.0 if self.T(e).name == "Float" else 0)
         if n == "average":
             if not a:
                 self.fail_as("list", "There is no average of an empty list.")
+            if self.T(e).name == "Ratio":
+                total = Fraction(0)
+                for x in a:
+                    total = self.ratio(total + x)
+                return self.ratio(total / len(a))
             if self.T(e).name.startswith("Exact:"):
                 return self.exact(Fraction(sum(a), len(a)))
             return sum(float(x) for x in a) / len(a)
@@ -482,7 +516,25 @@ class Interpreter:
         if n == "abs":
             return abs(a)
         if n == "squared":
+            if isinstance(a, Fraction):
+                return self.ratio(a * a)
             return a * a if isinstance(a, float) else wrap(a * a)
+        if n == "to_exact":
+            at = self.T(e.args[0]).name
+            if at == "Int":
+                return Fraction(a)
+            if at == "Ratio":
+                return a
+            got = ratio_of_text(repr(a) if at == "Float" else a) if at != "Float" or "e" not in repr(a) else \
+                Fraction(repr(a))
+            if got is None:
+                self.fail_as("number", f'"{a}" is not a number.')
+            if got == "large":
+                self.fail_as("math", "This exact number is too large.")
+            return self.ratio(got)
+        if n == "round" and self.T(e.args[0]).name == "Ratio":
+            q, r = divmod(abs(a.numerator), a.denominator)
+            return int(math.copysign(q + (2 * r >= a.denominator and r > 0), a.numerator))
         if n == "round":
             if isinstance(a, Fraction):
                 q, r = divmod(abs(a.numerator), a.denominator)
@@ -515,6 +567,8 @@ class Interpreter:
             if not args[1]:
                 return a
             return a.replace(args[1], args[2])
+        if n == "to_float" and isinstance(a, Fraction) and self.T(e.args[0]).name == "Ratio":
+            return float(a.numerator) / float(a.denominator)
         if n == "to_int":
             if isinstance(a, str):
                 m = INT_RE.fullmatch(a)
@@ -607,6 +661,8 @@ class Interpreter:
         if n == "repeat_text":
             return a * max(args[1], 0)
         if n == "decimals":
+            if self.T(e.args[0]).name == "Ratio":
+                return ratio_decimals(a, args[1])
             return f"{float(a):.{min(max(args[1], 0), 20)}f}"
         if n == "to_json":
             return json_text(a, self.T(e.args[0]))

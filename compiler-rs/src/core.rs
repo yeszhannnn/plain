@@ -37,6 +37,7 @@ pub enum Spec {
     List(Box<Spec>),
     Table(Box<Spec>),
     Money(String),
+    Ratio,
 }
 
 pub fn spec_words(spec: &Spec) -> String {
@@ -49,6 +50,7 @@ pub fn spec_words(spec: &Spec) -> String {
         Spec::Float => "decimals".into(),
         Spec::Text => "texts".into(),
         Spec::Bool => "yes/no values".into(),
+        Spec::Ratio => "exact numbers".into(),
     }
 }
 
@@ -69,6 +71,7 @@ pub fn spec_phrase(spec: &Spec) -> String {
         Spec::Float => "a decimal".into(),
         Spec::Text => "text".into(),
         Spec::Bool => "yes or no".into(),
+        Spec::Ratio => "an exact number".into(),
     }
 }
 
@@ -520,7 +523,7 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 57] = [
+const BUILTIN_FORMS: [(&str, &str); 58] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -578,6 +581,7 @@ const BUILTIN_FORMS: [(&str, &str); 57] = [
     ("run_output", "the output of running {0}"),
     ("random_float", "a random decimal from {0} to {1}"),
     ("kind_name", "the kind name of {0}"),
+    ("to_exact", "{0} exactly"),
 ];
 
 pub fn english(e: &Expr, top: bool) -> String {

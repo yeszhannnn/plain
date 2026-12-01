@@ -89,6 +89,7 @@ fn postfix_builtin(kind: &str) -> Option<&'static str> {
         "ASNUMBER" => "to_int",
         "ASDECIMAL" => "to_float",
         "ASTEXT" => "to_text",
+        "EXACTLY" => "to_exact",
         _ => return None,
     })
 }
@@ -504,6 +505,9 @@ fn spec_of(toks: &[Tok], kinds: &Kinds) -> Option<Spec> {
     }
     if t.is_word(&["table"]) && toks.len() > 1 && toks[1].is_word(&["of"]) {
         return spec_of(&toks[2..], kinds).map(|s| Spec::Table(Box::new(s)));
+    }
+    if toks.len() == 2 && t.is_word(&["exact"]) && toks[1].is_word(&["number", "numbers"]) {
+        return Some(Spec::Ratio);
     }
     if toks.len() != 1 && !(toks.len() == 3 && toks[1].text == "/") {
         return None;

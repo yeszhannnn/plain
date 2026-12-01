@@ -146,6 +146,24 @@ if 0.1 dollars + 0.2 dollars is 0.3 dollars, say "exact".
 - Печать: `19.99 dollars`, `1999.00 tenge`, `500 yen`. В JSON сумма записывается числом: `19.99`.
 - `the sum of`, `the largest of`, `the smallest of`, сортировка и сравнения работают с деньгами.
 
+### 3.4.2 Exact numbers
+
+```text
+if 0.1 exactly + 0.2 exactly is 0.3 exactly, say "exact".
+set discount to 1999 * 0.1 exactly.
+say discount and then discount rounded.                → 199.9 200
+say 1 exactly / 3 and then (1 exactly / 3) with 4 decimals.   → 1/3 0.3333
+set rate to "2.5" exactly.
+an item has a cost (exact number).
+```
+
+- `X exactly` (also `X as an exact number`) makes an exact number from a written number (`0.1 exactly` is exactly one tenth), a whole number or text such as `"2.50"`. A decimal number the program worked out can't become exact: it is already rounded.
+- An exact number is a fraction of two 64-bit whole numbers, always in lowest terms. `+ - * /` with exact or whole numbers give an exact number; `to the power of` takes a whole number. Mixing an exact number with a decimal number, and `mod`, are compile errors. A result that does not fit is the runtime error `This exact number is too large.` (kind `math`).
+- A whole number becomes an exact number where one is needed: `set total to 0. add 0.25 exactly to total.` makes `total` exact.
+- Printing: in full when the number has an end (`0.25`, `199.9`, `3`), otherwise as a fraction (`1/3`). `x with 2 decimals` rounds half away from zero. `rounded`, `rounded up` and `rounded down` give whole numbers, `as a decimal` gives a decimal number, `as a number` cuts towards zero.
+- Comparisons, sorting, `the sum of`, `the average of` (exact), `the largest of`, `the smallest of`, `the absolute value of` and `squared` work with exact numbers. In JSON an exact number is written as a number; read from JSON, a number becomes exact as written with up to 12 significant digits.
+- The field type is `(exact number)`.
+
 ### 3.5 Преобразования
 
 | Запись | Результат |

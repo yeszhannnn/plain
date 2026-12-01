@@ -51,6 +51,10 @@ pub fn int() -> Ty {
 pub fn float() -> Ty {
     mk("Float", vec![])
 }
+/// An exact number: "0.1 exactly".
+pub fn ratio_t() -> Ty {
+    mk("Ratio", vec![])
+}
 pub fn text_t() -> Ty {
     mk("Text", vec![])
 }
@@ -133,6 +137,7 @@ struct TVar {
     r: Option<Ty>,
     int: bool, // number kinds that flowed in before the type was known
     float: bool,
+    ratio: bool,
     kinds: std::collections::BTreeSet<String>, // kinds of things that flowed in before the type was known
 }
 
@@ -300,25 +305,31 @@ impl Checker {
 
     fn cands_fit(&self, tv: &TVar, c: &Con) -> bool {
         if !tv.kinds.is_empty() {
-            return !tv.int && !tv.float && c.name.starts_with("Kind:") && tv.kinds.iter().all(|k| self.sub_name(k, &c.name[5..]));
+            return !tv.int && !tv.float && !tv.ratio && c.name.starts_with("Kind:") && tv.kinds.iter().all(|k| self.sub_name(k, &c.name[5..]));
         }
-        numeric_name(&c.name) && !(tv.float && c.name == "Int")
+        if c.name == "Ratio" {
+            return !tv.float;
+        }
+        numeric_name(&c.name) && !(tv.float && c.name == "Int") && !tv.ratio
     }
 
     /// The type a value takes from what flowed into it: Float over Int, the common kind of things.
     fn settle_cands(&self, tv: &TVar) -> Option<Ty> {
         if !tv.kinds.is_empty() {
-            if tv.int || tv.float {
+            if tv.int || tv.float || tv.ratio {
                 return None;
             }
             let names: Vec<String> = tv.kinds.iter().cloned().collect();
             return self.common_kind(&names).map(|k| mk(&format!("Kind:{}", k), vec![]));
         }
+        if tv.ratio {
+            return if tv.float { None } else { Some(ratio_t()) };
+        }
         Some(if tv.float { float() } else { int() })
     }
 
     fn has_cands(tv: &TVar) -> bool {
-        tv.int || tv.float || !tv.kinds.is_empty()
+        tv.int || tv.float || tv.ratio || !tv.kinds.is_empty()
     }
 
     // ── type variables ──
@@ -393,10 +404,11 @@ impl Checker {
             }
             match &b {
                 Ty::V(bv) => {
-                    let (i, f) = (self.tv[av].int, self.tv[av].float);
+                    let (i, f, q) = (self.tv[av].int, self.tv[av].float, self.tv[av].ratio);
                     let ks = self.tv[av].kinds.clone();
                     self.tv[*bv].int |= i;
                     self.tv[*bv].float |= f;
+                    self.tv[*bv].ratio |= q;
                     self.tv[*bv].kinds.extend(ks);
                 }
                 Ty::C(c) => {
@@ -437,6 +449,7 @@ impl Checker {
         match c.name.as_str() {
             "Int" => p("whole numbers", "a whole number"),
             "Float" => p("decimal numbers", "a decimal number"),
+            "Ratio" => p("exact numbers", "an exact number"),
             "Text" => p("texts", "text"),
             "Bool" => p("yes/no values", "a yes/no value"),
             "Nothing" => "nothing".into(),
@@ -535,17 +548,23 @@ impl Checker {
             let msg = |s: Ty, d: Ty, w: Msg2| -> Msg { Rc::new(move |c: &Checker| w(c, &s, &d)) };
             match (&s, &d) {
                 (Ty::C(sc), Ty::C(dc)) => {
-                    if !(sc.name == "Int" && dc.name == "Float") && !c.sub_kind(sc, dc) {
+                    if !(sc.name == "Int" && (dc.name == "Float" || dc.name == "Ratio")) && !c.sub_kind(sc, dc) {
                         c.eq(&s, &d, msg(s.clone(), d.clone(), what.clone()))?;
                     }
                     Ok(true)
                 }
                 (Ty::C(sc), Ty::V(dv)) => {
-                    if numeric_name(&sc.name) {
-                        if sc.name == "Int" {
-                            c.tv[*dv].int = true;
-                        } else {
-                            c.tv[*dv].float = true;
+                    if numeric_name(&sc.name) || sc.name == "Ratio" {
+                        let other = if sc.name == "Float" { "Ratio" } else { "Float" };
+                        let clash = (sc.name == "Float" && c.tv[*dv].ratio) || (sc.name == "Ratio" && c.tv[*dv].float);
+                        if clash {
+                            let w = what(c, &s, &mk(other, vec![]));
+                            return c.fail(w);
+                        }
+                        match sc.name.as_str() {
+                            "Int" => c.tv[*dv].int = true,
+                            "Float" => c.tv[*dv].float = true,
+                            _ => c.tv[*dv].ratio = true,
                         }
                     } else if c.is_hier(sc) {
                         c.tv[*dv].kinds.insert(sc.name[5..].to_string());
@@ -555,10 +574,10 @@ impl Checker {
                     Ok(true)
                 }
                 (Ty::V(_), Ty::C(dc)) => {
-                    if (dc.name == "Float" || c.is_hier(dc)) && !fin {
+                    if (dc.name == "Float" || dc.name == "Ratio" || c.is_hier(dc)) && !fin {
                         return Ok(false);
                     }
-                    if dc.name != "Float" {
+                    if dc.name != "Float" && dc.name != "Ratio" {
                         c.eq(&s, &d, msg(s.clone(), d.clone(), what.clone()))?;
                     }
                     Ok(true)
@@ -569,8 +588,12 @@ impl Checker {
                         return Ok(true);
                     }
                     if let (Ty::V(sv), Ty::V(dv)) = (&s, &d) {
-                        let ks = c.tv[*sv].kinds.clone(); // kinds that reach src reach dst too
+                        let ks = c.tv[*sv].kinds.clone(); // numbers and kinds that reach src reach dst too
+                        let (i, f, q) = (c.tv[*sv].int, c.tv[*sv].float, c.tv[*sv].ratio);
                         c.tv[*dv].kinds.extend(ks);
+                        c.tv[*dv].int |= i;
+                        c.tv[*dv].float |= f;
+                        c.tv[*dv].ratio |= q;
                     }
                     Ok(false)
                 }
@@ -668,7 +691,12 @@ impl Checker {
     }
 
     fn numeric(&mut self, t: Ty, what: Msg) -> Res<()> {
-        fn step(c: &mut Checker, t: &Ty, what: &Msg, fin: bool) -> Res<bool> {
+        self.numeric_ex(t, what, false)
+    }
+
+    /// A number; with exact, an exact number may do too.
+    fn numeric_ex(&mut self, t: Ty, what: Msg, exact: bool) -> Res<()> {
+        fn step(c: &mut Checker, t: &Ty, what: &Msg, exact: bool, fin: bool) -> Res<bool> {
             match c.con(t) {
                 None => {
                     if fin {
@@ -678,15 +706,15 @@ impl Checker {
                     Ok(false)
                 }
                 Some(k) => {
-                    if !numeric_name(&k.name) {
+                    if !numeric_name(&k.name) && !(exact && k.name == "Ratio") {
                         return c.fail(what(c));
                     }
                     Ok(true)
                 }
             }
         }
-        if !step(self, &t, &what, false)? {
-            self.defer(Box::new(move |c, fin| step(c, &t, &what, fin)), false);
+        if !step(self, &t, &what, exact, false)? {
+            self.defer(Box::new(move |c, fin| step(c, &t, &what, exact, fin)), false);
         }
         Ok(())
     }
@@ -1195,6 +1223,7 @@ impl Checker {
             Spec::Float => float(),
             Spec::Text => text_t(),
             Spec::Bool => boolean(),
+            Spec::Ratio => ratio_t(),
         }
     }
 
@@ -1218,7 +1247,7 @@ impl Checker {
         self.when_known(
             t,
             |c, k| {
-                if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
+                if ["Int", "Float", "Text", "Bool", "Ratio"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                     Ok(())
                 } else {
                     c.fail(format!(
@@ -1301,6 +1330,19 @@ impl Checker {
                 c.money_arith(e, a.unwrap(), b.unwrap(), res)?;
                 return Ok(true);
             }
+            if a.as_ref().is_some_and(|x| x.name == "Ratio") || b.as_ref().is_some_and(|x| x.name == "Ratio") {
+                if a.is_none() || b.is_none() {
+                    if !fin {
+                        return Ok(false);
+                    }
+                    let t = if a.is_none() { l } else { r };
+                    c.eq(t, &int(), what.clone())?;
+                    a = c.con(l);
+                    b = c.con(r);
+                }
+                c.ratio_arith(e, a.unwrap(), b.unwrap(), res)?;
+                return Ok(true);
+            }
             for k in [&a, &b].into_iter().flatten() {
                 if !numeric_name(&k.name) {
                     return c.fail(what(c));
@@ -1326,6 +1368,33 @@ impl Checker {
             self.defer(Box::new(move |c, fin| step(c, &e, &l, &r, &res, &what, fin)), false);
         }
         Ok(())
+    }
+
+    /// Exact numbers stay exact with exact and whole numbers; a decimal number is never mixed in.
+    fn ratio_arith(&mut self, e: &E, a: Rc<Con>, b: Rc<Con>, res: &Ty) -> Res<()> {
+        let op = match &e.k {
+            Ex::Bin(op, _, _) => op.clone(),
+            _ => unreachable!(),
+        };
+        let other = if a.name == "Ratio" { b.clone() } else { a.clone() };
+        if other.name == "Float" {
+            return self.fail(format!(
+                "\"{}\" mixes an exact number with a decimal number. Make the decimal exact (0.5 exactly) or the exact number a decimal (x as a decimal).",
+                en(e)
+            ));
+        }
+        if other.name != "Int" && other.name != "Ratio" {
+            let w = self.wc(&other, false);
+            return self.fail(format!("I can only do arithmetic with numbers, but \"{}\" uses {}.", en(e), w));
+        }
+        if op == "^" && b.name != "Int" {
+            return self.fail(format!("An exact number can only be raised to a whole number, in \"{}\".", en(e)));
+        }
+        if op == "%" {
+            return self.fail(format!("\"mod\" doesn't work with exact numbers, in \"{}\".", en(e)));
+        }
+        self.money.insert(e.id, "rational".to_string());
+        self.eq(res, &ratio_t(), m(""))
     }
 
     fn compare(&mut self, e: &E) -> Res<()> {
@@ -1392,7 +1461,7 @@ impl Checker {
             self.when_known(
                 l.clone(),
                 move |c, k| {
-                    if ["Int", "Float", "Text"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
+                    if ["Int", "Float", "Text", "Ratio"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                         Ok(())
                     } else {
                         c.fail(format!("Only numbers and texts can be bigger or smaller, in \"{}\".", en(&e2)))
@@ -1411,19 +1480,20 @@ impl Checker {
         fn step(c: &mut Checker, a: &Ty, b: &Ty, msg: &Msg, fin: bool) -> Res<bool> {
             let (x, y) = (c.con(a), c.con(b));
             if let (Some(x), Some(y)) = (&x, &y) {
-                if !(numeric_name(&x.name) && numeric_name(&y.name)) && !c.sub_kind(x, y) && !c.sub_kind(y, x) {
+                let exact_pair = ["Int", "Ratio"].contains(&x.name.as_str()) && ["Int", "Ratio"].contains(&y.name.as_str());
+                if !(numeric_name(&x.name) && numeric_name(&y.name)) && !exact_pair && !c.sub_kind(x, y) && !c.sub_kind(y, x) {
                     c.eq(&Ty::C(x.clone()), &Ty::C(y.clone()), msg.clone())?;
                 }
                 return Ok(true);
             }
             if let Some(x) = &x {
-                if !numeric_name(&x.name) {
+                if !numeric_name(&x.name) && x.name != "Ratio" {
                     c.eq(b, &Ty::C(x.clone()), msg.clone())?;
                     return Ok(true);
                 }
             }
             if let Some(y) = &y {
-                if !numeric_name(&y.name) {
+                if !numeric_name(&y.name) && y.name != "Ratio" {
                     c.eq(a, &Ty::C(y.clone()), msg.clone())?;
                     return Ok(true);
                 }
@@ -1591,6 +1661,9 @@ impl Checker {
                     let c = self.con(&el).unwrap();
                     return Ok(if n == "average" { exact_t(&c.name[6..]) } else { el });
                 }
+                if self.con(&el).is_some_and(|c| c.name == "Ratio") {
+                    return Ok(ratio_t());
+                }
                 let msg: Msg = {
                     let (sub4, el4) = (sub.clone(), el.clone());
                     Rc::new(move |c| format!("I can only add up numbers, and \"{}\" holds {}.", sub4, c.words(&el4, true)))
@@ -1603,6 +1676,8 @@ impl Checker {
                         Rc::new(move |c: &mut Checker, k: Rc<Con>| -> Res<()> {
                             if let Some(cur) = k.name.strip_prefix("Money:") {
                                 c.eq(&res2, &exact_t(cur), m(""))
+                            } else if k.name == "Ratio" {
+                                c.eq(&res2, &ratio_t(), m(""))
                             } else if numeric_name(&k.name) {
                                 c.eq(&res2, &float(), m(""))
                             } else {
@@ -1624,7 +1699,7 @@ impl Checker {
                     self.when_known(
                         el.clone(),
                         move |c, k| {
-                            if numeric_name(&k.name) || k.name.starts_with("Money:") {
+                            if numeric_name(&k.name) || k.name == "Ratio" || k.name.starts_with("Money:") {
                                 Ok(())
                             } else {
                                 c.fail(msg2(c))
@@ -1641,8 +1716,33 @@ impl Checker {
                 Ok(float())
             }
             "abs" | "squared" => {
-                self.numeric(a0.clone(), num_msg)?;
+                self.numeric_ex(a0.clone(), num_msg, true)?;
                 Ok(a0)
+            }
+            "to_exact" => {
+                let written = matches!(args[0].k, Ex::Dec(_));
+                let sub3 = sub.clone();
+                self.when_known(
+                    a0,
+                    move |c, k| {
+                        if k.name == "Float" && !written {
+                            return c.fail(format!(
+                                "Only a written number can become exact: 0.1 exactly. \"{}\" is a decimal number the program worked out, and it is already rounded.",
+                                sub3
+                            ));
+                        }
+                        if !["Int", "Float", "Text", "Ratio"].contains(&k.name.as_str()) {
+                            let w = c.wc(&k, false);
+                            let mut ch = w.chars();
+                            let cap = ch.next().map(|f| f.to_uppercase().collect::<String>() + &ch.as_str().to_lowercase()).unwrap_or_default();
+                            return c.fail(format!("{} can't become an exact number.", cap));
+                        }
+                        Ok(())
+                    },
+                    None,
+                    false,
+                )?;
+                Ok(ratio_t())
             }
             "round" | "round_up" | "round_down" => {
                 if self.is_money_t(&a0) {
@@ -1650,7 +1750,7 @@ impl Checker {
                     return Ok(money_t(&c.name[6..]));
                 }
                 if self.con(&a0).is_some() {
-                    self.numeric(a0, num_msg)?;
+                    self.numeric_ex(a0, num_msg, true)?;
                     return Ok(int());
                 }
                 // whole cents for money, a whole number for numbers
@@ -1660,7 +1760,7 @@ impl Checker {
                     Rc::new(move |c: &mut Checker, k: Rc<Con>| -> Res<()> {
                         if k.name.starts_with("Money:") || k.name.starts_with("Exact:") {
                             c.eq(&res2, &money_t(&k.name[6..]), m(""))
-                        } else if numeric_name(&k.name) {
+                        } else if numeric_name(&k.name) || k.name == "Ratio" {
                             c.eq(&res2, &int(), m(""))
                         } else {
                             c.fail(nm(c))
@@ -1705,7 +1805,7 @@ impl Checker {
                 self.when_known(
                     a0,
                     move |c, k| {
-                        if (k.name.starts_with("Money:") && to_float) || ["Text", "Int", "Float"].contains(&k.name.as_str()) {
+                        if (k.name.starts_with("Money:") && to_float) || ["Text", "Int", "Float", "Ratio"].contains(&k.name.as_str()) {
                             Ok(())
                         } else {
                             let w = c.wc(&k, false);
@@ -1767,7 +1867,7 @@ impl Checker {
                     self.eq(&a0, &text_t(), Rc::new(move |c| format!("Only text can be repeated, and \"{}\" is {}.", sub3, c.words(&a03, false))))?;
                 }
                 if n == "decimals" {
-                    self.numeric(a0, num_msg)?;
+                    self.numeric_ex(a0, num_msg, true)?;
                 }
                 self.eq(&ts[1], &int(), m("The width or number of decimals must be a whole number."))?;
                 Ok(text_t())
@@ -2053,7 +2153,7 @@ impl Checker {
                     self.when_known(
                         el,
                         |c, k| {
-                            if ["Int", "Float", "Text", "Bool"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
+                            if ["Int", "Float", "Text", "Bool", "Ratio"].contains(&k.name.as_str()) || k.name.starts_with("Money:") {
                                 Ok(())
                             } else {
                                 c.fail(format!("I can't sort {}.", c.wc(&k, true)))
@@ -2131,7 +2231,7 @@ impl Checker {
             };
             match kind {
                 "num" => {
-                    c.numeric(vt.clone(), fixed)?;
+                    c.numeric_ex(vt.clone(), fixed, true)?;
                     c.flow(vt.clone(), tt.clone(), msg.clone())
                 }
                 "list" => {
@@ -2154,7 +2254,7 @@ impl Checker {
             match &t {
                 Ty::C(k) => {
                     match k.name.as_str() {
-                        "Int" | "Float" => as_kind(c, s, "num", tt, vt, msg, target)?,
+                        "Int" | "Float" | "Ratio" => as_kind(c, s, "num", tt, vt, msg, target)?,
                         "List" => as_kind(c, s, "list", tt, vt, msg, target)?,
                         "Text" => as_kind(c, s, "text", tt, vt, msg, target)?,
                         _ => return c.fail(msg(c, vt, tt)),
@@ -2162,7 +2262,7 @@ impl Checker {
                     return Ok(true);
                 }
                 Ty::V(i) => {
-                    if c.tv[*i].int || c.tv[*i].float {
+                    if c.tv[*i].int || c.tv[*i].float || c.tv[*i].ratio {
                         as_kind(c, s, "num", tt, vt, msg, target)?;
                         return Ok(true);
                     }
@@ -2300,6 +2400,9 @@ impl Checker {
                                 }
                                 if tv.float {
                                     names.push("a decimal number".into());
+                                }
+                                if tv.ratio {
+                                    names.push("an exact number".into());
                                 }
                                 names.sort();
                                 return self.fail(format!(
@@ -2628,6 +2731,7 @@ impl Types {
             "Text" => "s".into(),
             "Bool" => "b".into(),
             "Function" => "F".into(),
+            "Ratio" => "R".into(),
             "Job" => "J".into(),
             n if n.starts_with("Money:") => {
                 let (name, digits) = &self.c.currencies[&n[6..]];

@@ -238,6 +238,9 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
     case 'J':
         buf_puts(b, "background work");
         return d + 1;
+    case 'R':
+        pl_ratio_text(b, (Ratio *)(intptr_t)v);
+        return d + 1;
     case 'C':
         pl_money_text(b, v, d);
         return pl_skip_desc(d);
@@ -359,6 +362,7 @@ char *pl_cat_end(void) { return pl_strdup(cat.p ? cat.p : ""); }
 /* ── slots ── */
 
 int pl_slot_equal(int64_t a, int64_t b, char kind) {
+    if (kind == 'R') return pl_ratio_cmp((Ratio *)(intptr_t)a, (Ratio *)(intptr_t)b) == 0;
     if (kind == 'f') {
         double x, y;
         memcpy(&x, &a, sizeof x);
@@ -370,6 +374,7 @@ int pl_slot_equal(int64_t a, int64_t b, char kind) {
 }
 
 int pl_slot_compare(int64_t a, int64_t b, char kind) {
+    if (kind == 'R') return pl_ratio_cmp((Ratio *)(intptr_t)a, (Ratio *)(intptr_t)b);
     if (kind == 'f') {
         double x, y;
         memcpy(&x, &a, sizeof x);
@@ -385,6 +390,7 @@ int64_t pl_zero_slot(const char *desc) {
     case 's': return (int64_t)(intptr_t)pl_strdup("");
     case 'L': return (int64_t)(intptr_t)pl_list_of(desc + 1);
     case 'M': return (int64_t)(intptr_t)pl_map_new(desc[1] == 's');
+    case 'R': return (int64_t)(intptr_t)pl_ratio_from_int(0);
     default: return 0; /* 0, 0.0 and false are all zero bits */
     }
 }
@@ -885,6 +891,157 @@ Exact pl_money_average(List *l) {
     __int128 s = 0;
     for (int64_t i = 0; i < l->len; i++) s += l->items[i];
     return exact_make(s, l->len);
+}
+
+/* ── exact numbers: "0.1 exactly" is the fraction 1/10, kept as a whole numerator and denominator ── */
+
+static Ratio *ratio_make(__int128 n, __int128 d) {
+    if (d == 0) pl_fail_kind("math", "Division by zero.");
+    if (d < 0) n = -n, d = -d;
+    __int128 a = n < 0 ? -n : n, b = d;
+    while (b) {
+        __int128 t = a % b;
+        a = b;
+        b = t;
+    }
+    if (a > 1) n /= a, d /= a;
+    if (n >= ((__int128)1 << 63) || -n >= ((__int128)1 << 63) || d >= ((__int128)1 << 63))
+        pl_fail_kind("math", "This exact number is too large.");
+    Ratio *r = GC_MALLOC_ATOMIC(sizeof *r);
+    r->n = (int64_t)n;
+    r->d = (int64_t)d;
+    return r;
+}
+
+Ratio *pl_ratio_from_int(int64_t v) { return ratio_make(v, 1); }
+
+/* "  -12.345 " exactly; anything else is not a number */
+Ratio *pl_ratio_from_text(const char *s) {
+    const char *t = nz(s);
+    while (is_space(*t)) t++;
+    int neg = *t == '-';
+    if (*t == '-' || *t == '+') t++;
+    __int128 n = 0, d = 1;
+    int digits = 0, point = 0;
+    for (; *t; t++) {
+        if (*t >= '0' && *t <= '9') {
+            if (n > ((__int128)1 << 100)) pl_fail_kind("math", "This exact number is too large.");
+            n = n * 10 + (*t - '0');
+            if (point) d *= 10;
+            digits++;
+        } else if (*t == '.' && !point) {
+            point = 1;
+        } else {
+            break;
+        }
+    }
+    while (is_space(*t)) t++;
+    if (!digits || *t) pl_fail_kind("number", "\"%s\" is not a number.", nz(s));
+    return ratio_make(neg ? -n : n, d);
+}
+
+Ratio *pl_ratio_op(Ratio *a, Ratio *b, int32_t op) {
+    switch (op) {
+    case 0: return ratio_make((__int128)a->n * b->d + (__int128)b->n * a->d, (__int128)a->d * b->d);
+    case 1: return ratio_make((__int128)a->n * b->d - (__int128)b->n * a->d, (__int128)a->d * b->d);
+    case 2: return ratio_make((__int128)a->n * b->n, (__int128)a->d * b->d);
+    default: return ratio_make((__int128)a->n * b->d, (__int128)a->d * b->n);
+    }
+}
+
+Ratio *pl_ratio_new(int64_t n, int64_t d) { return ratio_make(n, d); }
+
+void pl_ratio_too_large(void) { pl_fail_kind("math", "This exact number is too large."); }
+
+Ratio *pl_ratio_pow(Ratio *a, int64_t e) {
+    if (a->d == 1 && (a->n == 1 || a->n == -1)) return pl_ratio_from_int(a->n == -1 && e % 2 != 0 ? -1 : 1);
+    Ratio *r = pl_ratio_from_int(1);
+    Ratio *base = e < 0 ? ratio_make(a->d, a->n) : a;
+    for (int64_t k = e < 0 ? -e : e; k > 0; k--) r = pl_ratio_op(r, base, 2);
+    return r;
+}
+
+int32_t pl_ratio_cmp(Ratio *a, Ratio *b) {
+    __int128 x = (__int128)a->n * b->d, y = (__int128)b->n * a->d;
+    return (x > y) - (x < y);
+}
+
+Ratio *pl_ratio_abs(Ratio *a) { return a->n < 0 ? ratio_make(-(__int128)a->n, a->d) : a; }
+
+/* rounded: half away from zero; up and down: towards bigger and smaller */
+int64_t pl_ratio_round(Ratio *a, int32_t mode) { return pl_exact_round(a->n, a->d, mode); }
+
+int64_t pl_ratio_to_int(Ratio *a) { return a->n / a->d; }
+
+double pl_ratio_to_float(Ratio *a) { return (double)a->n / (double)a->d; }
+
+Ratio *pl_ratio_sum(List *l) {
+    Ratio *s = pl_ratio_from_int(0);
+    for (int64_t i = 0; l && i < l->len; i++) s = pl_ratio_op(s, (Ratio *)(intptr_t)l->items[i], 0);
+    return s;
+}
+
+Ratio *pl_ratio_average(List *l) {
+    if (!l || l->len == 0) pl_fail_kind("list", "There is no average of an empty list.");
+    return pl_ratio_op(pl_ratio_sum(l), pl_ratio_from_int(l->len), 3);
+}
+
+/* 1/4 is 0.25 and 3 is 3: written in full when it has an end; otherwise as a fraction, 1/3 */
+void pl_ratio_text(Buf *b, Ratio *a) {
+    char tmp[96];
+    int64_t d = a->d;
+    int twos = 0, fives = 0;
+    while (d % 2 == 0) d /= 2, twos++;
+    while (d % 5 == 0) d /= 5, fives++;
+    if (d != 1) {
+        snprintf(tmp, sizeof tmp, "%lld/%lld", (long long)a->n, (long long)a->d);
+        buf_puts(b, tmp);
+        return;
+    }
+    int k = twos > fives ? twos : fives;
+    __int128 scaled = (__int128)a->n;
+    for (int i = 0; i < k; i++) scaled *= 10;
+    scaled /= a->d;
+    int neg = scaled < 0;
+    unsigned __int128 u = neg ? -scaled : scaled;
+    char digits[64];
+    int n = 0;
+    do {
+        digits[n++] = (char)('0' + (int)(u % 10));
+        u /= 10;
+    } while (u);
+    while (n <= k) digits[n++] = '0';
+    if (neg) buf_putc(b, '-');
+    for (int i = n - 1; i >= 0; i--) {
+        buf_putc(b, digits[i]);
+        if (i == k && k > 0) buf_putc(b, '.');
+    }
+}
+
+/* "x with 2 decimals", rounded half away from zero */
+char *pl_ratio_decimals(Ratio *a, int64_t places) {
+    if (places < 0) places = 0;
+    if (places > 18) places = 18;
+    __int128 scale = 1;
+    for (int64_t i = 0; i < places; i++) scale *= 10;
+    __int128 n = (__int128)a->n * scale, q = n / a->d, r = n % a->d;
+    if (r != 0 && (r < 0 ? -r : r) * 2 >= a->d) q += n < 0 ? -1 : 1;
+    int neg = q < 0;
+    unsigned __int128 u = neg ? -q : q;
+    char digits[64];
+    int k = 0;
+    do {
+        digits[k++] = (char)('0' + (int)(u % 10));
+        u /= 10;
+    } while (u);
+    while (k <= places) digits[k++] = '0';
+    Buf b = {0};
+    if (neg) buf_putc(&b, '-');
+    for (int i = k - 1; i >= 0; i--) {
+        buf_putc(&b, digits[i]);
+        if (i == places && places > 0) buf_putc(&b, '.');
+    }
+    return buf_take(&b);
 }
 
 /* "C2dollars." -> places after the point and the currency's name */

@@ -223,6 +223,19 @@ Money is exact. Anything that could give part of a cent must be `rounded`, `roun
 `rounded down` before it is kept, printed or compared; the compiler enforces it. Different
 currencies never mix.
 
+## Exact numbers
+
+```plain
+if 0.1 exactly + 0.2 exactly is 0.3 exactly, say "exact".
+set discount to 1999 * 0.1 exactly.
+say discount and then discount rounded.
+say 1 exactly / 3.
+```
+
+Decimal numbers are fast but binary: `0.1 + 0.2` is not `0.3`. Write `exactly` after a written number
+(or text) to make an exact number; it stays exact through `+ - * /`, prints in full (`199.9`) or as a
+fraction (`1/3`), and never mixes with decimal numbers. Use money for amounts of money.
+
 ## Work at the same time
 
 ```plain

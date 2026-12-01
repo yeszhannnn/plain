@@ -18,7 +18,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
 from fractions import Fraction
 from decimal import Decimal
 from .errors import EngError
-from .types import BOOL, FLOAT, INT, TEXT, desc
+from .types import BOOL, FLOAT, INT, RATIO, TEXT, desc
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(HERE, "runtime")
@@ -33,7 +33,7 @@ def is_web(prog):
     return any(isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "web_is" for s in prog)
 
 LLT = {"Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void",
-       "Function": "ptr", "Job": "ptr"}
+       "Function": "ptr", "Job": "ptr", "Ratio": "ptr"}
 
 with open(os.path.join(RUNTIME_DIR, "declarations.llvm"), encoding="utf-8") as _f:
     DECLS = _f.read().rstrip("\n")   # the runtime's functions, shared with compiler-rs
@@ -170,6 +170,8 @@ class Gen:
             r = self.f.t()
             self.f.emit(f"{r} = sitofp i64 {v} to double")
             return r
+        if src.name == "Int" and dst.name == "Ratio":
+            return self.call("ptr", "pl_ratio_from_int", f"i64 {v}")
         return v
 
     def to_slot(self, v, t):
@@ -207,6 +209,8 @@ class Gen:
             return self.string("")
         if t.name.startswith("Kind:") or t.name in ("Function", "Job"):
             return "null"
+        if t.name == "Ratio":
+            return self.call("ptr", "pl_ratio_from_int", "i64 0")
         if t.name == "List":
             return self.call("ptr", "pl_list_of", f"ptr {self.desc(t.args[0])}")
         return self.call("ptr", "pl_map_new", f"i32 {1 if t.args[0].name == 'Text' else 0}")
@@ -434,6 +438,13 @@ class Gen:
 
     def money_arith(self, e, t):
         f = self.f
+        if e.money == "rational":
+            lt, rt = self.T(e.left), self.T(e.right)
+            a = self.conv(self.expr(e.left), lt, RATIO)
+            if e.op == "^":
+                return self.call("ptr", "pl_ratio_pow", f"ptr {a}, i64 {self.expr(e.right)}")
+            b = self.conv(self.expr(e.right), rt, RATIO)
+            return self.call("ptr", "pl_ratio_op", f"ptr {a}, ptr {b}, i32 {'+-*/'.index(e.op)}")
         if e.money == "money":
             a, b = self.expr(e.left), self.expr(e.right)
             r = f.t()
@@ -493,6 +504,12 @@ class Gen:
                 return self.truthy("pl_list_contains", f"ptr {a}, i64 {v}, ptr {self.desc(el)}")
             return self.truthy("pl_map_has", f"ptr {a}, i64 {self.to_slot(b, rt)}")
         r = f.t()
+        if "Ratio" in (lt.name, rt.name):
+            a, b = self.conv(a, lt, RATIO), self.conv(b, rt, RATIO)
+            c = self.call("i32", "pl_ratio_cmp", f"ptr {a}, ptr {b}")
+            pred = {">": "sgt", "<": "slt", ">=": "sge", "<=": "sle", "==": "eq", "!=": "ne"}[e.op]
+            f.emit(f"{r} = icmp {pred} i32 {c}, 0")
+            return r
         if lt.name in ("Int", "Float") and (lt.name == "Float" or rt.name == "Float"):
             a, b = self.conv(a, lt, FLOAT), self.conv(b, rt, FLOAT)
             pred = {">": "ogt", "<": "olt", ">=": "oge", "<=": "ole", "==": "oeq", "!=": "une"}[e.op]
@@ -576,6 +593,21 @@ class Gen:
         if n == "length":
             fn = {"Text": "pl_text_len", "List": "pl_list_len", "Map": "pl_map_len"}[at.name]
             return self.call("i64", fn, f"ptr {a}")
+        if n in ("sum", "average") and t.name == "Ratio":
+            return self.call("ptr", f"pl_ratio_{n}", f"ptr {a}")
+        if n == "to_exact":
+            if at.name == "Ratio":
+                return a
+            if at.name == "Int":
+                return self.call("ptr", "pl_ratio_from_int", f"i64 {a}")
+            if at.name == "Text":
+                return self.call("ptr", "pl_ratio_from_text", f"ptr {a}")
+            from fractions import Fraction
+            q = Fraction(repr(e.args[0].value))
+            if abs(q.numerator) >= 2 ** 63 or q.denominator >= 2 ** 63:
+                self.call("void", "pl_ratio_too_large", "")
+                return "null"
+            return self.call("ptr", "pl_ratio_new", f"i64 {q.numerator}, i64 {q.denominator}")
         if n == "sum":
             if at.args[0].name == "Float":
                 return self.call("double", "pl_list_sum_float", f"ptr {a}")
@@ -590,6 +622,10 @@ class Gen:
             return self.from_slot(s, t)
         if n == "sqrt":
             return self.call("double", "pl_sqrt", f"double {self.conv(a, at, FLOAT)}")
+        if n == "abs" and at.name == "Ratio":
+            return self.call("ptr", "pl_ratio_abs", f"ptr {a}")
+        if n == "squared" and at.name == "Ratio":
+            return self.call("ptr", "pl_ratio_op", f"ptr {a}, ptr {a}, i32 2")
         if n == "abs":
             if at.name == "Float":
                 return self.call("double", "llvm.fabs.f64", f"double {a}")
@@ -602,6 +638,8 @@ class Gen:
             r = f.t()
             f.emit(f"{r} = {'fmul double' if at.name == 'Float' else 'mul i64'} {a}, {a}")
             return r
+        if n in ("round", "round_up", "round_down") and at.name == "Ratio":
+            return self.call("i64", "pl_ratio_round", f"ptr {a}, i32 {['round', 'round_up', 'round_down'].index(n)}")
         if n in ("round", "round_up", "round_down"):
             if at.name.startswith("Exact:"):
                 num, den = self.parts(a)
@@ -617,6 +655,10 @@ class Gen:
             return self.call("ptr", f"pl_{n}", ", ".join(f"ptr {v}" for v in vs))
         if n == "join":
             return self.call("ptr", "pl_join", f"ptr {a}, ptr {self.desc(at.args[0])}, ptr {vs[1]}")
+        if n == "to_int" and at.name == "Ratio":
+            return self.call("i64", "pl_ratio_to_int", f"ptr {a}")
+        if n == "to_float" and at.name == "Ratio":
+            return self.call("double", "pl_ratio_to_float", f"ptr {a}")
         if n == "to_int":
             if at.name == "Text":
                 return self.call("i64", "pl_text_to_int", f"ptr {a}")
@@ -700,6 +742,8 @@ class Gen:
             return self.call("ptr", "pl_pad", f"ptr {text}, i64 {vs[1]}, i32 {int(n == 'pad_left')}")
         if n == "repeat_text":
             return self.call("ptr", "pl_repeat_text", f"ptr {a}, i64 {vs[1]}")
+        if n == "decimals" and at.name == "Ratio":
+            return self.call("ptr", "pl_ratio_decimals", f"ptr {a}, i64 {vs[1]}")
         if n == "decimals":
             return self.call("ptr", "pl_decimals", f"double {self.conv(a, at, FLOAT)}, i64 {vs[1]}")
         if n == "to_json":
@@ -879,6 +923,10 @@ class Gen:
             v = self.expr(s.expr)
             if s.kind == "text":
                 self.write_target(s.target, self.call("ptr", "pl_text_glue", f"ptr {cur}, ptr {v}"), TEXT)
+                return
+            if t.name == "Ratio":
+                self.write_target(s.target, self.call("ptr", "pl_ratio_op", f"ptr {cur}, ptr {self.conv(v, vt, RATIO)}, "
+                                                                           f"i32 0"), t)
                 return
             r = f.t()
             if t.name == "Float":

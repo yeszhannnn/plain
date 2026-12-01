@@ -97,6 +97,65 @@ def half_away(x):
     return int(math.copysign(math.floor(abs(x) + 0.5), x))
 
 
+def ratio_text(f):
+    """An exact number: 0.25 and 3 when it has an end, otherwise a fraction, 1/3 (runtime: pl_ratio_text)."""
+    from fractions import Fraction
+    f = Fraction(f)
+    d, twos, fives = f.denominator, 0, 0
+    while d % 2 == 0:
+        d //= 2
+        twos += 1
+    while d % 5 == 0:
+        d //= 5
+        fives += 1
+    if d != 1:
+        return f"{f.numerator}/{f.denominator}"
+    k = max(twos, fives)
+    scaled = abs(f.numerator) * 10 ** k // f.denominator
+    digits = str(scaled).rjust(k + 1, "0")
+    text = digits if k == 0 else digits[:-k] + "." + digits[-k:]
+    return ("-" if f.numerator < 0 else "") + text
+
+
+def ratio_decimals(f, places):
+    """"x with 2 decimals" for an exact number, rounded half away from zero (runtime: pl_ratio_decimals)."""
+    places = min(max(places, 0), 18)
+    n = f.numerator * 10 ** places
+    q, r = abs(n) // f.denominator, abs(n) % f.denominator
+    if r * 2 >= f.denominator and r:
+        q += 1
+    digits = str(q).rjust(places + 1, "0")
+    text = digits if places == 0 else digits[:-places] + "." + digits[-places:]
+    return ("-" if n < 0 and q else "") + text
+
+
+def ratio_of_text(s):
+    """"  -12.345 " exactly, or None (runtime: pl_ratio_from_text). Gives "too large" as the string "large"."""
+    t = s.lstrip(" \t\r\n")
+    neg = t.startswith("-")
+    if t[:1] in "-+" and t:
+        t = t[1:]
+    n, d, digits, point, i = 0, 1, 0, False, 0
+    while i < len(t):
+        c = t[i]
+        if "0" <= c <= "9":
+            if n > 2 ** 100 or d > 2 ** 100:
+                return "large"
+            n = n * 10 + int(c)
+            if point:
+                d *= 10
+            digits += 1
+        elif c == "." and not point:
+            point = True
+        else:
+            break
+        i += 1
+    if not digits or t[i:].strip(" \t\r\n"):
+        return None
+    from fractions import Fraction
+    return Fraction(-n if neg else n, d)
+
+
 def fmt(v, t, depth=0):
     """Text of a value for printing; t is the value's type (types.Con)."""
     name = t.name
@@ -115,6 +174,8 @@ def fmt(v, t, depth=0):
         return "function"
     if name == "Job":
         return "background work"
+    if name == "Ratio":
+        return ratio_text(v)
     if name == "Float":
         return fmt_float(float(v))
     if name == "Int":
@@ -154,6 +215,8 @@ def to_data(v, t):
         return float(v)
     if name in ("Function", "Job"):
         return None
+    if name == "Ratio":
+        return float(v.numerator) / float(v.denominator)
     if name.startswith("Money:"):
         return v / 10 ** CURRENCY[name[6:]]["digits"]
     return v
@@ -178,7 +241,7 @@ def fits(v, t):
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
     if name == "Int":
         return isinstance(v, int) and not isinstance(v, bool)
-    if name == "Float" or name.startswith("Money:"):
+    if name in ("Float", "Ratio") or name.startswith("Money:"):
         return number
     if name == "Text":
         return isinstance(v, str)
@@ -215,6 +278,11 @@ def from_data(v, t):
     if name in ("Function", "Job"):
         return None
     number = isinstance(v, (int, float)) and not isinstance(v, bool)
+    if name == "Ratio":
+        from fractions import Fraction
+        text = f"{v:.12g}" if isinstance(v, float) and number else str(v if number else 0)
+        got = ratio_of_text(text) if "e" not in text else None
+        return Fraction(0) if got in (None, "large") else got
     if name.startswith("Money:"):
         return half_away(float(v) * 10 ** CURRENCY[name[6:]]["digits"]) if number else 0
     if name == "Float":
