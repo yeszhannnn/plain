@@ -80,7 +80,7 @@ def open_package(root, main, url, line, file):
 
 # ── the registry: an index of named packages and their versions ──
 
-REGISTRY = "https://raw.githubusercontent.com/yeszhannnn/plain-packages/main/index.json"
+REGISTRY = "https://raw.githubusercontent.com/yeszhannnn/plain/main/registry/index.json"
 
 
 def registry():

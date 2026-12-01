@@ -78,7 +78,7 @@ guessing:
 | outside world | files, JSON straight into your types or read by paths (`the number at the path "days.2.max" in reply`), HTTP, the time, environment variables, shell commands |
 | sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, pages built from sentences (`a page titled … with a heading saying …`) that install on phones, HTML templates, accounts with password hashes, SQLite with `?` parameters only; requests are received and answered in parallel |
 | other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
-| modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "geometry" version "1.2"` from a registry; `plain get` and a SHA-256 lock file |
+| modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "stats" version "1"` from a registry with starter packages (`stats`, `geometry`, `validate`, `csv`, `calendar`: [registry/](registry/README.md)); `plain get` and a SHA-256 lock file |
 | platforms | Linux and macOS natively; `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
 
 The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes the compiler.

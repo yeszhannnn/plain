@@ -536,7 +536,7 @@ say every w in words where w is short.
 if rex is not old, say "young".
 ```
 
-`a X is ADJ if <condition>` (also `when`) defines an adjective. In the condition the value is called by the word X or `it`. After that, `… is ADJ` and `… is not ADJ` work in any condition. An adjective for a kind works for its kinds too; versions for different kinds are chosen by the real kind, as with commands.
+`a X is ADJ if <condition>` (also `when`) defines an adjective; the adjective is one word, and may have an article: `a text is an email if it matches the pattern "…"`, then `if x is an email`. In the condition the value is called by the word X or `it`. After that, `… is ADJ` and `… is not ADJ` work in any condition. An adjective for a kind works for its kinds too; versions for different kinds are chosen by the real kind, as with commands.
 
 ### 6.4 Kinds (your own types)
 
@@ -688,9 +688,10 @@ use the package "geometry" version "1.2".
 use the package "colours".
 ```
 
-- A registry is a JSON index: `{"packages": {"geometry": {"description": "…", "versions": {"1.2.0": {"url": "https://…/geometry.eng", "sha256": "…"}}}}}`. The default one is `https://raw.githubusercontent.com/yeszhannnn/plain-packages/main/index.json`; `PLAIN_REGISTRY` names another.
+- A registry is a JSON index: `{"packages": {"geometry": {"description": "…", "versions": {"1.2.0": {"url": "https://…/geometry.eng", "sha256": "…"}}}}}`. The default one is `https://raw.githubusercontent.com/yeszhannnn/plain/main/registry/index.json`; `PLAIN_REGISTRY` names another.
 - Versions are numbers with dots. `version "1.2"` takes the newest `1.2.x`, `version "1"` the newest `1.x`, and no version the newest of all. `plain get` chooses, checks that the file has the SHA-256 the registry lists, downloads it with what it uses (7.1), and records the choice under `names` in `plain.lock`. Compiling reads only `plain.lock`: `The package "geometry" version "1.2" is not in plain.lock yet. Run: plain get program.eng`. Two different versions of one package in one program are an error.
 - `plain search WORD` lists the packages whose name or description has the word, with their newest version.
+- The default registry is the folder `registry/` of the language's repository, with the starter packages `stats`, `geometry`, `validate`, `csv` and `calendar` (`registry/README.md`).
 - Publishing is a change to the index: put the file online (for example in a Git repository, at an address with the version in it) and run `plain publish geometry.eng --name geometry --version 1.2.0 --url https://…/geometry.eng`, which prints the entry with its SHA-256 to add to the index.
 
 ## 8. Comparisons

@@ -169,8 +169,11 @@ def is_one_of(words):
 
 
 def is_adjective_decl(text):
-    """a number is even if it mod 2 is 0"""
+    """a number is even if it mod 2 is 0 / a text is an email if it matches the pattern ..."""
     w = text.strip().lower().split()
+    if len(w) >= 7 and w[0] in KIND_INTRO and w[2] == "is" and w[3] in ("a", "an") and w[4] != "kind" and \
+            w[5] in ("if", "when"):
+        return True
     return len(w) >= 6 and w[0] in KIND_INTRO and w[2] == "is" and w[3] not in ("a", "an", "not", "the") and \
         w[4] in ("if", "when")
 

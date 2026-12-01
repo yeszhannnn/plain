@@ -773,8 +773,12 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds)
 }
 
 /// a number is even if it mod 2 is 0
+/// a number is even if it mod 2 is 0 / a text is an email if it matches the pattern ...
 pub fn is_adjective_decl(text: &str) -> bool {
     let w: Vec<String> = text.trim().to_lowercase().split_whitespace().map(String::from).collect();
+    if w.len() >= 7 && KIND_INTRO.contains(&w[0].as_str()) && w[2] == "is" && (w[3] == "a" || w[3] == "an") && w[4] != "kind" && (w[5] == "if" || w[5] == "when") {
+        return true;
+    }
     w.len() >= 6
         && KIND_INTRO.contains(&w[0].as_str())
         && w[2] == "is"

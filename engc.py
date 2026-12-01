@@ -75,7 +75,9 @@ def format_program(src, program):
     """The program laid out the standard way; its Core IR must stay the same."""
     from plainc.fmt import layout
     from plainc.syntax import HERE as LEXICON_DIR
-    text = layout(src, program.prog, program.file, os.path.join(LEXICON_DIR, "lexicon.json"))
+    # the layout comes from the sentences as read, before checking (which leaves out generic functions never used)
+    parsed, _ = parse_program(src, program.file)
+    text = layout(src, parsed, program.file, os.path.join(LEXICON_DIR, "lexicon.json"))
     if dump_program(compile_source(text, program.file).prog) != dump_program(program.prog):
         raise EngError("fmt would change what the program means, so it changed nothing. Please report this.")
     return text

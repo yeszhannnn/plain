@@ -138,7 +138,7 @@ pub fn write_lock(root: &str, packages: &IndexMap<String, String>, names: &Index
 
 // ── the registry: an index of named packages and their versions ──
 
-const REGISTRY: &str = "https://raw.githubusercontent.com/yeszhannnn/plain-packages/main/index.json";
+const REGISTRY: &str = "https://raw.githubusercontent.com/yeszhannnn/plain/main/registry/index.json";
 
 fn registry() -> String {
     std::env::var("PLAIN_REGISTRY").ok().filter(|r| !r.is_empty()).unwrap_or_else(|| REGISTRY.to_string())

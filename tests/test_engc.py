@@ -1164,6 +1164,62 @@ class Packages(unittest.TestCase):
             server.shutdown()
 
 
+class StarterPackages(unittest.TestCase):
+    """The packages in registry/: the index is up to date, each works, and they come through the registry."""
+
+    def test_index_is_up_to_date(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "registry.py"), "--check"], capture_output=True,
+                           text=True)
+        self.assertEqual(p.returncode, 0, p.stdout)
+
+    def test_each_package_does_what_its_test_says(self):
+        tests = os.path.join(ROOT, "registry", "tests")
+        names = sorted(n[:-4] for n in os.listdir(tests) if n.endswith(".eng"))
+        self.assertEqual(names, sorted(os.listdir(os.path.join(ROOT, "registry", "packages"))))
+        for name in names:
+            with self.subTest(package=name):
+                path = os.path.join(tests, name + ".eng")
+                with open(os.path.join(tests, name + ".expected"), encoding="utf-8") as f:
+                    expected = f.read()
+                p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "run", path], capture_output=True,
+                                   text=True, cwd=tests)
+                self.assertEqual(p.stdout, expected, p.stderr)
+                exe = os.path.join(BUILD, "package-" + name)
+                engc.build(engc.compile_file(path), exe)
+                self.assertEqual(subprocess.run([exe], capture_output=True, text=True).stdout, expected)
+                if os.path.exists(PLAIN_RS):
+                    p = subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True, cwd=tests)
+                    self.assertEqual(p.stdout, expected, p.stderr)
+
+    def test_through_the_registry(self):
+        import http.server
+        site = tempfile.mkdtemp(dir=BUILD)
+        shutil.copytree(os.path.join(ROOT, "registry", "packages"), os.path.join(site, "packages"))
+        handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=site)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        with open(os.path.join(ROOT, "registry", "index.json"), encoding="utf-8") as f:
+            index = f.read().replace("https://raw.githubusercontent.com/yeszhannnn/plain/main/registry", base)
+        with open(os.path.join(site, "index.json"), "w", encoding="utf-8") as f:
+            f.write(index)
+        env = dict(os.environ, PLAIN_REGISTRY=f"{base}/index.json", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        try:
+            for tool in [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else []):
+                run = lambda *a, cwd=None: subprocess.run([*tool, *a], capture_output=True, text=True, env=env, cwd=cwd)
+                found = run("search", "median").stdout
+                self.assertTrue(found.startswith("stats 1.0.0: the median"), found)
+                app = tempfile.mkdtemp(dir=BUILD)
+                main = os.path.join(app, "main.eng")
+                with open(main, "w") as f:
+                    f.write('use the package "stats" version "1".\nuse the package "validate".\n'
+                            'say the median of (3, 1 and 2).\nif "ana@mail.kz" is an email, say "an email".\n')
+                self.assertEqual(run("get", main).stdout, "got 2 packages; wrote plain.lock\n")
+                self.assertEqual(run("run", main).stdout, "2.0\nan email\n")
+        finally:
+            server.shutdown()
+
+
 class InTheBackground(unittest.TestCase):
     def test_uncaught_error_comes_out_where_the_program_waits(self):
         text = ("set numbers to 1 and 2.\nset job to item 5 of numbers, in the background.\nsay \"waiting\".\n"

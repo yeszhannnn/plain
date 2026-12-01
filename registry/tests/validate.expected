@@ -1,0 +1,9 @@
+[ana@mail.kz]: email
+[ana@kz]: nothing
+[+7 (701) 000-00-00]: phone
+[12]: whole number and decimal
+[-3.25]: decimal
+[https://example.com/a?b=1]: web address
+[2026-12-01]: date
+[   ]: blank
+[hello]: nothing

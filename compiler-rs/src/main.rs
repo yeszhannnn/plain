@@ -140,7 +140,10 @@ fn main() {
         "core" => println!("{}", core::dump_program(&program.prog)),
         "fmt" => {
             let src = std::fs::read_to_string(path).unwrap_or_default();
-            let text = fmt::layout(&src, &program.prog, &program.file);
+            // the layout comes from the sentences as read, before checking (which leaves out generic
+            // functions that are never used)
+            let (parsed, _) = parser::parse_program(&src, path, &mut Lexicon::load()).unwrap_or_else(|e| report(e));
+            let text = fmt::layout(&src, &parsed, &program.file);
             let same = compile_source(&text, path)
                 .map(|p| core::dump_program(&p.prog) == core::dump_program(&program.prog))
                 .unwrap_or(false);
