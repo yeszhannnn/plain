@@ -62,6 +62,8 @@ jobs:
 
   macos:
     name: macOS (plain, the examples natively)
+    # macOS runners are not available to every account: set the repository variable PLAIN_MACOS to true to run it
+    if: vars.PLAIN_MACOS == 'true'
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4

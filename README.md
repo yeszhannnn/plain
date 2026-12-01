@@ -79,7 +79,7 @@ guessing:
 | sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, pages built from sentences (`a page titled … with a heading saying …`) that install on phones, HTML templates, accounts with password hashes, SQLite with `?` parameters only; requests are received and answered in parallel |
 | other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
 | modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "stats" version "1"` from a registry with starter packages (`stats`, `geometry`, `validate`, `csv`, `calendar`: [registry/](registry/README.md)); `plain get` and a SHA-256 lock file |
-| platforms | Linux and macOS natively; `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
+| platforms | Linux natively (macOS should work but is not tested yet); `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
 
 The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes the compiler.
 
@@ -205,8 +205,10 @@ program and every error, that AGENTS.md is correct, that `fmt` restores the layo
 and that the vocabulary of the 2026 edition has not changed. HTTP, sites and packages are tested
 against local servers, so no internet is needed. The tests need clang, libgc, libcurl, SQLite and cargo.
 
-`.github/workflows/ci.yml` runs the tests on Linux (with WebAssembly and Windows builds), builds and runs every
-example on macOS, and runs the examples built for Windows on Windows itself.
+`.github/workflows/ci.yml` runs the tests on Linux (with WebAssembly and Windows builds) and runs the examples
+built for Windows on Windows itself, where they print the same as on Linux. A macOS job builds and runs every
+example natively where macOS runners are available (set the repository variable `PLAIN_MACOS` to `true`); it has
+not run yet.
 
 ## Contributing and license
 

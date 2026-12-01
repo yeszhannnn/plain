@@ -1031,7 +1031,7 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 - `try` works (setjmp/longjmp become WebAssembly exceptions). Work `at the same time` and `in the background` is done one item after another, which gives the same results; there is no garbage collector, so memory is given back when the program ends.
 - A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
 
-`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. The tests check that Windows programs build and link; they have not yet been run on Windows itself.
+`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. Thread-local memory is emulated (`-femulated-tls`, as GCC does on MinGW). CI builds every example this way and runs it on Windows, where all of them print the same as on Linux, except `dates`: Windows has no time zone database, so there only `"UTC"` and offsets like `"+05:00"` work.
 
 ## 13. The vocabulary
 
@@ -1046,8 +1046,10 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 
 ## 14. What is not there yet
 
+- macOS is not tested by CI yet: the job is there, but runs only where macOS runners are available (the repository variable `PLAIN_MACOS`);
+
 - a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
-- sites, the network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
+- sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
 - HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
 - rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7);

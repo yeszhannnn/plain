@@ -17,8 +17,6 @@ jobs:
             target: x86_64-linux
           - os: ubuntu-24.04-arm
             target: aarch64-linux
-          - os: macos-latest
-            target: aarch64-macos
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -37,8 +35,29 @@ jobs:
           name: ${{ matrix.target }}
           path: plain-*.tar.gz*
 
+  build-macos:
+    # macOS runners are not available to every account: set the repository variable PLAIN_MACOS to true
+    if: vars.PLAIN_MACOS == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build plain
+        run: cargo build --release --manifest-path compiler-rs/Cargo.toml
+      - name: Pack
+        run: |
+          name="plain-${GITHUB_REF_NAME}-aarch64-macos"
+          mkdir "$name"
+          cp compiler-rs/target/release/plain README.md AGENTS.md SPEC.md LICENSE-MIT LICENSE-APACHE "$name/"
+          tar czf "$name.tar.gz" "$name"
+          shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aarch64-macos
+          path: plain-*.tar.gz*
+
   publish:
-    needs: build
+    needs: [build, build-macos]
+    if: always() && needs.build.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
