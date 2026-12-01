@@ -110,6 +110,18 @@ const VALUE_MARKERS: [&str; 4] = ["find", "calculate", "compute", "get"];
 const PARAM_INTRO: [&str; 3] = ["a", "an", "some"];
 const PARAM_SELF: [&str; 2] = ["someone", "somebody"];
 const PLACEHOLDER: &str = "zzparam";
+/// Words of the language that may also be names: commands that start a sentence. Once "set output to 5"
+/// makes "output" a name, "output" is read both ways, and a sentence that fits both is an error.
+const NAMEABLE: [&str; 23] = [
+    "PRINT", "REPEAT", "ADD", "INC", "SUB", "DEC", "DOUBLE", "HALVE", "KEEP", "REPLY", "EXIT", "RETURN", "REMOVE", "SORT",
+    "REVERSE", "ASK", "READ", "FETCH", "SEND", "WAIT", "RUN", "ANYTHING", "USE",
+];
+
+fn nameable(tok: Option<&Tok>) -> bool {
+    tok.is_some_and(|t| {
+        NAMEABLE.contains(&t.kind.as_str()) && t.value.chars().next().is_some_and(|c| c.is_alphabetic()) && !t.value.contains(' ')
+    })
+}
 
 fn sl(toks: &[Tok], a: usize, b: usize) -> &[Tok] {
     let b = b.min(toks.len());
@@ -1084,6 +1096,15 @@ impl<'a> Parser<'a> {
         if i >= toks.len() {
             return Ok(vec![]);
         }
+        if nameable(toks.get(i)) && self.scope_of(&toks[i].value).is_some() {
+            let mut res = vec![(self.make_var(&toks[i].value), i + 1)];
+            res.extend(self.word_atoms(toks, i)?);
+            return Ok(res);
+        }
+        self.word_atoms(toks, i)
+    }
+
+    fn word_atoms(&mut self, toks: &[Tok], i: usize) -> Res<Cands> {
         let t = &toks[i];
         let k = t.kind.as_str();
         let one = |e: E| Ok(vec![(e, i + 1)]);
@@ -2225,6 +2246,9 @@ impl<'a> Parser<'a> {
             let text = toks.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
             res.push(Target::Var(Tok::word(&value, &text)));
         }
+        if toks.len() == 1 && nameable(toks.first()) {
+            res.push(Target::Var(Tok::word(&toks[0].value, &toks[0].text)));
+        }
         if toks.len() == 1 && (toks[0].kind == "WORD" || toks[0].kind == "IT") {
             let mut t = toks[0].clone();
             if t.kind == "IT" {
@@ -2460,7 +2484,15 @@ impl<'a> Parser<'a> {
             );
         }
         let cut = top_positions(toks, &["COMMA"]).first().copied();
-        let head = sl(toks, 0, cut.unwrap_or(toks.len()));
+        let mut head = sl(toks, 0, cut.unwrap_or(toks.len()));
+        let renamed: Rc<Vec<Tok>>;
+        if head.len() > 1 && nameable(head.get(1)) {
+            let mut v = head.to_vec();
+            v[1] = Tok::word(&head[1].value, &head[1].text);
+            renamed = Rc::new(v);
+            self.keep.push(renamed.clone()); // memo keys point into it
+            head = &renamed[..];
+        }
         let usage = "Write it like: for every guest in the guests, or: for every n from 1 to 10.";
         if head.len() < 4 || head[1].kind != "WORD" {
             return self.err(usage);

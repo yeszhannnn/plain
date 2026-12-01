@@ -221,7 +221,7 @@ say the words of (poem in lowercase).          скобки, чтобы окон
 
 Имя может состоять из нескольких слов: `set unit price to 4.50 dollars.`, `add 1 to cup count.`, `say total price.` Такое имя появляется при первом присваивании и дальше узнаётся целиком. Первым словом не может быть `item`, `items`, `first`, `last`, `file`, `new`, `every`, `each`, в имени не может быть `of`, `in`, `with` и слов языка.
 
-Слова языка (`double`, `keep`, `make`, `show` и другие из `lexicon.json`) нельзя использовать как имена; компилятор так и говорит: `"double" is a word the language already uses, so it can't be a name.`
+Command words, the ones that start a sentence (`say`, `show`, `output`, `double`, `halve`, `keep`, `add`, `increase`, `remove`, `sort`, `reverse`, `ask`, `read`, `fetch`, `send`, `wait`, `run`, `reply`, `answer`, `return`, `quit`, `use`, `something`, …), can be names: `set output to 5.` After that the word is read both as the name and as the command, and a sentence that fits both readings is an ambiguity error; `double double.` doubles the name `double`. Other words of the language (`is`, `of`, `to`, `and`, `then`, `joined`, `rounded`, …) can't be names: `"then" is a word the language already uses, so it can't be a name.`
 
 ### 4.2 Присваивание
 

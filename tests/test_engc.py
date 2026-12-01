@@ -376,7 +376,7 @@ class OwnWords(unittest.TestCase):
         self.assertEqual(native(text)[0], expected)
 
     def test_reserved_words_explained(self):
-        for text, part in (("set double to 5.\n", '"double" is a word the language already uses'),
+        for text, part in (("set then to 5.\n", '"then" is a word the language already uses'),
                            ("set a to 5.\n", '"a", "an" and "the" are left out')):
             with self.assertRaises(EngError) as e:
                 engc.compile_source(text)
@@ -997,6 +997,16 @@ class ExactNumbers(unittest.TestCase):
         self.assertEqual(native(text)[0], expected)
 
 
+class CommandWordsAsNames(unittest.TestCase):
+    def test_command_words_can_be_names(self):
+        text = ("set output to 5.\nset double to output times 2.\nsay output and then double.\ndouble double.\n"
+                "say double.\nfor every show in (\"a\" and \"b\"), say show.\nset keep to 1, 2 and 3.\n"
+                "say the sum of keep.\n")
+        expected = "5 10\n20\na\nb\n6\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+
+
 class Editions(unittest.TestCase):
     """Within an edition the meaning of words never changes: phrases may be added, never changed or removed."""
 
@@ -1108,7 +1118,7 @@ BAD_PROGRAMS = [
     "say 19.999 dollars.\n",
     "say 5 dollars * 2 dollars.\n",
     "say 5 dollars mod 2.\n",
-    "set double to 5.\n",
+    "set then to 5.\n",
     "set a to 5.\n",
     "a number is even if it plus.\n",
     'say the form field "x".\n',

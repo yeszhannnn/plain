@@ -65,8 +65,10 @@ say the number of items in guests.
   after `set age to 18` is an error.
 - Whole numbers and decimals are different types. A whole number becomes a decimal where a decimal
   is needed. `7 / 2` is 3; `7.0 / 2` is 3.5.
-- Names may have several words (`unit price`). A name can't be a word of the language: `double`,
-  `show`, `keep`, `joined`, `is`, `of`. The compiler says so; pick another name.
+- Names may have several words (`unit price`). Command words (`output`, `show`, `double`, `keep`,
+  `answer`, …) can be names: `set output to 5.` Then `double output.` doubles it, and a sentence
+  that could mean both is an error. Words that hold sentences together (`is`, `of`, `to`, `and`,
+  `then`, `joined`, …) can't be names; the compiler says so.
 - A name can't start with `item`, `items`, `first`, `last`, `file`, `new`, `every`, `each`.
 
 ## Arithmetic and grouping
@@ -329,7 +331,7 @@ answer is checked against the declared type.
 | You wrote | The problem | Write instead |
 |---|---|---|
 | `say 1 plus 2 times 3.` | two readings | `say 1 plus (2 times 3).` |
-| `set double to 5.` | `double` is a word of the language | another name: `set factor to 5.` |
+| `set then to 5.` | `then` holds sentences together | another name: `set later to 5.` |
 | `set a to 5.` | `a` is dropped before reading | a real word: `set amount to 5.` |
 | `say the sum of 1, 2 and 3.` | the list is read as several values | `say the sum of (1, 2 and 3).` |
 | `set p to 10 dollars * 0.15.` | money must be rounded | `set p to (10 dollars * 0.15) rounded.` |

@@ -41,6 +41,15 @@ VALUE_MARKERS = {"find", "calculate", "compute", "get"}
 PARAM_INTRO = {"a", "an", "some"}
 PARAM_SELF = {"someone", "somebody"}
 PLACEHOLDER = "zzparam"
+# Words of the language that may also be names: commands that start a sentence. Once "set output to 5"
+# makes "output" a name, "output" is read both ways, and a sentence that fits both is an error.
+NAMEABLE = {"PRINT", "REPEAT", "ADD", "INC", "SUB", "DEC", "DOUBLE", "HALVE", "KEEP", "REPLY", "EXIT", "RETURN",
+            "REMOVE", "SORT", "REVERSE", "ASK", "READ", "FETCH", "SEND", "WAIT", "RUN", "ANYTHING", "USE"}
+
+
+def nameable(tok):
+    return tok is not None and tok.kind in NAMEABLE and isinstance(tok.value, str) and tok.value[:1].isalpha() and \
+        " " not in tok.value
 
 
 def unique(items, key=str):
@@ -655,6 +664,12 @@ class Parser:
     def atoms(self, toks, i):
         if i >= len(toks):
             return []
+        t = toks[i]
+        if nameable(t) and self.scope_of(t.value) is not None:
+            return [(self.make_var(t.value), i + 1)] + self.word_atoms(toks, i)
+        return self.word_atoms(toks, i)
+
+    def word_atoms(self, toks, i):
         t = toks[i]
         k = t.kind
         if k == "NUM":
@@ -1362,6 +1377,8 @@ class Parser:
                                  for t in toks) and \
                 toks[0].value not in INDEX_WORDS | SLICE_WORDS | {"first", "last", "file", "new", "every", "each"}:
             res.append(("var", Tok("WORD", " ".join(t.value for t in toks), " ".join(t.text for t in toks))))
+        if len(toks) == 1 and nameable(toks[0]):
+            res.append(("var", Tok("WORD", toks[0].value, toks[0].text)))
         if len(toks) == 1 and toks[0].kind in ("WORD", "IT"):
             t = toks[0]
             if t.kind == "IT":
@@ -1490,6 +1507,8 @@ class Parser:
                      "set pages to the page at link for every link in links, at the same time.")
         cut = next(iter(top_positions(toks, ("COMMA",))), None)
         head = toks[:cut] if cut is not None else toks
+        if len(head) > 1 and nameable(head[1]):
+            head = [head[0], Tok("WORD", head[1].value, head[1].text)] + list(head[2:])
         if len(head) < 4 or head[1].kind != "WORD":
             self.err('Write it like: for every guest in the guests, or: for every n from 1 to 10.')
         if is_word(head[2], "in"):
