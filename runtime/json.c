@@ -260,6 +260,10 @@ void pl_json_write(Buf *b, int64_t v, const char *d) {
     case 'b': buf_puts(b, v ? "true" : "false"); break;
     case 'F':
     case 'J': buf_puts(b, "null"); break;   /* a function or background work is not data */
+    case '?':
+        if (!v) buf_puts(b, "null");
+        else pl_json_write(b, pl_desc_boxed(d + 1) ? *(int64_t *)(intptr_t)v : v, d + 1);
+        break;
     case 'C': json_float(b, (double)v / pl_money_scale(d)); break;
     case 'R': json_float(b, pl_ratio_to_float((Ratio *)(intptr_t)v)); break;
     case 'K': {
@@ -324,6 +328,11 @@ int64_t pl_json_read(J *j, const char *d) {
     case 'b': return j && j->type == J_BOOL ? j->i : 0;
     case 'F':
     case 'J': return 0;
+    case '?': {
+        if (!j || j->type == J_NULL) return 0;
+        int64_t v = pl_json_read(j, d + 1);
+        return pl_desc_boxed(d + 1) ? (int64_t)(intptr_t)pl_box(v) : v;
+    }
     case 'C': return j && j->type == J_NUM ? llround((j->is_float ? j->d : (double)j->i) * pl_money_scale(d)) : 0;
     case 'R': {
         char tmp[64];
@@ -378,6 +387,7 @@ int pl_json_fits(J *j, const char *d) {
     case 'b': return j->type == J_BOOL;
     case 'F':
     case 'J': return 0;
+    case '?': return j->type == J_NULL || pl_json_fits(j, d + 1);
     case 'K': {
         if (j->type != J_OBJ) return 0;
         const Kind *k = pl_kind(d);

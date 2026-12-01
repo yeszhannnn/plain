@@ -158,7 +158,13 @@ def is_kind_decl(text):
     if words and words[0].lower() in ("every", "each"):
         words = ["a"] + words[1:]
     return len(words) >= 4 and words[0].lower() in KIND_INTRO and (words[2].lower() in ("has", "have") or
-                                                                   is_kind_of(words))
+                                                                   is_kind_of(words) or is_one_of(words))
+
+
+def is_one_of(words):
+    """a shape is either a circle or a square / a shape is one of a circle, a square and a triangle"""
+    w = [x.lower() for x in words]
+    return len(w) >= 5 and w[2] == "is" and (w[3] == "either" or w[3:5] == ["one", "of"])
 
 
 def is_adjective_decl(text):
@@ -268,6 +274,27 @@ def parse_kind_decl(sentence, lx, kinds):
     toks = canonical(sentence.text, sentence.line, sentence.file, lx)
     if toks and is_word(toks[0], "every", "each"):
         toks = toks[1:]
+    if len(toks) >= 3 and toks[0].kind == "WORD" and toks[1].kind == "IS" and \
+            (is_word(toks[2], "either") or toks[2].kind == "ONEOF"):
+        members, expect_name = [], True
+        for t in toks[3:]:
+            if expect_name and t.kind == "WORD":
+                members.append(t.value)
+                expect_name = False
+            elif not expect_name and t.kind in ("COMMA", "AND", "OR"):
+                expect_name = True
+            else:
+                fail("Write it like: a shape is either a circle or a square.")
+        if expect_name or len(members) < 2:
+            fail("Write it like: a shape is either a circle or a square.")
+        name = toks[0].value
+        if name in members:
+            fail(f'A {name} can\'t be one of its own choices.')
+        if len(set(members)) < len(members):
+            fail(f'A {name} names the same kind twice.')
+        if name in kinds.by_name:
+            fail(f'"{name}" is already described above.')
+        return KindInfo(name, toks[0].text, [], {}, line=sentence.line, file=sentence.file, members=members)
     parent = ""
     if len(toks) >= 4 and toks[0].kind == "WORD" and toks[1].kind == "IS" and is_word(toks[2], "kind") and \
             is_word(toks[3], "of"):
@@ -305,6 +332,21 @@ def parse_kind_decl(sentence, lx, kinds):
 def resolve_inheritance(kinds):
     """A kind of another kind starts with all of its fields. "a kind of thing" has no parent."""
     done = set()
+    for u in list(kinds.by_name.values()):          # "a shape is either a circle or a square"
+        for m in u.members:
+            k = kinds.by_name.get(m)
+            if k is None:
+                raise EngError(f'I don\'t know the kind "{m}". Describe it first, for example: a {m} has a name.',
+                               u.line, u.file)
+            if k.parent and k.parent != u.name:
+                raise EngError(f'A {m} is already a kind of {k.parent}, so it can\'t also be one of the choices of '
+                               f'a {u.name}.', u.line, u.file)
+            k.parent = u.name
+    for k in list(kinds.by_name.values()):
+        u = kinds.by_name.get(k.parent)
+        if u is not None and u.members and k.name not in u.members:
+            raise EngError(f'A {u.name} is either {english_choices(u.members)}, so a {k.name} can\'t be a kind of '
+                           f'it. Add it to the choices instead.', k.line, k.file)
 
     def full(k, chain):
         if k.name in done:
@@ -343,6 +385,9 @@ def spec_of(toks, kinds):
     t = toks[0]
     if len(toks) == 1 and t.kind.startswith("CUR_"):       # a price (dollars)
         return ("money", t.kind[4:])
+    if len(toks) >= 3 and toks[-2].kind == "OR" and toks[-1].kind == "NOTHING":    # text or nothing
+        inner = spec_of(toks[:-2], kinds)
+        return inner and (inner if inner[0] == "kind" else ("maybe", inner))
     if t.kind == "LISTOF":
         inner = spec_of(toks[1:], kinds)
         return inner and ("list", inner)
@@ -482,6 +527,10 @@ def is_web_rule(s):
     return isinstance(s.cond, Builtin) and s.cond.name == "web_is"
 
 
+def english_choices(names):
+    return ", ".join(f"a {n}" for n in names[:-1]) + f" or a {names[-1]}"
+
+
 def make_families(funcs, kinds):
     """Definitions with the same words for different kinds ("to describe an animal", "to describe a dog") form a
     family. A call goes to one function that picks the version for the kind the value really has."""
@@ -515,11 +564,26 @@ def make_families(funcs, kinds):
                     p in base.param_kinds:
                 family.param_kinds[p] = base.param_kinds[p]
         order = sorted(zip(members, at), key=lambda c: -kinds.depth(c[1]))
+        if root.members and root.name not in {k.name for k in at}:     # every choice must have a version
+            for choice in leaf_choices(kinds, root):
+                if not any(kinds.is_sub(choice, k) for k in at):
+                    raise EngError(f'There is no "{family_phrase(family, pos, choice)}", and a {root.name} can be a '
+                                   f'{choice.name}. Write "to {family_phrase(family, pos, choice)}, ..." or one for '
+                                   f'every {root.name}.', base.line, base.file)
         family.dispatch = (pos, order, root)
         family.adjective = base.adjective
         for m in members:
             m.member_of = name
         funcs.sigs.append(family)
+
+
+def leaf_choices(kinds, union):
+    """The kinds a value of a one-of kind can really be: its choices, and their choices in turn."""
+    out = []
+    for m in union.members:
+        k = kinds.by_name[m]
+        out += leaf_choices(kinds, k) if k.members else [k]
+    return out
 
 
 def family_phrase(fam, pos, root):
@@ -1098,6 +1162,8 @@ class Parser:
                     if m < len(toks) and toks[m].kind == "TIMES"]
         if k == "JOINED":
             return [(Builtin("join", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
+        if k == "DEFAULTING":                       # the phone of ana defaulting to "none"
+            return [(Builtin("or_else", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
         if k in ("TIME_AFTER", "TIME_BEFORE"):     # 3 days after "2026-12-01"
             name = t.value.split()[0].rstrip("s") + "s_" + t.value.split()[1]
             return [(Builtin(name, [d, a]), m) for d, m in self.tight(toks, j + 1)]

@@ -53,6 +53,11 @@ char *buf_take(Buf *b);
 void buf_piece(Buf *b, const char *s);
 const char *pl_format(Buf *b, int64_t v, const char *desc);
 const char *pl_skip_desc(const char *desc);
+/* "?i": a value or nothing. Whole numbers, decimals, yes/no and money are kept in a box; other values are
+ * pointers already, and nothing is NULL. */
+int pl_desc_boxed(const char *desc);
+void *pl_box(int64_t v);
+int64_t pl_unbox_or(void *box, int64_t otherwise);
 void pl_money_text(Buf *b, int64_t v, const char *desc);   /* desc "C2dollars." */
 double pl_money_scale(const char *desc);
 void pl_format_float(char *out, size_t size, double x);

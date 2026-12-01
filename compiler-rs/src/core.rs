@@ -38,6 +38,7 @@ pub enum Spec {
     Table(Box<Spec>),
     Money(String),
     Ratio,
+    Maybe(Box<Spec>),
 }
 
 pub fn spec_words(spec: &Spec) -> String {
@@ -51,6 +52,7 @@ pub fn spec_words(spec: &Spec) -> String {
         Spec::Text => "texts".into(),
         Spec::Bool => "yes/no values".into(),
         Spec::Ratio => "exact numbers".into(),
+        Spec::Maybe(s) => format!("{} or nothing", spec_words(s)),
     }
 }
 
@@ -72,6 +74,7 @@ pub fn spec_phrase(spec: &Spec) -> String {
         Spec::Text => "text".into(),
         Spec::Bool => "yes or no".into(),
         Spec::Ratio => "an exact number".into(),
+        Spec::Maybe(s) => format!("{} or nothing", spec_phrase(s)),
     }
 }
 
@@ -274,6 +277,7 @@ pub struct KindInfo {
     pub field_specs: RefCell<IndexMap<String, Spec>>,
     pub parent: String,                           // "a dog is a kind of animal": the kind it is a kind of
     pub own: Vec<String>,                         // the fields written for this kind itself
+    pub members: Vec<String>,                     // "a shape is either a circle or a square": circle, square
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -526,7 +530,7 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 106] = [
+const BUILTIN_FORMS: [(&str, &str); 107] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -622,6 +626,7 @@ const BUILTIN_FORMS: [(&str, &str); 106] = [
     ("json_texts", "the texts at the path {0} in {1}"),
     ("json_ints", "the numbers at the path {0} in {1}"),
     ("json_floats", "the decimals at the path {0} in {1}"),
+    ("or_else", "{0} defaulting to {1}"),
     ("pattern_all", "every match of the pattern {0} in {1}"),
     ("pattern_replace", "{0} with every match of the pattern {1} replaced by {2}"),
     ("ui_page", "a page titled {0} with {1}"),

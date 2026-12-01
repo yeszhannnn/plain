@@ -625,6 +625,9 @@
     "JSON_FLOATS": [
       "decimals at path"
     ],
+    "DEFAULTING": [
+      "defaulting to"
+    ],
     "PATMATCH": [
       "matches pattern",
       "match pattern"
@@ -713,7 +716,8 @@
       "is nothing"
     ],
     "ISSOMETHING": [
-      "is not nothing"
+      "is not nothing",
+      "is something"
     ],
     "TRY": [
       "try following",

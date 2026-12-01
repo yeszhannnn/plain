@@ -175,8 +175,18 @@ void pl_format_float(char *out, size_t size, double x) {
     if (!strpbrk(out, ".eni")) strncat(out, ".0", size - strlen(out) - 1);
 }
 
+int pl_desc_boxed(const char *d) { return *d == 'i' || *d == 'f' || *d == 'b' || *d == 'C'; }
+
+void *pl_box(int64_t v) {
+    int64_t *p = GC_MALLOC_ATOMIC(sizeof(int64_t));
+    *p = v;
+    return p;
+}
+
+int64_t pl_unbox_or(void *box, int64_t otherwise) { return box ? *(int64_t *)box : otherwise; }
+
 const char *pl_skip_desc(const char *d) {
-    if (*d == 'L') return pl_skip_desc(d + 1);
+    if (*d == 'L' || *d == '?') return pl_skip_desc(d + 1);
     if (*d == 'M') return pl_skip_desc(pl_skip_desc(d + 1));
     if (*d == 'K' || *d == 'C') return strchr(d, '.') + 1;
     return d + 1;
@@ -261,6 +271,10 @@ const char *pl_format(Buf *b, int64_t v, const char *d) {
         return d + 1;
     case 'C':
         pl_money_text(b, v, d);
+        return pl_skip_desc(d);
+    case '?':
+        if (!v) buf_puts(b, "nothing");
+        else pl_format(b, pl_desc_boxed(d + 1) ? *(int64_t *)(intptr_t)v : v, d + 1);
         return pl_skip_desc(d);
     case 'L': {
         List *l = (List *)(intptr_t)v;
@@ -827,6 +841,7 @@ typedef struct {
 
 static int64_t deep(int64_t v, const char *d, Seen *seen) {
     switch (*d) {
+    case '?': return !v || pl_desc_boxed(d + 1) ? v : deep(v, d + 1, seen);   /* a box never changes */
     case 's': return (int64_t)(intptr_t)pl_strdup((const char *)(intptr_t)v);
     case 'L': {
         List *l = (List *)(intptr_t)v, *c = pl_list_of(d + 1);

@@ -263,7 +263,18 @@ pub fn is_kind_decl(text: &str) -> bool {
     if !words.is_empty() && (words[0] == "every" || words[0] == "each") {
         words[0] = "a".into();
     }
-    words.len() >= 4 && KIND_INTRO.contains(&words[0].as_str()) && (words[2] == "has" || words[2] == "have" || is_kind_of(&words))
+    words.len() >= 4 && KIND_INTRO.contains(&words[0].as_str()) && (words[2] == "has" || words[2] == "have" || is_kind_of(&words) || is_one_of(&words))
+}
+
+/// a shape is either a circle or a square / a shape is one of a circle, a square and a triangle
+fn is_one_of(w: &[String]) -> bool {
+    w.len() >= 5 && w[2] == "is" && (w[3] == "either" || (w[3] == "one" && w[4] == "of"))
+}
+
+pub fn english_choices(names: &[String]) -> String {
+    let (last, rest) = names.split_last().unwrap();
+    let head: Vec<String> = rest.iter().map(|n| format!("a {}", n)).collect();
+    format!("{} or a {}", head.join(", "), last)
 }
 
 #[derive(Default)]
@@ -381,6 +392,47 @@ fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &mut [KindInfo]) ->
     if !toks.is_empty() && toks[0].is_word(&["every", "each"]) {
         toks.remove(0);
     }
+    if toks.len() >= 3 && toks[0].kind == "WORD" && toks[1].kind == "IS" && (toks[2].is_word(&["either"]) || toks[2].kind == "ONEOF") {
+        let shape = || fail("Write it like: a shape is either a circle or a square.".into());
+        let (mut members, mut expect_name) = (Vec::<String>::new(), true);
+        for t in &toks[3..] {
+            if expect_name && t.kind == "WORD" {
+                members.push(t.value.clone());
+                expect_name = false;
+            } else if !expect_name && (t.kind == "COMMA" || t.kind == "AND" || t.kind == "OR") {
+                expect_name = true;
+            } else {
+                return Err(shape());
+            }
+        }
+        if expect_name || members.len() < 2 {
+            return Err(shape());
+        }
+        let name = toks[0].value.clone();
+        if members.contains(&name) {
+            return Err(fail(format!("A {} can't be one of its own choices.", name)));
+        }
+        if members.iter().collect::<HashSet<_>>().len() < members.len() {
+            return Err(fail(format!("A {} names the same kind twice.", name)));
+        }
+        if kinds.iter().any(|k| k.name == name) {
+            return Err(fail(format!("\"{}\" is already described above.", name)));
+        }
+        return Ok(Some(KindInfo {
+            name,
+            display: toks[0].text.clone(),
+            own: vec![],
+            fields: vec![],
+            field_display: IndexMap::new(),
+            id: Cell::new(0),
+            line: sentence.line,
+            file: sentence.file.clone(),
+            raw_specs: vec![],
+            field_specs: RefCell::new(IndexMap::new()),
+            parent: String::new(),
+            members,
+        }));
+    }
     let mut parent = String::new();
     let field_toks: Vec<Tok>;
     if toks.len() >= 4 && toks[0].kind == "WORD" && toks[1].kind == "IS" && toks[2].is_word(&["kind"]) && toks[3].is_word(&["of"]) {
@@ -432,11 +484,40 @@ fn parse_kind_decl(sentence: &Sentence, lx: &Lexicon, kinds: &mut [KindInfo]) ->
         raw_specs: specs,
         field_specs: RefCell::new(IndexMap::new()),
         parent,
+        members: vec![],
     }))
 }
 
 /// A kind of another kind starts with all of its fields. "a kind of thing" has no parent.
 fn resolve_inheritance(kinds: &mut [KindInfo]) -> Res<()> {
+    // "a shape is either a circle or a square"
+    for u in 0..kinds.len() {
+        for m in kinds[u].members.clone() {
+            let (uname, line, file) = (kinds[u].name.clone(), kinds[u].line, kinds[u].file.clone());
+            let Some(k) = kinds.iter().position(|k| k.name == m) else {
+                return Err(EngError::new(format!("I don't know the kind \"{}\". Describe it first, for example: a {} has a name.", m, m), line, &file));
+            };
+            if !kinds[k].parent.is_empty() && kinds[k].parent != uname {
+                return Err(EngError::new(
+                    format!("A {} is already a kind of {}, so it can't also be one of the choices of a {}.", m, kinds[k].parent, uname),
+                    line,
+                    &file,
+                ));
+            }
+            kinds[k].parent = uname;
+        }
+    }
+    for k in kinds.iter() {
+        if let Some(u) = kinds.iter().find(|u| u.name == k.parent) {
+            if !u.members.is_empty() && !u.members.contains(&k.name) {
+                return Err(EngError::new(
+                    format!("A {} is either {}, so a {} can't be a kind of it. Add it to the choices instead.", u.name, english_choices(&u.members), k.name),
+                    k.line,
+                    &k.file,
+                ));
+            }
+        }
+    }
     let mut done: HashSet<String> = HashSet::new();
     fn full(i: usize, kinds: &mut [KindInfo], chain: &HashSet<String>, done: &mut HashSet<String>) -> Res<()> {
         if done.contains(&kinds[i].name) {
@@ -513,6 +594,10 @@ fn spec_of(toks: &[Tok], kinds: &Kinds) -> Option<Spec> {
         if let Some(code) = t.kind.strip_prefix("CUR_") {
             return Some(Spec::Money(code.to_string())); // a price (dollars)
         }
+    }
+    if toks.len() >= 3 && toks[toks.len() - 2].kind == "OR" && toks[toks.len() - 1].kind == "NOTHING" {
+        // text or nothing
+        return spec_of(&toks[..toks.len() - 2], kinds).map(|s| if matches!(s, Spec::Kind(_)) { s } else { Spec::Maybe(Box::new(s)) });
     }
     if t.kind == "LISTOF" {
         return spec_of(&toks[1..], kinds).map(|s| Spec::List(Box::new(s)));
@@ -778,7 +863,21 @@ pub fn is_web_rule(s: &Stmt) -> bool {
 
 /// Definitions with the same words for different kinds ("to describe an animal", "to describe a dog") form a
 /// family. A call goes to one function that picks the version for the kind the value really has.
-fn make_families(funcs: &mut Funcs, kinds: &Kinds) {
+/// The kinds a value of a one-of kind can really be: its choices, and their choices in turn.
+fn leaf_choices(kinds: &Kinds, union: &KindInfo) -> Vec<Kind> {
+    let mut out = Vec::new();
+    for m in &union.members {
+        let k = kinds.by_name[m].clone();
+        if k.members.is_empty() {
+            out.push(k);
+        } else {
+            out.extend(leaf_choices(kinds, &k));
+        }
+    }
+    out
+}
+
+fn make_families(funcs: &mut Funcs, kinds: &Kinds) -> Res<()> {
     let mut groups: IndexMap<String, Vec<Sig>> = IndexMap::new();
     for sig in &funcs.sigs {
         let shape: Vec<String> = sig
@@ -839,6 +938,11 @@ fn make_families(funcs: &mut Funcs, kinds: &Kinds) {
         for m in members {
             *m.member_of.borrow_mut() = name.clone();
         }
+        let missing = if !root.members.is_empty() && !at.iter().any(|k| k.name == root.name) {
+            leaf_choices(kinds, &root).into_iter().find(|c| !at.iter().any(|k| kinds.is_sub(&c.name, &k.name)))
+        } else {
+            None
+        };
         let family = Rc::new(FuncSig {
             name,
             display: base.display.clone(),
@@ -852,11 +956,24 @@ fn make_families(funcs: &mut Funcs, kinds: &Kinds) {
             param_kinds,
             origin: None,
             member_of: RefCell::new(String::new()),
-            dispatch: Some((pos, order, root)),
+            dispatch: Some((pos, order, root.clone())),
             adjective: base.adjective,
         });
+        if let Some(choice) = missing {
+            // every choice must have a version
+            let phrase = family_phrase(&family, pos, &choice);
+            return Err(EngError::new(
+                format!(
+                    "There is no \"{}\", and a {} can be a {}. Write \"to {}, ...\" or one for every {}.",
+                    phrase, root.name, choice.name, phrase, root.name
+                ),
+                base.line,
+                &base.file,
+            ));
+        }
         funcs.sigs.push(family);
     }
+    Ok(())
 }
 
 /// The family's first line with the deciding value named by the common kind: find the area of a shape.
@@ -1804,6 +1921,10 @@ impl<'a> Parser<'a> {
         }
         if k == "JOINED" {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("join", vec![a.clone(), s]), m)).collect());
+        }
+        if k == "DEFAULTING" {
+            // the phone of ana defaulting to "none"
+            return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("or_else", vec![a.clone(), s]), m)).collect());
         }
         if k == "TIME_AFTER" || k == "TIME_BEFORE" {
             // 3 days after "2026-12-01"
@@ -3324,6 +3445,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             raw_specs: vec![],
             field_specs: RefCell::new(IndexMap::new()),
             parent: String::new(),
+            members: vec![],
         });
     }
     resolve_inheritance(&mut decls)?;
@@ -3347,7 +3469,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             funcs.add(sig);
         }
     }
-    make_families(&mut funcs, &kinds);
+    make_families(&mut funcs, &kinds)?;
     let root: RefCell<Vec<S>> = RefCell::new(Vec::new());
     {
         let mut p = Parser {

@@ -18,6 +18,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
                    lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
+from .parser import english_choices
 from .values import JSON_WANTS, TIME_UNITS, _parse_moment, pattern_problem
 
 
@@ -54,6 +55,21 @@ def MapT(k, v):
 
 
 CURRENCY = {}   # "usd" -> {"name": "dollars", "digits": 2}, set by check()
+
+
+MAYBE_HINT = ' A value that may be nothing is used with "defaulting to": the phone of ana defaulting to "none".'
+
+
+def maybe_hint(msg):
+    """Messages about a value that may be nothing say how to use it (compiler-rs has the same rule)."""
+    if " or nothing" in msg and "defaulting to" not in msg and '"... or nothing"' not in msg and "can't become" not in msg:
+        return msg + MAYBE_HINT
+    return msg
+
+
+def MaybeT(t):
+    """A value or nothing: "a phone (text or nothing)"."""
+    return Con("Maybe", t)
 
 
 def MoneyT(cur):
@@ -143,6 +159,8 @@ def words(t, plural=False):
         return "yes/no values" if plural else "a yes/no value"
     if t.name == "Nothing":
         return "nothing"
+    if t.name == "Maybe":
+        return f"{words(t.args[0], plural)} or nothing"
     if t.name.startswith("Kind:"):
         return f"{t.name[5:]}s" if plural else f"a {t.name[5:]}"
     if t.name == "List":
@@ -185,6 +203,8 @@ def desc(t):
         return "J"
     if t.name == "Ratio":
         return "R"
+    if t.name == "Maybe":
+        return "?" + desc(t.args[0])
     if t.name.startswith("Money:"):
         cur = CURRENCY[t.name[6:]]
         return f"C{cur['digits']}{cur['name']}."
@@ -338,7 +358,7 @@ class Checker:
         return v
 
     def fail(self, msg, line=None, file=None):
-        raise EngError(msg, line or self.line, file or self.file)
+        raise EngError(maybe_hint(msg), line or self.line, file or self.file)
 
     def eq(self, a, b, msg):
         try:
@@ -361,6 +381,9 @@ class Checker:
             s, d = prune(src), prune(dst)
             if isinstance(s, Con) and s.name.startswith("Exact:"):
                 self.fail(UNROUNDED.format(unit=self.unit(s)))
+            if isinstance(s, Con) and isinstance(d, Con) and d.name == "Maybe" and s.name != "Maybe":
+                self.flow(s, d.args[0], lambda a, b: what(a, d))     # a value goes where it may also be nothing
+                return True
             if isinstance(s, Con) and isinstance(d, Con):
                 if not (s.name == "Int" and d.name in ("Float", "Ratio")) and not sub_kind(s, d):
                     self.eq(s, d, lambda: what(s, d))
@@ -525,6 +548,10 @@ class Checker:
         if isinstance(e, Builtin):
             return self.builtin(e)
         if isinstance(e, New):
+            if e.kind.members:
+                first = e.kind.members[0]
+                self.fail(f'A {e.kind.name} is either {english_choices(e.kind.members)}, so make one of those, for '
+                          f'example: a new {first}.')
             fields = self.kind_fields[e.kind.name]
             for key, x in e.inits:
                 self.flow(self.expr(x), fields[key],
@@ -625,8 +652,9 @@ class Checker:
             return res
         if isinstance(e, Nothing):
             t = self.new()
-            self.when_known(t, lambda c: c.name.startswith("Kind:") or self.fail(
-                f'Only things of a kind you described (like "a book has a title") can be nothing, not {words(c)}.'))
+            self.when_known(t, lambda c: c.name.startswith("Kind:") or c.name == "Maybe" or self.fail(
+                f'Only things of a kind you described (like "a book has a title") and values written as '
+                f'"... or nothing" (like "a phone (text or nothing)") can be nothing, not {words(c)}.'))
             return t
         self.fail(f"internal: unknown expression {e}")
 
@@ -647,6 +675,8 @@ class Checker:
             return kind_con(spec[1])
         if spec[0] == "money":
             return MoneyT(spec[1])
+        if spec[0] == "maybe":
+            return MaybeT(self.from_spec(spec[1]))
         return {"int": INT, "float": FLOAT, "text": TEXT, "bool": BOOL, "ratio": RATIO}[spec[0]]
 
     def each_item(self, var, items):
@@ -996,6 +1026,13 @@ class Checker:
             self.eq(a0, ListT(self.new()), lambda: f'Only lists can be joined, and "{sub}" is {words(a0)}.')
             self.eq(ts[1], TEXT, "What goes between the items must be text.")
             return TEXT
+        if n == "or_else":
+            inner = self.new()
+            self.eq(a0, MaybeT(inner), lambda: f'"{english(e.args[0])}" is {words(a0)}, which can\'t be nothing, so '
+                                               f'it needs no "defaulting to".')
+            self.flow(ts[1], inner, lambda s, d: f'"{english(e)}" needs {words(d)} after "defaulting to", '
+                                                 f'not {words(s)}.')
+            return inner
         if n.startswith("json_") and n[5:] in JSON_WANTS:
             for t in ts:
                 self.eq(t, TEXT, lambda: f'"{english(e)}" needs a path and JSON, both text.')

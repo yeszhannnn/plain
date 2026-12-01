@@ -159,6 +159,8 @@ def ratio_of_text(s):
 def fmt(v, t, depth=0):
     """Text of a value for printing; t is the value's type (types.Con)."""
     name = t.name
+    if name == "Maybe":
+        return "nothing" if v is None else fmt(v, t.args[0], depth)
     if name.startswith("Money:"):
         return money_text(v, CURRENCY[name[6:]])
     if name.startswith("Kind:"):
@@ -205,6 +207,8 @@ def lines_of(s):
 def to_data(v, t):
     """A value as plain data for JSON; fields use their key ("first_name")."""
     name = t.name
+    if name == "Maybe":
+        return None if v is None else to_data(v, t.args[0])
     if name.startswith("Kind:"):
         return None if v is None else {k: to_data(v.fields[k], ft) for k, _, ft in KINDS[v.kind]}
     if name == "List":
@@ -229,6 +233,8 @@ def json_text(v, t):
 def fits(v, t):
     """Whether JSON data has the shape of type t (fields of a thing may be missing)."""
     name = t.name
+    if name == "Maybe":
+        return v is None or fits(v, t.args[0])
     if v is None:
         return False
     if name.startswith("Kind:"):
@@ -253,6 +259,8 @@ def fits(v, t):
 def from_data(v, t):
     """JSON data read into a type; anything missing or of the wrong kind becomes zero / empty."""
     name = t.name
+    if name == "Maybe":
+        return None if v is None else from_data(v, t.args[0])
     if name.startswith("Kind:"):
         if not isinstance(v, dict):
             return None

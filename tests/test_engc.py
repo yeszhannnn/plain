@@ -1266,6 +1266,24 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class MaybeValues(unittest.TestCase):
+    def test_every_type_can_be_nothing(self):
+        text = ("a box has a count (number or nothing), a weight (decimal or nothing), a label (text or nothing), "
+                "a flag (yes/no or nothing), a price (dollars or nothing), a marks (a list of numbers or nothing).\n"
+                "set empty to a new box.\nset ok to 1 is 1.\nset full to a new box with count 1, weight 2, label \"x\", flag ok, price 1.50 dollars and marks (1 and 2).\n"
+                "say empty and then full.\nsay (empty as json) and then (full as json).\n"
+                "say (the count of empty defaulting to 7) + (the weight of full defaulting to 0.5).\n"
+                "say (the price of empty defaulting to (2 dollars)) and then (the marks of empty defaulting to (3 and 4)).\n"
+                "set copy to (full as json) as a box.\nsay copy.\nset the label of copy to nothing.\n"
+                "if the label of copy is nothing and the label of full is something, say \"separate\".\n"
+                "set parts to the count of empty, the count of full and nothing.\nsay parts.\n")
+        out = run_text(text)
+        self.assertEqual(native(text)[0], out)
+        self.assertIn("box (count: nothing, weight: nothing, label: nothing, flag: nothing, price: nothing, marks: nothing)", out)
+        self.assertIn('{"count": 1, "weight": 2.0, "label": "x", "flag": true, "price": 1.5, "marks": [1, 2]}', out)
+        self.assertIn("separate\nnothing, 1 and nothing\n", out)
+
+
 class CommandWordsAsNames(unittest.TestCase):
     def test_command_words_can_be_names(self):
         text = ("set output to 5.\nset double to output times 2.\nsay output and then double.\ndouble double.\n"
@@ -1279,7 +1297,7 @@ class CommandWordsAsNames(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
                      "WebAssembly needs wasi-libc and node")
 class WebAssembly(unittest.TestCase):
-    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns", "dates", "anyjson"]
+    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns", "dates", "anyjson", "choices"]
 
     def test_examples_run_the_same(self):
         tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
@@ -1390,6 +1408,13 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
+    'a person has an age (number or nothing).\nset ana to a new person.\nsay (the age of ana) plus 1.\n',
+    'set x to 5.\nsay x defaulting to 3.\n',
+    'a circle has a radius.\na square has a side.\na shape is either a circle or a square.\nset s to a new shape.\n',
+    'a circle has a radius.\na square has a side.\na shape is either a circle or a square.\n'
+    'to describe a circle, say 1.\nto describe a square, say 2.\na dot has a size.\na dot is a kind of shape.\n',
+    'a circle has a radius.\na square has a side.\na line has a length.\na shape is one of a circle, a square and a line.\n'
+    'to describe a circle, say 1.\nto describe a square, say 2.\nset s to a new circle.\ndescribe s.\n',
     'say the number at the path 5 in "{}".\n',
     'say 3 days after "2026-02-30".\n',
     'say "x" days after "2026-02-01".\n',

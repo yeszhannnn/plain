@@ -602,6 +602,8 @@ class Interpreter:
         if n == "join":
             el = self.T(e.args[0]).args[0]
             return args[1].join(fmt(x, el) for x in a)
+        if n == "or_else":
+            return coerce(args[1], self.T(e)) if a is None else a
         if n.startswith("json_") and n[5:] in JSON_WANTS:
             try:
                 return json_at(args[1], a, n[5:])

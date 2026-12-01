@@ -244,6 +244,16 @@ impl<'a> Gen<'a> {
     }
 
     fn conv(&mut self, v: String, src: &Ty, dst: &Ty) -> String {
+        if dst.name() == "Maybe" && src.name() != "Maybe" {
+            // a value goes where it may also be nothing
+            let inner = dst.arg(0).clone();
+            let v = self.conv(v, src, &inner);
+            if llt(&inner) == "ptr" {
+                return v;
+            }
+            let slot = self.to_slot(v, &inner);
+            return self.call("ptr", "pl_box", &format!("i64 {}", slot));
+        }
         if src.name() == "Int" && dst.name() == "Float" {
             let r = self.t();
             self.emit(format!("{} = sitofp i64 {} to double", r, v));
@@ -289,7 +299,7 @@ impl<'a> Gen<'a> {
             "Text" => self.string(""),
             n if n.starts_with("Kind:") => "null".into(),
             n if n.starts_with("Money:") => "0".into(),
-            "Function" | "Job" => "null".into(),
+            "Function" | "Job" | "Maybe" => "null".into(),
             "Ratio" => self.call("ptr", "pl_ratio_from_int", "i64 0"),
             "List" => {
                 let d = self.desc(t.arg(0));
@@ -521,7 +531,7 @@ impl<'a> Gen<'a> {
                     let ot = self.ty(outer);
                     let v = self.expr(outer)?;
                     let mut v = self.to_slot(v, &ot);
-                    if ["List", "Map", "Text"].contains(&ot.name()) || ot.name().starts_with("Kind:") {
+                    if ["List", "Map", "Text", "Maybe"].contains(&ot.name()) || ot.name().starts_with("Kind:") {
                         let d = self.desc(&ot);
                         v = self.call("i64", "pl_deep_copy", &format!("i64 {}, ptr {}", v, d)); // the program goes on
                     }
@@ -826,7 +836,7 @@ impl<'a> Gen<'a> {
             self.emit(format!("{} = icmp {} i32 {}, 0", r, pred, c));
             return Ok(r);
         }
-        if lt.name().starts_with("Kind:") || lt.name() == "Function" || lt.name() == "Job" {
+        if lt.name().starts_with("Kind:") || lt.name() == "Function" || lt.name() == "Job" || lt.name() == "Maybe" {
             self.emit(format!("{} = icmp {} ptr {}, {}", r, pred, a, b));
             return Ok(r);
         }
@@ -1043,6 +1053,22 @@ impl<'a> Gen<'a> {
             }
             "upper" | "lower" | "trim" | "words" | "lines" | "letters" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
             "moment_now" => self.call("ptr", "pl_moment_now", ""),
+            "or_else" => {
+                // the phone of ana defaulting to "none"
+                let inner = t.clone();
+                let d = self.conv(vs[1].clone(), &ts[1], &inner);
+                if llt(&inner) == "ptr" {
+                    let null = self.t();
+                    self.emit(format!("{} = icmp eq ptr {}, null", null, a));
+                    let r = self.t();
+                    self.emit(format!("{} = select i1 {}, ptr {}, ptr {}", r, null, d, a));
+                    r
+                } else {
+                    let ds = self.to_slot(d, &inner);
+                    let slot = self.call("i64", "pl_unbox_or", &format!("ptr {}, i64 {}", a, ds));
+                    self.from_slot(slot, &inner)
+                }
+            }
             "json_int" => self.call("i64", "pl_json_at_int", &format!("ptr {}, ptr {}", vs[1], a)),
             "json_float" => self.call("double", "pl_json_at_float", &format!("ptr {}, ptr {}", vs[1], a)),
             "json_bool" => self.truthy("pl_json_at_bool", &format!("ptr {}, ptr {}", vs[1], a)),

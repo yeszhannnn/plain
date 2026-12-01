@@ -34,7 +34,7 @@ DB_SOURCES = ["db.c"]
 def is_web(prog):
     return any(isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "web_is" for s in prog)
 
-LLT = {"Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void",
+LLT = {"Maybe": "ptr", "Int": "i64", "Float": "double", "Bool": "i1", "Text": "ptr", "List": "ptr", "Map": "ptr", "Nothing": "void",
        "Function": "ptr", "Job": "ptr", "Ratio": "ptr"}
 
 with open(os.path.join(RUNTIME_DIR, "declarations.llvm"), encoding="utf-8") as _f:
@@ -168,6 +168,12 @@ class Gen:
         return b
 
     def conv(self, v, src, dst):
+        if dst.name == "Maybe" and src.name != "Maybe":      # a value goes where it may also be nothing
+            inner = dst.args[0]
+            v = self.conv(v, src, inner)
+            if llt(inner) == "ptr":
+                return v
+            return self.call("ptr", "pl_box", f"i64 {self.to_slot(v, inner)}")
         if src.name == "Int" and dst.name == "Float":
             r = self.f.t()
             self.f.emit(f"{r} = sitofp i64 {v} to double")
@@ -209,7 +215,7 @@ class Gen:
             return "false"
         if t.name == "Text":
             return self.string("")
-        if t.name.startswith("Kind:") or t.name in ("Function", "Job"):
+        if t.name.startswith("Kind:") or t.name in ("Function", "Job", "Maybe"):
             return "null"
         if t.name == "Ratio":
             return self.call("ptr", "pl_ratio_from_int", "i64 0")
@@ -369,7 +375,7 @@ class Gen:
             for k, (_, outer) in enumerate(lam.captures, 1):
                 ot = self.T(outer)
                 v = self.to_slot(self.expr(outer), ot)
-                if ot.name in ("List", "Map", "Text") or ot.name.startswith("Kind:"):
+                if ot.name in ("List", "Map", "Text", "Maybe") or ot.name.startswith("Kind:"):
                     v = self.call("i64", "pl_deep_copy", f"i64 {v}, ptr {self.desc(ot)}")   # the program goes on
                 p = f.t()
                 f.emit(f"{p} = getelementptr inbounds i64, ptr {env}, i64 {k}")
@@ -526,7 +532,7 @@ class Gen:
             c = self.call("i32", "pl_text_cmp", f"ptr {a}, ptr {b}")
             f.emit(f"{r} = icmp {pred} i32 {c}, 0")
             return r
-        if lt.name.startswith("Kind:") or lt.name in ("Function", "Job"):
+        if lt.name.startswith("Kind:") or lt.name in ("Function", "Job", "Maybe"):
             f.emit(f"{r} = icmp {pred} ptr {a}, {b}")
             return r
         if lt.name in ("List", "Map"):
@@ -666,6 +672,17 @@ class Gen:
             return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
+        if n == "or_else":           # the phone of ana defaulting to "none"
+            inner = self.T(e)
+            d = self.conv(vs[1], self.T(e.args[1]), inner)
+            if llt(inner) == "ptr":
+                null = f.t()
+                f.emit(f"{null} = icmp eq ptr {a}, null")
+                r = f.t()
+                f.emit(f"{r} = select i1 {null}, ptr {d}, ptr {a}")
+                return r
+            slot = self.call("i64", "pl_unbox_or", f"ptr {a}, i64 {self.to_slot(d, inner)}")
+            return self.from_slot(slot, inner)
         if n.startswith("json_") and n[5:] in JSON_WANTS:
             want = n[5:]
             if want == "int":

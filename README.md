@@ -68,7 +68,7 @@ guessing:
 | | |
 |---|---|
 | values | whole numbers, decimals, exact numbers (`0.1 exactly + 0.2 exactly is 0.3 exactly`), text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
-| your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind |
+| your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind; one-of kinds (`a shape is either a circle or a square`) whose commands must handle every choice; values that may be nothing only where the type says so (`a phone (text or nothing)`, `defaulting to`) |
 | functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`); command words can be names (`set output to 5`) |
 | text | Unicode-aware case, splitting, joining; patterns (`x matches the pattern "\\d+"`, `every match of the pattern … in x`), checked when compiling |
 | control | `if` / `otherwise`, loops over lists, ranges and conditions, `try` with kinds of errors |
@@ -163,6 +163,7 @@ numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](be
 | `examples/money.eng` | exact money and explicit rounding |
 | `examples/patterns.eng` | patterns: finding, checking and replacing parts of text |
 | `examples/anyjson.eng` | JSON of an unknown shape, read by paths |
+| `examples/choices.eng` | values that may be nothing, one-of kinds |
 | `examples/dates.eng` | dates, time zones, formats |
 | `examples/words.eng` | your own adjectives, names of several words, kinds of errors |
 | `examples/web/notes.eng` | a site with forms, a database and a template |

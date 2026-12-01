@@ -64,6 +64,22 @@ pub fn boolean() -> Ty {
 fn nothing_t() -> Ty {
     mk("Nothing", vec![])
 }
+/// A value or nothing: "a phone (text or nothing)".
+pub fn maybe_t(t: Ty) -> Ty {
+    mk("Maybe", vec![t])
+}
+
+const MAYBE_HINT: &str = " A value that may be nothing is used with \"defaulting to\": the phone of ana defaulting to \"none\".";
+
+/// Messages about a value that may be nothing say how to use it (plainc has the same rule).
+fn maybe_hint(msg: String) -> String {
+    if msg.contains(" or nothing") && !msg.contains("defaulting to") && !msg.contains("\"... or nothing\"") && !msg.contains("can't become") {
+        msg + MAYBE_HINT
+    } else {
+        msg
+    }
+}
+
 fn list_t(t: Ty) -> Ty {
     mk("List", vec![t])
 }
@@ -453,6 +469,7 @@ impl Checker {
             "Text" => p("texts", "text"),
             "Bool" => p("yes/no values", "a yes/no value"),
             "Nothing" => "nothing".into(),
+            "Maybe" => format!("{} or nothing", self.words(&c.args[0], plural)),
             n if n.starts_with("Kind:") => {
                 if plural {
                     format!("{}s", &n[5..])
@@ -511,7 +528,7 @@ impl Checker {
     // ── helpers ──
 
     fn fail<T>(&self, msg: impl Into<String>) -> Res<T> {
-        Err(EngError::new(msg, self.line, &self.file))
+        Err(EngError::new(maybe_hint(msg.into()), self.line, &self.file))
     }
 
     fn eq(&mut self, a: &Ty, b: &Ty, msg: Msg) -> Res<()> {
@@ -547,6 +564,13 @@ impl Checker {
             }
             let msg = |s: Ty, d: Ty, w: Msg2| -> Msg { Rc::new(move |c: &Checker| w(c, &s, &d)) };
             match (&s, &d) {
+                (Ty::C(sc), Ty::C(dc)) if dc.name == "Maybe" && sc.name != "Maybe" => {
+                    // a value goes where it may also be nothing
+                    let (w, d2) = (what.clone(), d.clone());
+                    let inner = dc.args[0].clone();
+                    c.flow(s.clone(), inner, Rc::new(move |c: &Checker, a: &Ty, _b: &Ty| w(c, a, &d2)))?;
+                    Ok(true)
+                }
                 (Ty::C(sc), Ty::C(dc)) => {
                     if !(sc.name == "Int" && (dc.name == "Float" || dc.name == "Ratio")) && !c.sub_kind(sc, dc) {
                         c.eq(&s, &d, msg(s.clone(), d.clone(), what.clone()))?;
@@ -990,6 +1014,14 @@ impl Checker {
             Ex::Call { .. } => self.call(e),
             Ex::Builtin(..) => self.builtin(e),
             Ex::New(kind, inits) => {
+                if !kind.members.is_empty() {
+                    return self.fail(format!(
+                        "A {} is either {}, so make one of those, for example: a new {}.",
+                        kind.name,
+                        crate::parser::english_choices(&kind.members),
+                        kind.members[0]
+                    ));
+                }
                 let fields = self.kind_fields[&kind.name].clone();
                 for (key, x) in inits {
                     let t = self.expr(x)?;
@@ -1179,11 +1211,11 @@ impl Checker {
                 self.when_known(
                     t.clone(),
                     |c, k| {
-                        if k.name.starts_with("Kind:") {
+                        if k.name.starts_with("Kind:") || k.name == "Maybe" {
                             Ok(())
                         } else {
                             c.fail(format!(
-                                "Only things of a kind you described (like \"a book has a title\") can be nothing, not {}.",
+                                "Only things of a kind you described (like \"a book has a title\") and values written as \"... or nothing\" (like \"a phone (text or nothing)\") can be nothing, not {}.",
                                 c.wc(&k, false)
                             ))
                         }
@@ -1224,6 +1256,7 @@ impl Checker {
             Spec::Text => text_t(),
             Spec::Bool => boolean(),
             Spec::Ratio => ratio_t(),
+            Spec::Maybe(s) => maybe_t(self.from_spec(s)),
         }
     }
 
@@ -1844,6 +1877,22 @@ impl Checker {
                 self.eq(&a0, &list_t(v), Rc::new(move |c| format!("Only lists can be joined, and \"{}\" is {}.", sub3, c.words(&a03, false))))?;
                 self.eq(&ts[1], &text_t(), m("What goes between the items must be text."))?;
                 Ok(text_t())
+            }
+            "or_else" => {
+                let inner = self.new();
+                let (x0, a00) = (args[0].clone(), a0.clone());
+                self.eq(
+                    &a0,
+                    &maybe_t(inner.clone()),
+                    Rc::new(move |c| format!("\"{}\" is {}, which can't be nothing, so it needs no \"defaulting to\".", en(&x0), c.words(&a00, false))),
+                )?;
+                let e3 = e.clone();
+                self.flow(
+                    ts[1].clone(),
+                    inner.clone(),
+                    Rc::new(move |c, s, d| format!("\"{}\" needs {} after \"defaulting to\", not {}.", en(&e3), c.words(d, false), c.words(s, false))),
+                )?;
+                Ok(inner)
             }
             _ if n.strip_prefix("json_").map_or(false, |w| crate::dates::JSON_WANTS.contains(&w)) => {
                 for t in &ts {
@@ -2829,6 +2878,7 @@ impl Types {
             "Function" => "F".into(),
             "Ratio" => "R".into(),
             "Job" => "J".into(),
+            "Maybe" => format!("?{}", self.desc(&c.args[0])),
             n if n.starts_with("Money:") => {
                 let (name, digits) = &self.c.currencies[&n[6..]];
                 format!("C{}{}.", digits, name)

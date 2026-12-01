@@ -215,6 +215,26 @@ Field types come from use; write them in brackets when a field is only read (fro
 example): `number`, `decimal`, `text`, `yes/no`, a kind's name, `a list of …`, `a table of …`.
 Versions of one command for different kinds run by the real kind of the thing.
 
+## Nothing, and one of several kinds
+
+```plain
+a contact has a name, a phone (text or nothing) and an age (number or nothing).
+set bob to a new contact with name "Bob" and age 41.
+if the phone of bob is nothing, say "no phone".
+say (the age of bob defaulting to 0) plus 1.
+
+a circle has a radius (decimal).
+a square has a side (decimal).
+a shape is either a circle or a square.
+to find the area of a circle, give back 3.14159 times the radius of the circle times the radius of the circle.
+to find the area of a square, give back the side of the square times the side of the square.
+say the area of (a new square with side 2.0).
+```
+
+Only a value whose type says `or nothing` (or a thing of a kind) can be nothing; use it through `defaulting to` or
+check `is nothing` / `is something`. A command for a one-of kind needs a version for every choice, or it does not
+compile. Kind names are single words. There are no yes/no literals: `set ok to 1 is 1.`
+
 ## Functions as values
 
 ```plain

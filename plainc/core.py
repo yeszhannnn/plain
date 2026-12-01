@@ -136,6 +136,7 @@ class KindInfo:
     field_specs: dict = field(default_factory=dict)   # key -> type written in brackets, or a kind's name
     parent: str = ""          # "a dog is a kind of animal": the kind it is a kind of
     own: list = field(default_factory=list)   # the fields written for this kind itself
+    members: list = field(default_factory=list)   # "a shape is either a circle or a square": circle, square
 
 @dataclass(eq=False)
 class IsKind:
@@ -180,6 +181,8 @@ def spec_words(spec):
         return spec[1].name
     if spec[0] == "money":
         return f"money in {spec[1]}"
+    if spec[0] == "maybe":
+        return f"{spec_words(spec[1])} or nothing"
     return {"int": "numbers", "float": "decimals", "text": "texts", "bool": "yes/no values",
             "ratio": "exact numbers"}[spec[0]]
 
@@ -192,6 +195,8 @@ def spec_phrase(spec):
         return ("an " if spec[1].name[0] in "aeiou" else "a ") + spec[1].name
     if spec[0] == "money":
         return f"money in {spec[1]}"
+    if spec[0] == "maybe":
+        return f"{spec_phrase(spec[1])} or nothing"
     return {"int": "a whole number", "float": "a decimal", "text": "text", "bool": "yes or no",
             "ratio": "an exact number"}[spec[0]]
 
@@ -655,6 +660,7 @@ BUILTIN_FORMS = {
     "json_texts": "the texts at the path {0} in {1}",
     "json_ints": "the numbers at the path {0} in {1}",
     "json_floats": "the decimals at the path {0} in {1}",
+    "or_else": "{0} defaulting to {1}",
     "pattern_all": "every match of the pattern {0} in {1}",
     "pattern_replace": "{0} with every match of the pattern {1} replaced by {2}",
     "ui_page": "a page titled {0} with {1}",

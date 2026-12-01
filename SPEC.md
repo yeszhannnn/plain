@@ -60,6 +60,7 @@ Before reading a sentence, the compiler simplifies it mechanically, in this orde
 | function | `a function that turns x into x times 2` (section 6.5) | `function` |
 | money | `19.99 dollars`, `1999 tenge` (section 3.4.1) | `19.99 dollars` |
 | background work | `X, in the background` (section 5.5.2) | `background work` |
+| a value or nothing | a field written `(text or nothing)` (section 6.4.2) | the value, or `nothing` |
 
 Types are never declared. The compiler infers them from how values are used in the whole program, including the parameters of your own commands and the items of lists.
 
@@ -70,6 +71,7 @@ Types are never declared. The compiler infers them from how values are used in t
 - All items of a list have one type. `1, 2.5 and 3` is a list of decimals: `1.0, 2.5 and 3.0`.
 - Table keys are text or whole numbers; the values are of any one type, lists included.
 - Things of your own kinds are passed by reference, like objects in Java and Python. An empty reference is written `nothing`.
+- Other values are never nothing, unless their type says so: `a phone (text or nothing)` (section 6.4.2).
 
 ## 3. Values
 
@@ -592,6 +594,45 @@ say the area of s for every s in shapes.
 ```
 
 If there is no version for a kind, it is the runtime error `"find the area of a shape" has no version for the kind blob.` The versions of a function must give values of one type.
+
+### 6.4.2 Values that may be nothing
+
+A field can hold a value or nothing; its type is written with `or nothing`:
+
+```text
+a contact has a name, a phone (text or nothing) and an age (number or nothing).
+set bob to a new contact with name "Bob" and age 41.
+say the phone of bob.                                  → nothing
+if the phone of bob is nothing, say "no phone".
+say (the age of bob defaulting to 0) plus 1.           → 42
+set the phone of bob to "555-01".
+set the age of bob to nothing.
+```
+
+- Any type can be written so: `number`, `decimal`, `text`, `yes/no`, money, `a list of …`, `a table of …` (a thing of a kind can always be nothing). A field of such a type starts as `nothing`.
+- A value of the type, or `nothing`, can be stored in it. A name that gets such a value holds a value or nothing too (`set phone to the phone of bob`), and so can be given plain values later.
+- `X is nothing`, `X is something` (also `is not nothing`) check it.
+- It can't be used where a plain value is needed (arithmetic, comparing, sorting, text work): that is a compile error. `X defaulting to Y` gives the value, or `Y` when it is nothing; `Y` has the plain type.
+- It prints as the value or `nothing`; in JSON it is the value or `null`, and a missing or `null` key reads as `nothing`.
+- Natively a whole number, decimal, yes/no or money value that may be nothing is kept in a small box; text, lists, tables and things are kept as they are.
+
+### 6.4.3 One of several kinds
+
+```text
+a card has a number (text) and an amount (decimal).
+a cash has an amount (decimal).
+a transfer has an iban and an amount (decimal).
+a payment is either a card, a cash or a transfer.
+
+to describe a card, say "card ending" and then (letters 13 to 16 of the number of the card).
+to describe a cash, say "cash".
+to describe a transfer, say "transfer from" and then the iban of the transfer.
+```
+
+- `a payment is either a card, a cash or a transfer` (also `is one of`) makes `payment` a kind whose things are always one of the kinds named, each already described. Those kinds become kinds of `payment` (section 6.4.1), so a card, a cash or a transfer can stand where a payment is expected, and `if p is a card` and `p as a card` work.
+- It is closed: no other kind can be a kind of `payment`, a kind named in it can't be a kind of anything else, and `a new payment` is a compile error (make one of the choices).
+- A command or function with versions for the choices must have one for every choice, or one for `payment` itself: `There is no "describe a transfer", and a payment can be a transfer.` A program that compiles never meets a payment it can't handle.
+- A one-of kind has no fields of its own; what is common is reached through the versions.
 
 ### 6.5 Functions as values
 
