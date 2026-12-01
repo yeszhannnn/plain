@@ -1409,6 +1409,12 @@ impl Checker {
             let (l, r, e) = (l.clone(), r.clone(), e.clone());
             Rc::new(move |c: &Checker| format!("I can't compare {} with {} in \"{}\".", c.words(&l, false), c.words(&r, false), en(&e)))
         };
+        if op == "password" {
+            let e2 = e.clone();
+            self.eq(&l, &text_t(), Rc::new(move |_| format!("Only text can match a password hash, in \"{}\".", en(&e2))))?;
+            self.eq(&r, &text_t(), bad)?;
+            return Ok(());
+        }
         if op == "starts" || op == "~=" {
             let e2 = e.clone();
             self.eq(&l, &text_t(), Rc::new(move |_| format!("Only text can start with something, in \"{}\".", en(&e2))))?;
@@ -1775,6 +1781,15 @@ impl Checker {
                 });
                 self.when_known(a0, move |c, k| d1(c, k), Some(default), false)?;
                 Ok(res)
+            }
+            "password_hash" => {
+                let (sub3, a03) = (sub.clone(), a0.clone());
+                self.eq(
+                    &a0,
+                    &text_t(),
+                    Rc::new(move |c| format!("Only text can be hashed as a password, and \"{}\" is {}.", sub3, c.words(&a03, false))),
+                )?;
+                Ok(text_t())
             }
             "upper" | "lower" | "trim" => {
                 self.eq(&a0, &text_t(), needs_text())?;

@@ -723,6 +723,17 @@ that's all.
 - `x as html` (также `escaped for html`) заменяет `& < > " '` на HTML-сущности. `text filled with values` подставляет вместо `{{name}}` значение `name` из таблицы, уже экранированное для HTML; неизвестные имена остаются как есть.
 - Порт берётся из переменной окружения `PORT`, по умолчанию 8080. Нельзя совмещать в одной программе правила сайта и бота.
 
+### 9.7.1 Accounts and passwords
+
+```text
+run the query "insert into people (name, hash) values (?, ?)" on db with name and password hashed as a password.
+if the form field "password" matches the password hash stored hash, set their user to name.
+```
+
+- `x hashed as a password` gives text like `pbkdf2-sha256$600000$<salt>$<key>`: PBKDF2-HMAC-SHA256 with 600,000 rounds and a random 16-byte salt from the system's secure source. Keep only this text, never the password.
+- `p matches the password hash h` (also `matches the hash`) is a yes/no condition. The comparison takes the same time whatever the difference is. Text that is not such a hash matches nothing. A hash made by a native program is checked by the interpreter and the other way round.
+- Visitor ids in the `plain_id` cookie come from the system's secure random source (62 bits), and the cookie is `HttpOnly` and `SameSite=Lax`. A signed-in visitor is simply `their user` (any name of your own) set after the password matched; `examples/web/accounts.eng` shows sign up, sign in and sign out.
+
 ### 9.8 База данных
 
 ```text

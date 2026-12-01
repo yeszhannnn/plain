@@ -311,6 +311,10 @@ when someone posts to "/add"
 that's all.
 ```
 
+Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
+`if the form field "password" matches the password hash stored, set their user to name.`
+(see `examples/web/accounts.eng`). Never store or print the password itself.
+
 Values reach SQL only through `?` and `with …`. `rows as a list of notes` reads the result into
 your kind. `x as html` escapes text; `the file "page.html" filled with values` fills `{{name}}`.
 

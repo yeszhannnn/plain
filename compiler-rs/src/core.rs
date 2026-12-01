@@ -518,12 +518,13 @@ pub fn cmp_words(op: &str) -> &'static str {
         "!=" => "is not",
         "==" | "~=" => "is",
         "contains" => "contains",
+        "password" => "matches the password hash",
         _ => "starts with",
     }
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 58] = [
+const BUILTIN_FORMS: [(&str, &str); 59] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -582,6 +583,7 @@ const BUILTIN_FORMS: [(&str, &str); 58] = [
     ("random_float", "a random decimal from {0} to {1}"),
     ("kind_name", "the kind name of {0}"),
     ("to_exact", "{0} exactly"),
+    ("password_hash", "{0} hashed as a password"),
 ];
 
 pub fn english(e: &Expr, top: bool) -> String {

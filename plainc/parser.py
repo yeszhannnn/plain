@@ -22,7 +22,7 @@ from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, sho
 BINOPS = {"PLUS": ("+", 1), "MINUS": ("-", 1), "MUL": ("*", 2), "TIMES": ("*", 2), "DIV": ("/", 2),
           "MOD": ("%", 2), "POW": ("^", 3)}
 CMPOPS = {"GT": ">", "LT": "<", "GE": ">=", "LE": "<=", "NE": "!=", "IS": "==",
-          "CONTAINS": "contains", "STARTS": "starts"}
+          "CONTAINS": "contains", "STARTS": "starts", "PWMATCH": "password"}
 PREFIX_BUILTINS = {"LENGTH": "length", "SUM": "sum", "AVERAGE": "average", "LARGEST": "largest",
                    "SMALLEST": "smallest", "SQRT": "sqrt", "ABS": "abs", "WORDSOF": "words", "LINESOF": "lines",
                    "LETTERSOF": "letters", "CONTENTS": None, "SIN": "sin", "COS": "cos", "TAN": "tan",
@@ -34,7 +34,8 @@ SPEC_WORDS = {"number": ("int",), "numbers": ("int",), "decimal": ("float",), "d
 MOMENT_FIELDS = ["year", "month", "day", "hour", "minute", "second", "weekday"]
 POSTFIX_BUILTINS = {"SQUARED": "squared", "ROUNDED": "round", "ROUNDUP": "round_up", "ROUNDDOWN": "round_down",
                     "UPPER": "upper", "LOWER": "lower", "TRIMMED": "trim", "ASNUMBER": "to_int",
-                    "ASDECIMAL": "to_float", "ASTEXT": "to_text", "EXACTLY": "to_exact"}
+                    "ASDECIMAL": "to_float", "ASTEXT": "to_text", "EXACTLY": "to_exact",
+                    "HASHED_PW": "password_hash"}
 INDEX_WORDS = {"item", "letter", "character"}
 SLICE_WORDS = {"items", "letters", "characters"}
 VALUE_MARKERS = {"find", "calculate", "compute", "get"}

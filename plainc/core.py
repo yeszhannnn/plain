@@ -553,7 +553,8 @@ def walk_stmts(body):
 
 OP_WORDS = {"+": "plus", "-": "minus", "*": "times", "/": "divided by", "%": "mod", "^": "to the power of"}
 CMP_WORDS = {">": "is more than", "<": "is less than", ">=": "is at least", "<=": "is at most",
-             "!=": "is not", "==": "is", "~=": "is", "contains": "contains", "starts": "starts with"}
+             "!=": "is not", "==": "is", "~=": "is", "contains": "contains", "starts": "starts with",
+             "password": "matches the password hash"}
 
 
 # How builtins are written: "{0} rounded", "the square root of {0}" (compiler-rs has the same table).
@@ -616,6 +617,7 @@ BUILTIN_FORMS = {
     "random_float": "a random decimal from {0} to {1}",
     "kind_name": "the kind name of {0}",
     "to_exact": "{0} exactly",
+    "password_hash": "{0} hashed as a password",
 }
 
 

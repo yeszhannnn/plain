@@ -22,7 +22,7 @@ from .types import BOOL, FLOAT, INT, RATIO, TEXT, desc
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(HERE, "runtime")
-CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c"]
+CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"]
 NET_SOURCES = ["net.c"]
 BOT_SOURCES = ["telegram.c"]
 WEB_SOURCES = ["telegram.c", "web.c"]     # visitors keep "their ..." the same way bot users do
@@ -495,6 +495,8 @@ class Gen:
             return self.truthy("pl_text_same", f"ptr {a}, ptr {b}")
         if e.op == "starts":
             return self.truthy("pl_starts", f"ptr {a}, ptr {b}")
+        if e.op == "password":
+            return self.truthy("pl_password_check", f"ptr {a}, ptr {b}")
         if e.op == "contains":
             if e.kind == "text":
                 return self.truthy("pl_contains", f"ptr {a}, ptr {b}")
@@ -649,6 +651,8 @@ class Gen:
                 return a
             return self.call("i64", {"round": "pl_round", "round_up": "pl_ceil", "round_down": "pl_floor"}[n],
                              f"double {a}")
+        if n == "password_hash":
+            return self.call("ptr", "pl_password_hash", f"ptr {a}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
         if n in ("split", "replace"):

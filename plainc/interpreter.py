@@ -1,9 +1,13 @@
 """Runs Core IR directly. This is the reference: native binaries must print the same."""
 
+import hashlib
+import hmac
 import json
 import math
 import os
 import random
+import re
+import secrets
 import subprocess
 import sys
 import time
@@ -478,6 +482,12 @@ class Interpreter:
             return b in a
         if e.op == "starts":
             return lower(a).startswith(lower(b))
+        if e.op == "password":
+            m = re.fullmatch(r"pbkdf2-sha256\$([1-9][0-9]*)\$([0-9a-f]{32})\$([0-9a-f]{64})", b)
+            if not m or int(m.group(1)) > 10000000:
+                return False
+            got = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), bytes.fromhex(m.group(2)), int(m.group(1)))
+            return hmac.compare_digest(got.hex(), m.group(3))
         return {">": lambda: a > b, "<": lambda: a < b, ">=": lambda: a >= b, "<=": lambda: a <= b,
                 "==": lambda: a == b, "!=": lambda: a != b}[e.op]()
 
@@ -544,6 +554,10 @@ class Interpreter:
             return a if isinstance(a, int) else math.ceil(a)
         if n == "round_down":
             return a if isinstance(a, int) else math.floor(a)
+        if n == "password_hash":
+            salt = os.urandom(16)
+            key = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), salt, 600000)
+            return f"pbkdf2-sha256$600000${salt.hex()}${key.hex()}"
         if n == "upper":
             return upper(a)
         if n == "lower":
@@ -1060,7 +1074,7 @@ class Interpreter:
             if k == "plain_id" and v.isdigit():
                 sid = int(v)
         if sid is None:
-            sid, new = random.getrandbits(62) + 1, True
+            sid, new = secrets.randbits(62) + 1, True
         form = form_fields(query)
         form.update(form_fields(body))
         self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,

@@ -498,6 +498,14 @@
     "ASTEXT": [
       "as text"
     ],
+    "HASHED_PW": [
+      "hashed as password",
+      "as password hash"
+    ],
+    "PWMATCH": [
+      "matches password hash",
+      "matches hash"
+    ],
     "EXACTLY": [
       "exactly",
       "as exact number"

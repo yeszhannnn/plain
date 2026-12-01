@@ -771,6 +771,10 @@ class Checker:
         l, r = self.expr(e.left), self.expr(e.right)
         op = e.op
         bad = lambda: f'I can\'t compare {words(l)} with {words(r)} in "{english(e)}".'
+        if op == "password":
+            self.eq(l, TEXT, f'Only text can match a password hash, in "{english(e)}".')
+            self.eq(r, TEXT, bad)
+            return
         if op in ("starts", "~="):
             self.eq(l, TEXT, f'Only text can start with something, in "{english(e)}".')
             self.eq(r, TEXT, bad)
@@ -954,6 +958,9 @@ class Checker:
                     self.fail(num_msg())
             self.when_known(a0, decide, lambda: (self.eq(a0, INT, num_msg), decide(INT)))
             return res
+        if n == "password_hash":
+            self.eq(a0, TEXT, lambda: f'Only text can be hashed as a password, and "{sub}" is {words(a0)}.')
+            return TEXT
         if n in ("upper", "lower", "trim"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
             return TEXT

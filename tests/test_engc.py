@@ -459,6 +459,53 @@ class Sites(unittest.TestCase):
         self.assertEqual(a[0][2], "Something went wrong: Division by zero.")
         self.assertEqual(a[1][2], "ok")
 
+    ACCOUNT_STEPS = [("GET", "/", {}), ("POST", "/signup", {"name": "ana", "password": "short"}),
+                     ("POST", "/signup", {"name": "ana", "password": "long enough"}), ("GET", "/", {}),
+                     ("GET", "/signout", {}), ("GET", "/", {}),
+                     ("POST", "/signin", {"name": "ana", "password": "wrong password"}),
+                     ("POST", "/signin", {"name": "ana", "password": "long enough"}), ("GET", "/", {}),
+                     ("POST", "/signup", {"name": "ana", "password": "another one"})]
+
+    def test_accounts_sign_up_in_and_out(self):
+        program = os.path.join(EX, "web", "accounts.eng")
+        folder = os.path.join(EX, "web")
+        db = os.path.join(folder, "accounts.db")
+        exe = os.path.join(BUILD, "accounts-site")
+        engc.build(engc.compile_file(program), exe)
+        commands = [[sys.executable, os.path.join(ROOT, "engc.py"), "run", program], [exe]]
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "accounts-site-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            commands.append([exe2])
+        try:
+            results = []
+            for command in commands:
+                if os.path.exists(db):
+                    os.remove(db)
+                results.append(browse(command, self.ACCOUNT_STEPS, folder))
+            got = results[0]
+            self.assertIn("Hello, guest.", got[0][2])
+            self.assertIn("at least 8 letters", got[1][2])
+            self.assertEqual(got[2][:2], (303, "/"))
+            self.assertIn("Hello, ana.", got[3][2])
+            self.assertIn("Hello, guest.", got[5][2])
+            self.assertIn("Wrong name or password.", got[6][2])
+            self.assertEqual(got[7][:2], (303, "/"))
+            self.assertIn("Hello, ana.", got[8][2])
+            self.assertIn("That name is taken.", got[9][2])
+            for other in results[1:]:
+                self.assertEqual(other, got)
+            # the hash the last binary kept is checked by the interpreter
+            import sqlite3
+            stored = sqlite3.connect(db).execute("select hash from people").fetchone()[0]
+            self.assertRegex(stored, r"^pbkdf2-sha256\$600000\$[0-9a-f]{32}\$[0-9a-f]{64}$")
+            check = ('set h to "' + stored + '".\nif "long enough" matches the password hash h, say "yes".\n'
+                     'if "long enougH" matches the password hash h, say "no".\n')
+            self.assertEqual(run_text(check), "yes\n")
+        finally:
+            if os.path.exists(db):
+                os.remove(db)
+
     def test_templates_and_html(self):
         text = ('set page to "<p>{{name}} ({{age}}) {{missing}}</p>".\nset v to an empty table.\n'
                 'set the v of "name" to "<Ann & Bob>".\nset the v of "age" to "7".\nsay page filled with v.\n'

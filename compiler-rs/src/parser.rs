@@ -36,10 +36,11 @@ fn cmpop(kind: &str) -> Option<&'static str> {
         "IS" => "==",
         "CONTAINS" => "contains",
         "STARTS" => "starts",
+        "PWMATCH" => "password",
         _ => return None,
     })
 }
-const CMPOPS: [&str; 8] = ["GT", "LT", "GE", "LE", "NE", "IS", "CONTAINS", "STARTS"];
+const CMPOPS: [&str; 9] = ["GT", "LT", "GE", "LE", "NE", "IS", "CONTAINS", "STARTS", "PWMATCH"];
 
 fn prefix_builtin(kind: &str) -> Option<Option<&'static str>> {
     Some(Some(match kind {
@@ -90,6 +91,7 @@ fn postfix_builtin(kind: &str) -> Option<&'static str> {
         "ASDECIMAL" => "to_float",
         "ASTEXT" => "to_text",
         "EXACTLY" => "to_exact",
+        "HASHED_PW" => "password_hash",
         _ => return None,
     })
 }

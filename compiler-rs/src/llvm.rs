@@ -14,8 +14,9 @@ use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 13] = [
+pub const RUNTIME: [(&str, &str); 14] = [
     ("python.c", include_str!("../../runtime/python.c")),
+    ("crypto.c", include_str!("../../runtime/crypto.c")),
     ("web.c", include_str!("../../runtime/web.c")),
     ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
@@ -29,7 +30,7 @@ pub const RUNTIME: [(&str, &str); 13] = [
     ("json.h", include_str!("../../runtime/json.h")),
     ("plain_rt.h", include_str!("../../runtime/plain_rt.h")),
 ];
-const CORE_SOURCES: [&str; 6] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c"];
+const CORE_SOURCES: [&str; 7] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"];
 
 fn llt(t: &Ty) -> &'static str {
     let n = t.name();
@@ -755,6 +756,9 @@ impl<'a> Gen<'a> {
         if op == "starts" {
             return Ok(self.truthy("pl_starts", &format!("ptr {}, ptr {}", a, b)));
         }
+        if op == "password" {
+            return Ok(self.truthy("pl_password_check", &format!("ptr {}, ptr {}", a, b)));
+        }
         if op == "contains" {
             if kind == "text" {
                 return Ok(self.truthy("pl_contains", &format!("ptr {}, ptr {}", a, b)));
@@ -1016,6 +1020,7 @@ impl<'a> Gen<'a> {
                 };
                 self.call("i64", func, &format!("double {}", a))
             }
+            "password_hash" => self.call("ptr", "pl_password_hash", &format!("ptr {}", a)),
             "upper" | "lower" | "trim" | "words" | "lines" | "letters" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
             "split" | "replace" => {
                 let s = vs.iter().map(|v| format!("ptr {}", v)).collect::<Vec<_>>().join(", ");

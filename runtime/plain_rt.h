@@ -34,6 +34,7 @@ int32_t pl_ratio_cmp(Ratio *a, Ratio *b);
 void pl_ratio_text(Buf *b, Ratio *a);
 double pl_ratio_to_float(Ratio *a);
 Ratio *pl_ratio_from_text(const char *s);
+void pl_random_bytes(void *p, size_t n);
 
 extern _Thread_local int pl_line;
 extern _Thread_local const char *pl_file;

@@ -215,7 +215,8 @@ int pl_web_next(void) {
             if (c && c < end) id = strtoll(c + 9, NULL, 10);
         }
         if (id <= 0) {
-            id = ((long long)rand() << 31 ^ (long long)rand()) & 0x3FFFFFFFFFFFFFFFLL;
+            pl_random_bytes(&id, sizeof id);              /* from the system's secure source: not guessable */
+            id &= 0x3FFFFFFFFFFFFFFFLL;
             if (!id) id = 1;
             char tmp[32];
             snprintf(tmp, sizeof tmp, "%lld", id);
