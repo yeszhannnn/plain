@@ -25,6 +25,7 @@ def examples():
 def build(out):
     plain = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
     tool = [plain] if os.path.exists(plain) else [sys.executable, os.path.join(ROOT, "engc.py")]
+    out = os.path.abspath(out)      # each example is built in its own folder
     os.makedirs(out, exist_ok=True)
     built = []
     for name in examples():
