@@ -960,6 +960,25 @@ class Tools(unittest.TestCase):
                         self.assertEqual(f.read(), original)
                     shutil.copy(path + ".work", path)
 
+    def test_debugger(self):
+        path = os.path.join(BUILD, "dbg.eng")
+        with open(path, "w") as f:
+            f.write("to find the factorial of a number\n  if the number is at most 1, give back 1.\n"
+                    "  give back the number times the factorial of (the number minus 1).\nthat's all.\n"
+                    "set total to 0.\nfor every n from 1 to 3\n  add n to total.\nthat's all.\n"
+                    "say the factorial of 4.\nsay total.\nset names to \"Ana\" and \"Bob\".\nsay item 5 of names.\n")
+        commands = "break 9\ncontinue\nshow total\nstep\nstep\nwhere\nshow number\ncontinue\nshow names\nquit\n"
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "debug", path], input=commands,
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(p.stdout, "24\n6\n")
+        talk = p.stderr.replace("(plain) ", "")
+        for part in ("line 5: set total to 0.", "I will stop at line 9.", "line 9: say the factorial of 4.",
+                     "total: 6", "line 2: if the number is at most 1, give back 1.",
+                     '  in "find the factorial of a number", called on line 9', "number: 4",
+                     "dbg.eng, line 12:\nThere is no item 5: the list has 2 items.", "names: Ana and Bob"):
+            self.assertIn(part, talk)
+        self.assertEqual(p.returncode, 1)
+
     def test_check_json(self):
         import json
         path = os.path.join(BUILD, "checkme.eng")

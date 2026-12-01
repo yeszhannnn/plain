@@ -11,6 +11,7 @@ Usage:
     engc.py fmt   FILE [--check]      lay the program out the one standard way (the words stay)
     engc.py check FILE [--json]       only check the program
     engc.py get   FILE                download the packages FILE uses by address; write plain.lock
+    engc.py debug FILE [ARGS...]      run sentence by sentence: breakpoints, stepping, names
     engc.py mcp                       serve the tools to AI agents (Model Context Protocol, stdio)
     engc.py lsp                       serve editors (Language Server Protocol, stdio)
 
@@ -129,6 +130,9 @@ def main(argv):
         program = compile_file(path)
         if cmd == "run":
             run(program, argv[2:])
+        elif cmd == "debug":
+            from plainc.debug import debug
+            return debug(program, argv[2:])
         elif cmd == "core":
             print(dump_program(program.prog))
         elif cmd == "fmt":

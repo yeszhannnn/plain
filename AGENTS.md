@@ -21,7 +21,9 @@ sentence. So a program that compiles means exactly one thing, and you can check 
    what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
    is not what you meant, change the sentence.
 5. Run it: `engc.py run program.eng` or `plain run program.eng`.
-6. `plain fmt program.eng` lays the program out the standard way (indentation from its real
+6. To see what a program does step by step: `engc.py debug program.eng` (`break 12`, `continue`,
+   `step`, `show total`, `names`, `where`).
+7. `plain fmt program.eng` lays the program out the standard way (indentation from its real
    structure). It never changes words or meaning.
 
 MCP server: `python3 engc.py mcp` (stdio). Tools: `plain_check`, `plain_explain`, `plain_run`

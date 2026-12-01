@@ -886,6 +886,7 @@ set counts to page as a table of numbers.
 | `plain explain FILE`, `engc.py explain FILE` | каждое предложение так, как его прочитал компилятор, с номером строки; скобки показывают, что к чему относится: `say (price times 3) and then ((price times 0.15) rounded).` |
 | `plain fmt FILE`, `engc.py fmt FILE` | раскладывает программу одним стандартным способом: два пробела на каждый уровень настоящей структуры программы, продолжение длинного предложения на уровень глубже, комментарий — по предложению после него, без пробелов в конце строк и без нескольких пустых строк подряд. Слова не меняются. Если Core IR после этого изменился бы, файл не трогается. `--check` только сообщает, нужен ли `fmt` (код 1) |
 | `plain get FILE`, `engc.py get FILE` | скачивает пакеты, которые программа подключает по адресу, и пишет `plain.lock` (раздел 7.1) |
+| `engc.py debug FILE [ARGS…]` | runs the program in the interpreter sentence by sentence: `step`, `next` (over commands and functions), `continue`, `break N`, `delete N`, `show NAME`, `names`, `where` (the commands and functions running), `explain` (how this sentence was read), `quit`. After an uncaught error it stops there so the names can be looked at. Its own messages go to stderr |
 | `engc.py mcp` | сервер Model Context Protocol (stdio) для ИИ-агентов: инструменты `plain_check`, `plain_explain`, `plain_run` (с вводом, аргументами и ограничением времени) и `plain_guide` |
 | `engc.py lsp` | сервер Language Server Protocol для редакторов: ошибки при наборе, при наведении — как прочитано предложение |
 
@@ -914,7 +915,7 @@ set counts to page as a table of numbers.
 ## 14. Чего пока нет
 
 - реестра пакетов с поиском и версиями: пакет — это адрес файла, версия — это адрес (например, тег в пути) плюс хэш в `plain.lock`;
-- отладчика;
+- a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
 - sites, network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
 - native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;

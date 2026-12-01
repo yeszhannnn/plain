@@ -180,6 +180,8 @@ class Interpreter:
                 KINDS[kind.name] = [(f, kind.field_display[f], t) for f, t in types.kind_fields(kind)]
         self.ctx = {}
         self.bot = None
+        self.debugger = None      # engc.py debug: called before every sentence
+        self.calls = []           # the commands and functions running: (header, line called from, name)
         self.parents = {k.name: k.parent for k in types.kinds.by_name.values()} if types.kinds else {}
         CURRENCY.clear()
         CURRENCY.update(getattr(types, "currencies", {}))
@@ -728,6 +730,7 @@ class Interpreter:
             frame[name] = coerce(self.ev(x), t)
         self.frames.append(frame)
         saved = self.line, self.file
+        self.calls.append((sig.display, self.line, sig.name))
         try:
             self.run_block(sig.body)
             value = frame.get("result")
@@ -735,6 +738,7 @@ class Interpreter:
             value = r.value
         finally:
             self.frames.pop()
+            self.calls.pop()
             self.line, self.file = saved
         if sig.returns:
             t = self.types.ret_type(sig)
@@ -823,6 +827,8 @@ class Interpreter:
     def run_block(self, body):
         for s in body:
             self.line, self.file = getattr(s, "line", self.line), getattr(s, "file", self.file)
+            if self.debugger is not None:
+                self.debugger.at(s, len(self.calls))
             self.stmt(s)
 
     def loop_body(self, body):
