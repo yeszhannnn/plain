@@ -4,7 +4,14 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#if defined(__wasi__)
+#include <unistd.h>
+#elif defined(_WIN32)
+#include <windows.h>
+#include <bcrypt.h>
+#else
 #include <sys/random.h>
+#endif
 
 #include "plain_rt.h"
 
@@ -128,8 +135,17 @@ static void pbkdf2(const char *password, const uint8_t *salt, size_t salt_n, lon
 void pl_random_bytes(void *p, size_t n) {
     uint8_t *b = p;
     while (n) {
+#if defined(__wasi__)
+        size_t got = n < 256 ? n : 256;
+        if (getentropy(b, got) != 0) pl_fail_kind("failure", "The system gave no random bytes.");
+#elif defined(_WIN32)
+        size_t got = n < 0x10000000 ? n : 0x10000000;
+        if (BCryptGenRandom(NULL, b, (ULONG)got, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
+            pl_fail_kind("failure", "The system gave no random bytes.");
+#else
         ssize_t got = getrandom(b, n, 0);
         if (got <= 0) pl_fail_kind("failure", "The system gave no random bytes.");
+#endif
         b += got, n -= (size_t)got;
     }
 }

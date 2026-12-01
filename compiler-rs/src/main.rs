@@ -19,7 +19,8 @@ const USAGE: &str = "plain: compiler for Plain, a programming language written a
 
 Usage:
     plain run   FILE [ARGS...]      build the program and run it right away
-    plain build FILE [-o OUT]       compile to a native executable (LLVM + clang)
+    plain build FILE [-o OUT] [--target wasm|windows]
+                                    compile to a native executable (LLVM + clang), or to WebAssembly
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
@@ -126,11 +127,27 @@ fn main() {
         "explain" => println!("{}", explain::explain(&program.prog, &program.types, &program.file)),
         "ir" => print!("{}", llvm::emit(&program.prog, &program.types, &program.file).unwrap_or_else(|e| report(e))),
         "build" => {
+            let target = args.iter().position(|a| a == "--target").and_then(|i| args.get(i + 1)).cloned();
+            if let Some(t) = &target {
+                if t != "wasm" && t != "windows" {
+                    eprintln!("I can build for this computer, wasm or windows, not for {}.", t);
+                    exit(2);
+                }
+            }
+            let base = path.strip_suffix(".eng").unwrap_or(path).to_string();
             let out = match args.iter().position(|a| a == "-o") {
                 Some(i) if i + 1 < args.len() => args[i + 1].clone(),
-                _ => path.strip_suffix(".eng").unwrap_or(path).to_string(),
+                _ => match target.as_deref() {
+                    Some("wasm") => format!("{}.wasm", base),
+                    Some(_) => format!("{}.exe", base),
+                    None => base,
+                },
             };
-            llvm::build(&program.prog, &program.types, &program.file, &PathBuf::from(&out)).unwrap_or_else(|e| report(e));
+            match &target {
+                Some(t) => llvm::build_target(&program.prog, &program.types, &program.file, &PathBuf::from(&out), t),
+                None => llvm::build(&program.prog, &program.types, &program.file, &PathBuf::from(&out)),
+            }
+            .unwrap_or_else(|e| report(e));
             println!("built {}", out);
         }
         _ => {

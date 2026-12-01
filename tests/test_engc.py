@@ -1118,6 +1118,47 @@ class CommandWordsAsNames(unittest.TestCase):
         self.assertEqual(native(text)[0], expected)
 
 
+@unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
+                     "WebAssembly needs wasi-libc and node")
+class WebAssembly(unittest.TestCase):
+    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money"]
+
+    def test_examples_run_the_same(self):
+        tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
+        for name in self.NAMES:
+            for tool in tools:
+                with self.subTest(example=name, compiler=tool[-1]):
+                    out = os.path.join(BUILD, f"{name}-{len(tool)}.wasm")
+                    p = subprocess.run([*tool, "build", f"{name}.eng", "-o", out, "--target", "wasm"], cwd=EX,
+                                       capture_output=True, text=True)
+                    self.assertEqual(p.returncode, 0, p.stderr)
+                    inp = os.path.join(EX, f"{name}.input")
+                    run = subprocess.run(["node", "--no-warnings", os.path.join(ROOT, "tools", "run-wasm.mjs"), out],
+                                         cwd=EX, capture_output=True, text=True,
+                                         input=open(inp).read() if os.path.exists(inp) else "")
+                    with open(os.path.join(EX, f"{name}.expected")) as f:
+                        self.assertEqual(run.stdout, f.read())
+
+    def test_what_webassembly_cannot_do_is_refused(self):
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "build", "bridge.eng", "--target", "wasm"],
+                           cwd=EX, capture_output=True, text=True)
+        self.assertEqual(p.returncode, 1)
+        self.assertIn("it would call Python, and WebAssembly programs can't", p.stderr)
+
+
+@unittest.skipUnless(os.environ.get("PLAIN_WINDOWS_GC") and os.path.isdir("/usr/x86_64-w64-mingw32"),
+                     "Windows builds need MinGW-w64 and PLAIN_WINDOWS_GC")
+class WindowsBuild(unittest.TestCase):
+    def test_builds_a_windows_program(self):
+        for tool in [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else []):
+            out = os.path.join(BUILD, f"errors-{len(tool)}.exe")
+            p = subprocess.run([*tool, "build", "errors.eng", "-o", out, "--target", "windows"], cwd=EX,
+                               capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            with open(out, "rb") as f:
+                self.assertEqual(f.read(2), b"MZ")
+
+
 class Editions(unittest.TestCase):
     """Within an edition the meaning of words never changes: phrases may be added, never changed or removed."""
 

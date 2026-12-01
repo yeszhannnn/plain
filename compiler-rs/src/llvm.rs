@@ -14,9 +14,13 @@ use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 14] = [
+pub const RUNTIME: [(&str, &str); 18] = [
     ("python.c", include_str!("../../runtime/python.c")),
     ("crypto.c", include_str!("../../runtime/crypto.c")),
+    ("wasm/sjlj.c", include_str!("../../runtime/wasm/sjlj.c")),
+    ("wasm/gc.h", include_str!("../../runtime/wasm/gc.h")),
+    ("wasm/pthread.h", include_str!("../../runtime/wasm/pthread.h")),
+    ("wasm/setjmp.h", include_str!("../../runtime/wasm/setjmp.h")),
     ("web.c", include_str!("../../runtime/web.c")),
     ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
@@ -2253,6 +2257,9 @@ fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, py: bool, lto: boo
     std::fs::create_dir_all(&cache).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
     for (name, src) in RUNTIME {
         let p = cache.join(name);
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
         if !p.exists() {
             std::fs::write(&p, src).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
         }
@@ -2297,6 +2304,167 @@ pub fn temp_dir(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("plain-{}-{}-{}", tag, std::process::id(), nanos));
     let _ = std::fs::create_dir_all(&d);
     d
+}
+
+/// What a program can't do on other platforms: (a call that shows it, what it does).
+const PLATFORM_LIMITS: [(&str, &str); 9] = [
+    ("call ptr @pl_fetch(", "fetch pages from the network"),
+    ("call ptr @pl_post(", "send to the network"),
+    ("call i32 @pl_web_next(", "serve a site"),
+    ("call i32 @pl_bot_next(", "answer messages"),
+    ("call ptr @pl_db_query(", "use a database"),
+    ("call i64 @pl_py_call(", "call Python"),
+    ("call i64 @pl_run(", "run other programs"),
+    ("call ptr @pl_run_output(", "run other programs"),
+    ("; plain-link: ", "call C libraries"),
+];
+const WASM_SOURCES: [&str; 8] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "wasm/sjlj.c"];
+
+/// The LLVM IR made for Linux, adjusted for another platform, or an error if the program can't run there.
+fn platform_ir(ir: &str, target: &str) -> Res<String> {
+    for (call, what) in PLATFORM_LIMITS {
+        if ir.contains(call) {
+            let name = if target == "windows" { "Windows" } else { "WebAssembly" };
+            return Err(EngError::new(
+                format!(
+                    "This program can't be built for {}: it would {}, and {} programs can't. Build it without --target to run it on this computer.",
+                    name, what, name
+                ),
+                0,
+                "",
+            ));
+        }
+    }
+    if target == "windows" {
+        // MinGW's _setjmp also takes a frame; none means longjmp jumps without unwinding
+        let mut out = String::with_capacity(ir.len());
+        let mut rest = ir;
+        while let Some(i) = rest.find("@_setjmp(ptr %") {
+            let start = i + "@_setjmp(ptr ".len();
+            let end = start + rest[start..].find(')').unwrap();
+            out.push_str(&rest[..end]);
+            out.push_str(", ptr null)");
+            rest = &rest[end + 1..];
+        }
+        out.push_str(rest);
+        return Ok(out.replace("declare i32 @_setjmp(ptr)", "declare i32 @_setjmp(ptr, ptr)"));
+    }
+    Ok(ir
+        .replace("@_setjmp(", "@setjmp(")
+        .replace(" thread_local ", " ")
+        .replace("define i32 @main(i32 %argc, ptr %argv)", "define i32 @__main_argc_argv(i32 %argc, ptr %argv)"))
+}
+
+const WINDOWS_SOURCES: [&str; 7] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"];
+
+/// A Windows program, cross-compiled with MinGW-w64 and the Boehm GC built for it (PLAIN_WINDOWS_GC).
+fn build_windows(ir: &str, output: &Path) -> Res<()> {
+    let gc = std::env::var("PLAIN_WINDOWS_GC").unwrap_or_default();
+    if gc.is_empty() || !Path::new(&gc).join("lib").join("libgc.a").exists() {
+        return Err(EngError::new(
+            "To build for Windows I need the Boehm GC built for MinGW-w64: set PLAIN_WINDOWS_GC to the folder that has include/gc.h and lib/libgc.a (see SPEC section 12).",
+            0,
+            "",
+        ));
+    }
+    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).chain([gc.as_str()]).collect();
+    let cache = std::env::temp_dir().join(format!("plain-runtime-rs-windows-{}", hash(&parts)));
+    for (name, src) in RUNTIME {
+        let p = cache.join(name);
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if !p.exists() {
+            std::fs::write(&p, src).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+        }
+    }
+    let inc = format!("{}/include", gc);
+    let flags = ["--target=x86_64-w64-mingw32", "-D__USE_MINGW_ANSI_STDIO=1", "-I", inc.as_str(), "-O2"];
+    let mut objs = Vec::new();
+    for name in WINDOWS_SOURCES {
+        let obj = cache.join(format!("{}.o", &name[..name.len() - 2]));
+        if !obj.exists() {
+            let tmp = cache.join(format!("{}.{}.tmp", name, std::process::id()));
+            run(Command::new("clang").args(flags).arg("-I").arg(&cache).arg("-c").arg(cache.join(name)).arg("-o").arg(&tmp))?;
+            std::fs::rename(&tmp, &obj).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+        }
+        objs.push(obj);
+    }
+    let dir = temp_dir("build");
+    let ll = dir.join("out.ll");
+    std::fs::write(&ll, ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+    let r = run(Command::new("clang")
+        .args(flags)
+        .arg("-Wno-override-module")
+        .arg(&ll)
+        .args(&objs)
+        .arg("-L")
+        .arg(format!("{}/lib", gc))
+        .args(["-static", "-lgc", "-lbcrypt", "-lpthread", "-lm", "-o"])
+        .arg(output));
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+/// Build for another platform: "wasm" gives a WebAssembly (WASI) program, run with wasmtime, wasmer or node.
+fn build_for(ir: &str, target: &str, output: &Path) -> Res<()> {
+    let ir = platform_ir(ir, target)?;
+    if target == "windows" {
+        return build_windows(&ir, output);
+    }
+    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
+    let cache = std::env::temp_dir().join(format!("plain-runtime-rs-{}-{}", target, hash(&parts)));
+    for (name, src) in RUNTIME {
+        let p = cache.join(name);
+        if let Some(dir) = p.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if !p.exists() {
+            std::fs::write(&p, src).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+        }
+    }
+    let flags: Vec<String> = [
+        "--target=wasm32-wasi",
+        "-nostdlibinc",
+        "-isystem",
+        "/usr/include/wasm32-wasi",
+        "-mllvm",
+        "-wasm-enable-sjlj",
+        "-mexception-handling",
+        "-O2",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain(["-I".to_string(), cache.join("wasm").to_string_lossy().to_string(), "-I".to_string(), cache.to_string_lossy().to_string()])
+    .collect();
+    let mut objs = Vec::new();
+    for name in WASM_SOURCES {
+        let base = name.rsplit('/').next().unwrap();
+        let obj = cache.join(format!("{}.o", &base[..base.len() - 2]));
+        if !obj.exists() {
+            let tmp = cache.join(format!("{}.{}.tmp", base, std::process::id()));
+            run(Command::new("clang").args(&flags).arg("-c").arg(cache.join(name)).arg("-o").arg(&tmp))?;
+            std::fs::rename(&tmp, &obj).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+        }
+        objs.push(obj);
+    }
+    let dir = temp_dir("build");
+    let ll = dir.join("out.ll");
+    std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+    let r = run(Command::new("clang")
+        .args(&flags)
+        .arg("-Wno-override-module")
+        .arg(&ll)
+        .args(&objs)
+        .args(["-L/usr/lib/wasm32-wasi", "-lm", "-o"])
+        .arg(output));
+    let _ = std::fs::remove_dir_all(&dir);
+    r
+}
+
+pub fn build_target(prog: &[S], types: &Types, file: &str, output: &Path, target: &str) -> Res<()> {
+    let ir = emit(prog, types, file)?;
+    build_for(&ir, target, output)
 }
 
 pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {

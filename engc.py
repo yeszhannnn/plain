@@ -3,7 +3,8 @@
 
 Usage:
     engc.py run   FILE [ARGS...]      run the program right away
-    engc.py build FILE [-o OUT]       compile to a native executable (LLVM + clang)
+    engc.py build FILE [-o OUT] [--target wasm|windows]
+                                      compile to a native executable (LLVM + clang), or to WebAssembly
     engc.py ir    FILE                print the LLVM IR       (alias: --emit-llvm)
     engc.py core  FILE                print the Core IR       (alias: --dump-core)
     engc.py explain FILE              show how each sentence was read, with brackets
@@ -58,9 +59,9 @@ def emit_llvm(program):
     return llvm.emit(program.prog, program.funcs, program.types, program.file)
 
 
-def build(program, output):
+def build(program, output, target=None):
     from plainc import llvm
-    llvm.build(program.prog, program.funcs, program.types, program.file, output)
+    llvm.build(program.prog, program.funcs, program.types, program.file, output, target)
 
 
 ALIASES = {"--emit-llvm": "ir", "--dump-core": "core"}
@@ -151,8 +152,13 @@ def main(argv):
         elif cmd == "ir":
             print(emit_llvm(program), end="")
         elif cmd == "build":
-            out = argv[argv.index("-o") + 1] if "-o" in argv else os.path.splitext(path)[0]
-            build(program, out)
+            target = argv[argv.index("--target") + 1] if "--target" in argv else None
+            if target not in (None, "wasm", "windows"):
+                print(f"I can build for this computer, wasm or windows, not for {target}.", file=sys.stderr)
+                return 2
+            default = os.path.splitext(path)[0] + {None: "", "wasm": ".wasm", "windows": ".exe"}[target]
+            out = argv[argv.index("-o") + 1] if "-o" in argv else default
+            build(program, out, target)
             print(f"built {out}")
         else:
             print(f"unknown command {cmd}\n\n{__doc__.strip()}")

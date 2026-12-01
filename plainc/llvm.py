@@ -2,6 +2,7 @@
 
 import dataclasses
 import hashlib
+import re
 import os
 import shutil
 import struct
@@ -1479,8 +1480,102 @@ def runtime_objects(bot, net=False, web=False, db=False, py=False):
     return objs
 
 
-def build(prog, funcs, types, file, output):
+# What a program can't do on other platforms: (a call that shows it, what it does)
+PLATFORM_LIMITS = [("call ptr @pl_fetch(", "fetch pages from the network"), ("call ptr @pl_post(", "send to the network"),
+                   ("call i32 @pl_web_next(", "serve a site"), ("call i32 @pl_bot_next(", "answer messages"),
+                   ("call ptr @pl_db_query(", "use a database"), ("call i64 @pl_py_call(", "call Python"),
+                   ("call i64 @pl_run(", "run other programs"), ("call ptr @pl_run_output(", "run other programs"),
+                   ("; plain-link: ", "call C libraries")]
+WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "wasm/sjlj.c"]
+WASM_FLAGS = ["--target=wasm32-wasi", "-nostdlibinc", "-isystem", "/usr/include/wasm32-wasi",
+              "-mllvm", "-wasm-enable-sjlj", "-mexception-handling"]
+
+
+def platform_ir(ir, target):
+    """The LLVM IR made for Linux, adjusted for another platform, or an error if the program can't run there."""
+    for call, what in PLATFORM_LIMITS:
+        if call in ir:
+            name = {"wasm": "WebAssembly", "windows": "Windows"}[target]
+            raise EngError(f"This program can't be built for {name}: it would {what}, and {name} programs can't. "
+                           f"Build it without --target to run it on this computer.")
+    if target == "wasm":
+        ir = ir.replace("@_setjmp(", "@setjmp(").replace(" thread_local ", " ")
+        ir = ir.replace("define i32 @main(i32 %argc, ptr %argv)", "define i32 @__main_argc_argv(i32 %argc, ptr %argv)")
+    if target == "windows":       # MinGW's _setjmp also takes a frame; none means longjmp jumps without unwinding
+        ir = re.sub(r"@_setjmp\(ptr (%[\w.]+)\)", r"@_setjmp(ptr \1, ptr null)", ir)
+        ir = ir.replace("declare i32 @_setjmp(ptr)", "declare i32 @_setjmp(ptr, ptr)")
+    return ir
+
+
+WINDOWS_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"]
+
+
+def windows_flags():
+    gc = os.environ.get("PLAIN_WINDOWS_GC", "")
+    if not gc or not os.path.exists(os.path.join(gc, "lib", "libgc.a")):
+        raise EngError("To build for Windows I need the Boehm GC built for MinGW-w64: set PLAIN_WINDOWS_GC to the folder "
+                       "that has include/gc.h and lib/libgc.a (see SPEC section 12).")
+    return ["--target=x86_64-w64-mingw32", "-D__USE_MINGW_ANSI_STDIO=1", "-I", os.path.join(gc, "include")], gc
+
+
+def build_for(ir, target, output):
+    """Build for another platform: "wasm" gives a WebAssembly (WASI) program, run with wasmtime, wasmer or node;
+    "windows" gives a Windows program (cross-compiled with MinGW-w64)."""
+    ir = platform_ir(ir, target)
+    if target == "windows":
+        return build_windows(ir, output)
+    h = hashlib.sha256()
+    for name in WASM_SOURCES + ["plain_rt.h", "json.h", "wasm/gc.h", "wasm/pthread.h", "wasm/setjmp.h"]:
+        with open(os.path.join(RUNTIME_DIR, name), "rb") as f:
+            h.update(name.encode() + f.read())
+    cache = os.path.join(tempfile.gettempdir(), f"plain-runtime-{target}-{h.hexdigest()[:16]}")
+    os.makedirs(cache, exist_ok=True)
+    flags = WASM_FLAGS + ["-I", os.path.join(RUNTIME_DIR, "wasm"), "-I", RUNTIME_DIR, "-O2"]
+    objs = []
+    for name in WASM_SOURCES:
+        obj = os.path.join(cache, os.path.basename(name)[:-2] + ".o")
+        if not os.path.exists(obj):
+            tmp = obj + f".{os.getpid()}.tmp"
+            subprocess.run(["clang", *flags, "-c", os.path.join(RUNTIME_DIR, name), "-o", tmp], check=True)
+            os.replace(tmp, obj)
+        objs.append(obj)
+    with tempfile.TemporaryDirectory() as d:
+        ll = os.path.join(d, "out.ll")
+        with open(ll, "w", encoding="utf-8") as f:
+            f.write(ir)
+        subprocess.run(["clang", *flags, "-Wno-override-module", ll, *objs, "-L/usr/lib/wasm32-wasi", "-lm",
+                        "-o", output], check=True)
+
+
+def build_windows(ir, output):
+    flags, gc = windows_flags()
+    h = hashlib.sha256(gc.encode())
+    for name in WINDOWS_SOURCES + ["plain_rt.h", "json.h"]:
+        with open(os.path.join(RUNTIME_DIR, name), "rb") as f:
+            h.update(name.encode() + f.read())
+    cache = os.path.join(tempfile.gettempdir(), f"plain-runtime-windows-{h.hexdigest()[:16]}")
+    os.makedirs(cache, exist_ok=True)
+    objs = []
+    for name in WINDOWS_SOURCES:
+        obj = os.path.join(cache, name[:-2] + ".o")
+        if not os.path.exists(obj):
+            tmp = obj + f".{os.getpid()}.tmp"
+            subprocess.run(["clang", *flags, "-O2", "-I", RUNTIME_DIR, "-c", os.path.join(RUNTIME_DIR, name), "-o", tmp],
+                           check=True)
+            os.replace(tmp, obj)
+        objs.append(obj)
+    with tempfile.TemporaryDirectory() as d:
+        ll = os.path.join(d, "out.ll")
+        with open(ll, "w", encoding="utf-8") as f:
+            f.write(ir)
+        subprocess.run(["clang", *flags, "-O2", "-Wno-override-module", ll, *objs, "-L", os.path.join(gc, "lib"),
+                        "-static", "-lgc", "-lbcrypt", "-lpthread", "-lm", "-o", output], check=True)
+
+
+def build(prog, funcs, types, file, output, target=None):
     ir = emit(prog, funcs, types, file)
+    if target:
+        return build_for(ir, target, output)
     bot = is_bot(prog)
     with tempfile.TemporaryDirectory() as d:
         ll = os.path.join(d, "out.ll")

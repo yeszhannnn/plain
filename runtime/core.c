@@ -9,7 +9,21 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
+#if !defined(__wasi__) && !defined(_WIN32)
 #include <sys/wait.h>
+#endif
+#ifdef _WIN32
+#include <windows.h>
+#define LOCALTIME(t, out) localtime_s((out), (t))
+static long CORES(void) {
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    return (long)si.dwNumberOfProcessors;
+}
+#else
+#define LOCALTIME(t, out) localtime_r((t), (out))
+#define CORES() sysconf(_SC_NPROCESSORS_ONLN)
+#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -28,7 +42,11 @@ void pl_init(int argc, char **argv) {
     GC_INIT();
     g_argc = argc;
     g_argv = argv;
+#ifdef __wasi__
+    rng_state = (unsigned long long)time(NULL) ^ 0x9E3779B97F4A7C15ULL;
+#else
     rng_state = (unsigned long long)time(NULL) ^ ((unsigned long long)getpid() << 32) ^ 0x9E3779B97F4A7C15ULL;
+#endif
 }
 
 void pl_exit(void) {
@@ -102,7 +120,7 @@ void pl_raise(const char *text) { pl_fail("%s", nz(text)); }
 /* "f applied to x" where f was never given a function */
 void pl_no_function(const char *what) { pl_fail_kind("function", "\"%s\" holds no function yet.", what); }
 
-void *pl_alloc(size_t n) { return GC_MALLOC(n ? n : 1); }
+void *pl_alloc(int64_t n) { return GC_MALLOC(n ? (size_t)n : 1); }   /* 64-bit on every platform, as the generated code calls it */
 char *pl_alloc_text(size_t n) { return GC_MALLOC_ATOMIC(n ? n : 1); }
 const char *nz(const char *s) { return s ? s : ""; }
 
@@ -530,7 +548,7 @@ int64_t *pl_now(int32_t moment) {
     static const char *days[] = {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
     time_t t = time(NULL);
     struct tm tm;
-    localtime_r(&t, &tm);
+    LOCALTIME(&t, &tm);
     int64_t *o = pl_obj_new(moment);
     o[1] = tm.tm_year + 1900, o[2] = tm.tm_mon + 1, o[3] = tm.tm_mday;   /* o[0] is the kind */
     o[4] = tm.tm_hour, o[5] = tm.tm_min, o[6] = tm.tm_sec;
@@ -560,7 +578,16 @@ static int64_t exit_code;
 char *pl_env(const char *name) { return pl_strdup(getenv(nz(name))); }
 int64_t pl_exit_code(void) { return exit_code; }
 
+#ifdef __wasi__
+/* WebAssembly can't start other programs; "plain build --target wasm" refuses programs that do. */
+int64_t pl_run(const char *cmd) { pl_fail("I couldn't run \"%s\".", nz(cmd)); }
+char *pl_run_output(const char *cmd) { pl_fail("I couldn't run \"%s\".", nz(cmd)); }
+#else
+#ifdef _WIN32
+static int64_t status_code(int status) { return status; }   /* Windows gives the exit code itself */
+#else
 static int64_t status_code(int status) { return WIFEXITED(status) ? WEXITSTATUS(status) : 1; }
+#endif
 
 int64_t pl_run(const char *cmd) {
     fflush(stdout);
@@ -579,6 +606,8 @@ char *pl_run_output(const char *cmd) {
     exit_code = status_code(pclose(p));
     return buf_take(&b);
 }
+
+#endif
 
 /* ── input ── */
 
@@ -692,7 +721,7 @@ List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, co
     j->file = pl_file;
     j->seed = rng_state ^ 0x9E3779B97F4A7C15ULL;
     pthread_mutex_init(&j->mu, NULL);
-    long cores = sysconf(_SC_NPROCESSORS_ONLN);
+    long cores = CORES();
     int64_t nt = cores > 0 ? cores * 4 : 4;   /* waiting for the network is common: more threads than cores */
     if (nt > 64) nt = 64;
     if (nt > j->n) nt = j->n;

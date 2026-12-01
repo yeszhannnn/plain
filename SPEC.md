@@ -889,7 +889,16 @@ set counts to page as a table of numbers.
 | `engc.py mcp` | сервер Model Context Protocol (stdio) для ИИ-агентов: инструменты `plain_check`, `plain_explain`, `plain_run` (с вводом, аргументами и ограничением времени) и `plain_guide` |
 | `engc.py lsp` | сервер Language Server Protocol для редакторов: ошибки при наборе, при наведении — как прочитано предложение |
 
-`check --json`, `explain` и `fmt` у обоих компиляторов дают одинаковый результат. Руководство для ИИ-агентов — `AGENTS.md`; все его примеры проверяются тестами.
+`check --json`, `explain` и `fmt` у обоих компиляторов дают одинаковый результат.
+
+### 12.1 Other platforms
+
+`plain build program.eng --target wasm` (also `engc.py build`) makes `program.wasm`, a WebAssembly program for WASI. Run it with any WASI runtime (`wasmtime program.wasm`) or with Node.js 22: `node tools/run-wasm.mjs program.wasm`. It sees the current folder as its files. It needs `wasi-libc` (Debian/Ubuntu: `apt install wasi-libc`). The tests build examples this way with both compilers and check that they print exactly what the native programs print.
+
+- `try` works (setjmp/longjmp become WebAssembly exceptions). Work `at the same time` and `in the background` is done one item after another, which gives the same results; there is no garbage collector, so memory is given back when the program ends.
+- A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
+
+`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. The tests check that Windows programs build and link; they have not yet been run on Windows itself. Руководство для ИИ-агентов — `AGENTS.md`; все его примеры проверяются тестами.
 
 ## 13. Словарь
 
@@ -906,6 +915,7 @@ set counts to page as a table of numbers.
 
 - реестра пакетов с поиском и версиями: пакет — это адрес файла, версия — это адрес (например, тег в пути) плюс хэш в `plain.lock`;
 - отладчика;
+- sites, network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
 - native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
 - HTTPS прямо в программе: сайт работает по HTTP, HTTPS даёт обратный прокси (nginx, Caddy);
