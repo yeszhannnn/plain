@@ -71,6 +71,7 @@ fn prefix_builtin(kind: &str) -> Option<Option<&'static str>> {
 
 fn nullary_builtin(kind: &str) -> Option<&'static str> {
     Some(match kind {
+        "CURRENT_MOMENT" => "moment_now",
         "CURRENT_TIME" => "now",
         "TIMESTAMP" => "timestamp",
         "MILLIS" => "millis",
@@ -1155,6 +1156,19 @@ impl<'a> Parser<'a> {
             }
             return Ok(res);
         }
+        if k == "TIME_BETWEEN" {
+            // the days between "2026-01-01" and "2026-12-01"
+            let name = format!("{}_between", toks[i].value.split(' ').next().unwrap());
+            let mut res = Vec::new();
+            for (x, j) in self.exprs(toks, i + 1)? {
+                if j < toks.len() && toks[j].kind == "AND" {
+                    for (y, m) in self.tight(toks, j + 1)? {
+                        res.push((builtin(&name, vec![x.clone(), y]), m));
+                    }
+                }
+            }
+            return Ok(res);
+        }
         if k == "PATALL" {
             // every match of the pattern "[0-9]+" in line
             let mut res = Vec::new();
@@ -1777,6 +1791,21 @@ impl<'a> Parser<'a> {
         }
         if k == "JOINED" {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("join", vec![a.clone(), s]), m)).collect());
+        }
+        if k == "TIME_AFTER" || k == "TIME_BEFORE" {
+            // 3 days after "2026-12-01"
+            let w: Vec<&str> = t.value.split(' ').collect();
+            let name = format!("{}s_{}", w[0].trim_end_matches('s'), w[1]);
+            return Ok(self.tight(toks, j + 1)?.into_iter().map(|(d, m)| (builtin(&name, vec![d, a.clone()]), m)).collect());
+        }
+        let date_postfix = match k {
+            "IN_ZONE" => Some("in_zone"),
+            "DATE_FORMAT" => Some("date_format"),
+            "DATE_READ" => Some("date_read"),
+            _ => None,
+        };
+        if let Some(name) = date_postfix {
+            return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin(name, vec![a.clone(), s]), m)).collect());
         }
         if k == "SPLIT" {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("split", vec![a.clone(), s]), m)).collect());

@@ -1845,6 +1845,27 @@ impl Checker {
                 self.eq(&ts[1], &text_t(), m("What goes between the items must be text."))?;
                 Ok(text_t())
             }
+            _ if n == "moment_now" || ["in_zone", "date_format", "date_read"].contains(&n) || date_unit(n).is_some() => {
+                let count = n.ends_with("_after") || n.ends_with("_before");
+                for (k, t) in ts.iter().enumerate() {
+                    let e3 = e.clone();
+                    let msg: Msg = if count && k == 1 {
+                        Rc::new(move |_| format!("\"{}\" needs a date (text like \"2026-12-01\") and a whole number.", en(&e3)))
+                    } else {
+                        Rc::new(move |_| format!("\"{}\" works with dates written as text, like \"2026-12-01\".", en(&e3)))
+                    };
+                    self.eq(t, &if count && k == 1 { int() } else { text_t() }, msg)?;
+                }
+                // a date written in the program is checked when compiling
+                for (k, arg) in args.iter().enumerate() {
+                    if let Ex::Text(s) = &arg.k {
+                        if (k == 0 || n.ends_with("_between")) && n != "date_read" && !crate::dates::is_moment(s) {
+                            return self.fail(format!("The date \"{}\" is not understood. Write it like 2026-12-01 or 2026-12-01T10:30:00.", s));
+                        }
+                    }
+                }
+                Ok(if n.ends_with("_between") { int() } else { text_t() })
+            }
             "pattern_all" | "pattern_replace" => {
                 for t in &ts {
                     let e3 = e.clone();
@@ -2840,4 +2861,14 @@ pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
         prog.push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(i.clone()) }));
     }
     Ok(Types { c })
+}
+
+/// "days_after" -> the place of "day" in the units, for the date builtins
+pub fn date_unit(n: &str) -> Option<usize> {
+    for suffix in ["s_after", "s_before", "s_between"] {
+        if let Some(u) = n.strip_suffix(suffix) {
+            return crate::dates::TIME_UNITS.iter().position(|x| *x == u);
+        }
+    }
+    None
 }

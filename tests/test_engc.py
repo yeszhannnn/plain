@@ -1220,6 +1220,34 @@ class Patterns(unittest.TestCase):
             self.assertEqual(native(text)[0], expected)
 
 
+class Dates(unittest.TestCase):
+    def test_time_zones_agree_with_zoneinfo(self):
+        import random, zoneinfo, datetime
+        from plainc import values
+        rnd = random.Random(5)
+        for name in sorted(zoneinfo.available_timezones())[::7]:
+            zone, zi = values._load_zone(name), zoneinfo.ZoneInfo(name)
+            for _ in range(40):
+                t = rnd.randint(-2000000000, 4500000000)
+                want = datetime.datetime.fromtimestamp(t, datetime.timezone.utc).astimezone(zi).utcoffset()
+                self.assertEqual(values._zone_offset(zone, t), want.total_seconds(), (name, t))
+
+    def test_interpreter_and_native_agree(self):
+        lines = []
+        for when in ["2024-02-29", "2026-03-29T01:30:00Z", "1970-01-01T00:00:00-03:30", "0001-01-01", "9999-12-31T23:59:59"]:
+            for unit in ["seconds", "hours", "days", "months", "years"]:
+                lines.append(f'set start to "{when}".\ntry to say 1 {unit} after start and then 25 {unit} before start, '
+                             'and if that fails, say the error.\n')
+            lines.append('say the months between start and "2026-12-01" and then the days between "2026-12-01" and start.\n'
+                         if "T" not in when else 'say start in the time zone "Australia/Lord_Howe" and then '
+                         '(start in the time zone "-09:30") and then (start written in the format "Weekday Month").\n')
+        text = "".join(lines)
+        out = run_text(text)
+        self.assertEqual(native(text)[0], out)
+        self.assertIn("2025-02-28", out)
+        self.assertIn("The date is outside the years 1 to 9999.", out)
+
+
 class CommandWordsAsNames(unittest.TestCase):
     def test_command_words_can_be_names(self):
         text = ("set output to 5.\nset double to output times 2.\nsay output and then double.\ndouble double.\n"
@@ -1233,7 +1261,7 @@ class CommandWordsAsNames(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
                      "WebAssembly needs wasi-libc and node")
 class WebAssembly(unittest.TestCase):
-    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns"]
+    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns", "dates"]
 
     def test_examples_run_the_same(self):
         tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
@@ -1344,6 +1372,8 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
+    'say 3 days after "2026-02-30".\n',
+    'say "x" days after "2026-02-01".\n',
     'if "x" matches the pattern "(a", say 1.\n',
     'say every match of the pattern "a{3,1}" in "aaa".\n',
     'if 5 contains a match for the pattern "5", say 1.\n',

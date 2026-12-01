@@ -534,6 +534,60 @@
       "matches password hash",
       "matches hash"
     ],
+    "CURRENT_MOMENT": [
+      "current moment"
+    ],
+    "TIME_AFTER": [
+      "second after",
+      "seconds after",
+      "minute after",
+      "minutes after",
+      "hour after",
+      "hours after",
+      "day after",
+      "days after",
+      "week after",
+      "weeks after",
+      "month after",
+      "months after",
+      "year after",
+      "years after"
+    ],
+    "TIME_BEFORE": [
+      "second before",
+      "seconds before",
+      "minute before",
+      "minutes before",
+      "hour before",
+      "hours before",
+      "day before",
+      "days before",
+      "week before",
+      "weeks before",
+      "month before",
+      "months before",
+      "year before",
+      "years before"
+    ],
+    "TIME_BETWEEN": [
+      "seconds between",
+      "minutes between",
+      "hours between",
+      "days between",
+      "weeks between",
+      "months between",
+      "years between"
+    ],
+    "IN_ZONE": [
+      "in time zone",
+      "in timezone"
+    ],
+    "DATE_FORMAT": [
+      "written in format"
+    ],
+    "DATE_READ": [
+      "read in format"
+    ],
     "PATMATCH": [
       "matches pattern",
       "match pattern"

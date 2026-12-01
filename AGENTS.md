@@ -180,6 +180,21 @@ if line contains a match for the pattern "items?", say "has items".
 `. [a-z] [^…] \d \w \s ^ $ * + ? {m,n} ( ) (?: ) |` (lazy with `?` after a repeat). Inside quotes `\` is
 written `\\`. A pattern written in the program is checked when compiling.
 
+## Dates and times
+
+```plain
+set start to "2026-01-31".
+say 1 month after start and then 10 days before start.
+say the days between start and "2027-01-01".
+set call to "2026-07-01T09:30:00Z".
+say call in the time zone "Asia/Almaty".
+say call written in the format "Weekday, DD Month YYYY at hh:mm".
+say "5.12.2026" read in the format "DD.MM.YYYY".
+```
+
+Dates and times are text in ISO 8601 (`"2026-12-01"`, `"2026-12-01T10:30:00"`, `"…Z"`, `"…+05:00"`). Units:
+`seconds` … `years`. `the current moment` is the time now in UTC.
+
 ## Kinds of things
 
 ```plain

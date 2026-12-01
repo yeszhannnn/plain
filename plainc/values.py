@@ -696,3 +696,481 @@ def pattern_replace(text, source, by):
         pieces += [text[at:s], by]
         at = e
     return "".join(pieces) + text[at:]
+
+
+# ───────────── dates and times ─────────────
+# ISO 8601 text: "2026-12-01", "2026-12-01T10:30:00", "2026-12-01T10:30:00+05:00". The same rules as
+# runtime/time.c, which reads the time zone files the same way (not through the C library or zoneinfo).
+
+class DateError(Exception):
+    pass
+
+
+MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+               "November", "December"]
+WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+TIME_UNITS = ["second", "minute", "hour", "day", "week", "month", "year"]
+_UNIT_SECONDS = [1, 60, 3600, 86400, 604800]
+
+
+def _leap(y):
+    return (y % 4 == 0 and y % 100 != 0) or y % 400 == 0
+
+
+def _month_days(y, m):
+    return 29 if m == 2 and _leap(y) else [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+
+
+def _days_from_civil(y, m, d):
+    y -= m <= 2
+    era = y // 400
+    yoe = y - era * 400
+    doy = (153 * (m + (-3 if m > 2 else 9)) + 2) // 5 + d - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+
+
+def _civil_from_days(z):
+    z += 719468
+    era = z // 146097
+    doe = z - era * 146097
+    yoe = (doe - doe // 1460 + doe // 36524 - doe // 146096) // 365
+    doy = doe - (365 * yoe + yoe // 4 - yoe // 100)
+    mp = (5 * doy + 2) // 153
+    d = doy - (153 * mp + 2) // 5 + 1
+    m = mp + 3 if mp < 10 else mp - 9
+    return yoe + era * 400 + (m <= 2), m, d
+
+
+class Moment:
+    def __init__(self):
+        self.y = self.mo = self.d = self.h = self.mi = self.s = 0
+        self.has_time = self.has_zone = False
+        self.off = 0
+
+    def wall(self):
+        return _days_from_civil(self.y, self.mo, self.d) * 86400 + self.h * 3600 + self.mi * 60 + self.s
+
+    def set_wall(self, w):
+        self.y, self.mo, self.d = _civil_from_days(w // 86400)
+        sec = w % 86400
+        self.h, self.mi, self.s = sec // 3600, sec // 60 % 60, sec % 60
+        if not 1 <= self.y <= 9999:
+            raise DateError("The date is outside the years 1 to 9999.")
+
+    def valid(self):
+        return (self.y >= 1 and 1 <= self.mo <= 12 and 1 <= self.d <= _month_days(self.y, self.mo) and self.h <= 23
+                and self.mi <= 59 and self.s <= 59)
+
+    def text(self):
+        out = "%04d-%02d-%02d" % (self.y, self.mo, self.d)
+        if self.has_time:
+            out += "T%02d:%02d:%02d" % (self.h, self.mi, self.s)
+        if self.has_zone:
+            a = abs(self.off)
+            out += "Z" if self.off == 0 else "%s%02d:%02d" % ("-" if self.off < 0 else "+", a // 3600, a // 60 % 60)
+        return out
+
+
+def _digits(s, i, n):
+    part = s[i:i + n]
+    return int(part) if len(part) == n and all("0" <= c <= "9" for c in part) else None
+
+
+def _parse_moment(s):
+    t = Moment()
+    n = len(s)
+    if n < 10 or s[4:5] != "-" or s[7:8] != "-":
+        return None
+    t.y, t.mo, t.d = _digits(s, 0, 4), _digits(s, 5, 2), _digits(s, 8, 2)
+    if None in (t.y, t.mo, t.d):
+        return None
+    i = 10
+    if i < n:
+        if s[i] not in "T " or n < i + 6 or s[i + 3] != ":":
+            return None
+        t.h, t.mi = _digits(s, i + 1, 2), _digits(s, i + 4, 2)
+        if t.h is None or t.mi is None:
+            return None
+        t.has_time = True
+        i += 6
+        if i < n and s[i] == ":":
+            t.s = _digits(s, i + 1, 2)
+            if t.s is None:
+                return None
+            i += 3
+        if i < n and s[i] == "Z":
+            t.has_zone = True
+            i += 1
+        elif i < n and s[i] in "+-":
+            oh, om = _digits(s, i + 1, 2), _digits(s, i + 4, 2)
+            if n < i + 6 or s[i + 3] != ":" or oh is None or om is None or oh > 23 or om > 59:
+                return None
+            t.has_zone, t.off = True, (-1 if s[i] == "-" else 1) * (oh * 3600 + om * 60)
+            i += 6
+    return t if i == n and t.valid() else None
+
+
+def read_moment(s):
+    t = _parse_moment(s)
+    if t is None:
+        raise DateError(f'The date "{s}" is not understood. Write it like 2026-12-01 or 2026-12-01T10:30:00.')
+    return t
+
+
+def _out_of_range():
+    raise DateError("The date is outside the years 1 to 9999.")
+
+
+def moment_now(now):
+    t = Moment()
+    t.has_time = t.has_zone = True
+    t.set_wall(int(now))
+    return t.text()
+
+
+def time_add(text, n, unit, before):
+    t = read_moment(text)
+    if abs(n) > 1000000000000:
+        _out_of_range()
+    if before:
+        n = -n
+    if unit >= 5:
+        if abs(n) > 1000000:
+            _out_of_range()
+        total = t.y * 12 + (t.mo - 1) + n * (12 if unit == 6 else 1)
+        t.y, t.mo = total // 12, total % 12 + 1
+        if not 1 <= t.y <= 9999:
+            _out_of_range()
+        t.d = min(t.d, _month_days(t.y, t.mo))
+        return t.text()
+    if unit <= 2:
+        t.has_time = True
+    t.set_wall(t.wall() + n * _UNIT_SECONDS[unit])
+    return t.text()
+
+
+def time_between(a, b, unit):
+    x, y = read_moment(a), read_moment(b)
+    if x.has_zone != y.has_zone:
+        raise DateError(f'"{a}" and "{b}" can\'t be compared: only one of them has a time zone.')
+    ax, by = x.wall() - x.off, y.wall() - y.off
+    if unit <= 4:
+        d, u = by - ax, _UNIT_SECONDS[unit]
+        return -((-d) // u) if d < 0 else d // u
+    sign = 1
+    if by < ax:
+        ax, by, sign = by, ax, -1
+    p, q = Moment(), Moment()
+    p.set_wall(ax)
+    q.set_wall(by)
+    months = (q.y * 12 + q.mo) - (p.y * 12 + p.mo)
+    if q.d * 86400 + q.h * 3600 + q.mi * 60 + q.s < p.d * 86400 + p.h * 3600 + p.mi * 60 + p.s:
+        months -= 1
+    return sign * (int(months / 12) if unit == 6 else months)
+
+
+class _Zone:
+    def __init__(self):
+        self.at, self.type, self.utoff = [], [], []
+        self.has_rule = self.has_dst = False
+        self.std_off = self.dst_off = 0
+        self.sr = self.er = None
+        self.stime = self.etime = 7200
+
+
+def _tz_name(s, i):
+    if s[i:i + 1] == "<":
+        j = s.find(">", i)
+        return None if j < 0 else j + 1
+    j = i
+    while j < len(s) and s[j].isascii() and s[j].isalpha():
+        j += 1
+    return j if j - i >= 3 else None
+
+
+def _tz_time(s, i):
+    sign = 1
+    if s[i:i + 1] in ("+", "-") and s[i:i + 1]:
+        sign = -1 if s[i] == "-" else 1
+        i += 1
+    if not (i < len(s) and s[i].isdigit()):
+        return None
+    v = 0
+    for k in range(3):
+        part, nd = 0, 0
+        while i < len(s) and "0" <= s[i] <= "9" and nd < 3:
+            part, i, nd = part * 10 + int(s[i]), i + 1, nd + 1
+        if not nd:
+            return None
+        v += part * (3600, 60, 1)[k]
+        if s[i:i + 1] != ":" or k == 2:
+            break
+        i += 1
+    return sign * v, i
+
+
+def _tz_number(s, i):
+    v, nd = 0, 0
+    while i < len(s) and "0" <= s[i] <= "9" and nd < 4:
+        v, i, nd = v * 10 + int(s[i]), i + 1, nd + 1
+    return (v, i) if nd else None
+
+
+def _tz_rule(s, i):
+    r = [0, 0, 0, 0]
+    if s[i:i + 1] == "J":
+        got = _tz_number(s, i + 1)
+        if not got or not 1 <= got[0] <= 365:
+            return None
+        r[1], i = got
+    elif s[i:i + 1] == "M":
+        r[0] = 2
+        i += 1
+        for k in (1, 2, 3):
+            got = _tz_number(s, i)
+            if not got:
+                return None
+            r[k], i = got
+            if k < 3:
+                if s[i:i + 1] != ".":
+                    return None
+                i += 1
+        if not (1 <= r[1] <= 12 and 1 <= r[2] <= 5 and r[3] <= 6):
+            return None
+    else:
+        r[0] = 1
+        got = _tz_number(s, i)
+        if not got or got[0] > 365:
+            return None
+        r[1], i = got
+    when = 7200
+    if s[i:i + 1] == "/":
+        got = _tz_time(s, i + 1)
+        if not got:
+            return None
+        when, i = got
+    return r, when, i
+
+
+def _posix_tz(z, s):
+    i = _tz_name(s, 0)
+    got = _tz_time(s, i) if i is not None else None
+    if not got:
+        return False
+    z.std_off, i = -got[0], got[1]
+    z.has_rule = True
+    if i == len(s):
+        return True
+    i = _tz_name(s, i)
+    if i is None:
+        return False
+    z.has_dst, z.dst_off = True, z.std_off + 3600
+    if i < len(s) and s[i] != ",":
+        got = _tz_time(s, i)
+        if not got:
+            return False
+        z.dst_off, i = -got[0], got[1]
+    if i == len(s):
+        z.sr, z.er, z.stime, z.etime = [2, 3, 2, 0], [2, 11, 1, 0], 7200, 7200
+        return True
+    if s[i] != ",":
+        return False
+    got = _tz_rule(s, i + 1)
+    if not got:
+        return False
+    z.sr, z.stime, i = got
+    if s[i:i + 1] != ",":
+        return False
+    got = _tz_rule(s, i + 1)
+    if not got:
+        return False
+    z.er, z.etime, i = got
+    return i == len(s)
+
+
+def _weekday(days):
+    return (days + 4) % 7
+
+
+def _rule_day(r, y):
+    jan1 = _days_from_civil(y, 1, 1)
+    if r[0] == 0:
+        return jan1 + r[1] - 1 + (1 if _leap(y) and r[1] >= 60 else 0)
+    if r[0] == 1:
+        return jan1 + r[1]
+    first = _days_from_civil(y, r[1], 1)
+    d = 1 + (r[3] - _weekday(first)) % 7 + (r[2] - 1) * 7
+    while d > _month_days(y, r[1]):
+        d -= 7
+    return first + d - 1
+
+
+def _rule_offset(z, t):
+    if not z.has_dst:
+        return z.std_off
+    y = _civil_from_days((t + z.std_off) // 86400)[0]
+    start = _rule_day(z.sr, y) * 86400 + z.stime - z.std_off
+    end = _rule_day(z.er, y) * 86400 + z.etime - z.dst_off
+    dst = start <= t < end if start < end else not (end <= t < start)
+    return z.dst_off if dst else z.std_off
+
+
+def _zone_offset(z, t):
+    if not z.at or t < z.at[0]:
+        if not z.at and z.has_rule:
+            return _rule_offset(z, t)
+        return z.utoff[0] if z.utoff else 0
+    lo, hi = 0, len(z.at) - 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if z.at[mid] <= t:
+            lo = mid
+        else:
+            hi = mid - 1
+    if lo == len(z.at) - 1 and z.has_rule:
+        return _rule_offset(z, t)
+    return z.utoff[z.type[lo]]
+
+
+_ZONES = {}
+
+
+def _load_zone(name):
+    if name in _ZONES:
+        return _ZONES[name]
+    z = None
+    ok_name = (0 < len(name) <= 200 and name[0] != "/" and ".." not in name
+               and all(c.isascii() and (c.isalnum() or c in "/_-+") for c in name))
+    try:
+        b = open("/usr/share/zoneinfo/" + name, "rb").read(1 << 20) if ok_name else b""
+    except OSError:
+        b = b""
+    be = lambda p, n: int.from_bytes(b[p:p + n], "big", signed=True)
+    if len(b) >= 44 and b[:4] == b"TZif":
+        version, pos = b[4], 0
+        for pas in range(2):
+            if pos + 44 > len(b) or b[pos:pos + 4] != b"TZif":
+                break
+            isut, isstd, leapc, timec, typec, charc = (be(pos + 20 + 4 * k, 4) for k in range(6))
+            if min(isut, isstd, leapc, timec, charc) < 0 or typec < 1 or timec > 100000 or typec > 256:
+                break
+            w = 4 if pas == 0 else 8
+            need = timec * w + timec + typec * 6 + charc + leapc * (w + 4) + isstd + isut
+            pos += 44
+            if pos + need > len(b):
+                break
+            if pas == 1 or version < ord("2"):
+                c = _Zone()
+                c.at = [be(pos + i * w, w) for i in range(timec)]
+                c.type = list(b[pos + timec * w:pos + timec * w + timec])
+                if any(x >= typec for x in c.type):
+                    break
+                c.utoff = [be(pos + timec * w + timec + i * 6, 4) for i in range(typec)]
+                pos += need
+                if pas == 1 and b[pos:pos + 1] == b"\n":
+                    e = b.find(b"\n", pos + 1)
+                    if e > pos + 1:
+                        rule = b[pos + 1:min(e, pos + 256)].decode("latin-1")
+                        if not _posix_tz(c, rule):
+                            break
+                z = c
+                break
+            pos += need
+    _ZONES[name] = z
+    return z
+
+
+def _offset_in(name, t):
+    if name in ("UTC", "Z"):
+        return 0
+    if name[:1] in ("+", "-") and len(name) == 6:
+        oh, om = _digits(name, 1, 2), _digits(name, 4, 2)
+        if oh is not None and om is not None and name[3] == ":" and oh <= 23 and om <= 59:
+            return (-1 if name[0] == "-" else 1) * (oh * 3600 + om * 60)
+    elif (z := _load_zone(name)) is not None:
+        return _zone_offset(z, t)
+    raise DateError(f'I don\'t know the time zone "{name}".')
+
+
+def in_zone(text, zone):
+    t = read_moment(text)
+    if t.has_zone:
+        utc = t.wall() - t.off
+    else:
+        w = t.wall()
+        utc = w - _offset_in(zone, w - _offset_in(zone, w))
+    off = _offset_in(zone, utc)
+    r = Moment()
+    r.has_time = r.has_zone = True
+    r.off = off
+    r.set_wall(utc + off)
+    return r.text()
+
+
+_DATE_TOKENS = ["YYYY", "Month", "Weekday", "MM", "DD", "hh", "mm", "ss"]
+
+
+def _token_at(f, i):
+    for k, tok in enumerate(_DATE_TOKENS):
+        if f.startswith(tok, i):
+            return k
+    return -1
+
+
+def date_format(text, fmt_):
+    t = read_moment(text)
+    out, i = [], 0
+    while i < len(fmt_):
+        k = _token_at(fmt_, i)
+        if k < 0:
+            out.append(fmt_[i])
+            i += 1
+            continue
+        i += len(_DATE_TOKENS[k])
+        if k == 1:
+            out.append(MONTH_NAMES[t.mo - 1])
+        elif k == 2:
+            out.append(WEEKDAY_NAMES[_weekday(_days_from_civil(t.y, t.mo, t.d))])
+        else:
+            v = [t.y, 0, 0, t.mo, t.d, t.h, t.mi, t.s][k]
+            out.append("%04d" % v if k == 0 else "%02d" % v)
+    return "".join(out)
+
+
+def date_read(text, fmt_):
+    bad = DateError(f'"{text}" is not a date written as "{fmt_}".')
+    s, i, fi = text, 0, 0
+    t = Moment()
+    seen = [False] * 8
+    while fi < len(fmt_):
+        k = _token_at(fmt_, fi)
+        if k < 0:
+            if s[i:i + 1] != fmt_[fi]:
+                raise bad
+            i, fi = i + 1, fi + 1
+            continue
+        fi += len(_DATE_TOKENS[k])
+        seen[k] = True
+        if k in (1, 2):
+            names = MONTH_NAMES if k == 1 else WEEKDAY_NAMES
+            found = next((j for j, nm in enumerate(names) if s[i:i + len(nm)].lower() == nm.lower()
+                          and all(c.isascii() for c in s[i:i + len(nm)])), -1)
+            if found < 0:
+                raise bad
+            i += len(names[found])
+            if k == 1:
+                t.mo = found + 1
+            continue
+        mx, nd, v = (4 if k == 0 else 2), 0, 0
+        while nd < mx and i < len(s) and "0" <= s[i] <= "9":
+            v, i, nd = v * 10 + int(s[i]), i + 1, nd + 1
+        if nd < (4 if k == 0 else 1):
+            raise bad
+        setattr(t, ["y", "", "", "mo", "d", "h", "mi", "s"][k], v)
+    if i != len(s) or not seen[0] or not (seen[1] or seen[3]) or not seen[4]:
+        raise bad
+    t.has_time = seen[5] or seen[6] or seen[7]
+    if not t.valid():
+        raise bad
+    return t.text()

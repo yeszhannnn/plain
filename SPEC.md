@@ -852,7 +852,7 @@ fail with "Age must be positive".
 - `try to <action>` catches the error of one action; `, and if that fails, <action>` adds what to do in the same sentence. Without it the error is simply skipped.
 - `the error` (also `what went wrong`) is the text of the last caught error.
 - `fail with "…"` stops the program with your own error. Inside `try` it is caught like any other. `fail with "Card declined" as "payment"` gives it a kind.
-- `the error kind` (also `the kind of error`) is the kind of the last caught error: `math` (division by zero, roots, logarithms, exact numbers too large), `list`, `table`, `text`, `number` (text that is not a number), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` did not fit), `function`, `pattern`, `money`, `python`, `database`, `library`, a kind given in `fail with … as …`, or `failure` for the rest.
+- `the error kind` (also `the kind of error`) is the kind of the last caught error: `math` (division by zero, roots, logarithms, exact numbers too large), `list`, `table`, `text`, `number` (text that is not a number), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` did not fit), `function`, `pattern`, `date`, `money`, `python`, `database`, `library`, a kind given in `fail with … as …`, or `failure` for the rest.
 - Every runtime error is caught: an item outside a list, a missing file, division by zero, network and JSON errors, `fail with`.
 - `stop the loop` and `give back` inside `try` work as usual.
 
@@ -906,6 +906,31 @@ set counts to page as a table of numbers.
 | `the current timestamp` | a whole number, seconds since 1970 |
 | `the current time in milliseconds` | a whole number |
 | `wait 2 seconds`, `wait 300 milliseconds` | a pause; the number can be a decimal |
+| `the current moment` | text: the time now in UTC, `"2026-12-01T10:30:05Z"` |
+
+#### 11.3.1 Dates and times
+
+A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into JSON and into a database as it is:
+
+| Text | Means |
+|---|---|
+| `"2026-12-01"` | a date |
+| `"2026-12-01T10:30:00"` (also with a space for `T`, or without `:00`) | a time, without a time zone |
+| `"2026-12-01T10:30:00Z"`, `"2026-12-01T10:30:00+05:00"` | a moment: a time in UTC, or with its offset from UTC |
+
+| Written | Result |
+|---|---|
+| `3 days after d`, `2 weeks before d` | `second(s)`, `minute(s)`, `hour(s)`, `day(s)`, `week(s)`, `month(s)`, `year(s)`; the count is a whole number |
+| `the days between a and b` | a whole number (whole units, toward zero; negative if `b` is earlier), for any of the units above |
+| `d in the time zone "Asia/Almaty"` | the same moment as it is shown in that zone: `"2026-12-01T15:30:00+05:00"` |
+| `d written in the format "DD.MM.YYYY"` | text; `YYYY`, `MM`, `DD`, `hh`, `mm`, `ss`, `Month` (`December`) and `Weekday` (`Tuesday`) are filled in, other letters stay |
+| `"5.12.2026" read in the format "DD.MM.YYYY"` | `"2026-12-05"`; with `hh` or `mm` in the format a time; `MM`, `DD`, `hh`, `mm`, `ss` take one or two digits, `Month` and `Weekday` any letter case |
+
+- Adding keeps the shape: a date stays a date (hours, minutes and seconds make it a time), a moment keeps its offset. Months and years keep the day if the month has it, otherwise the last day of the month: `1 month after "2026-01-31"` is `"2026-02-28"`.
+- `in the time zone` takes a name from the time zone database (`"Europe/Berlin"`, `"America/New_York"`), `"UTC"` or an offset (`"+05:30"`). A moment is moved to the zone; a date or a time without a zone is taken as a time in that zone (`"2026-10-25T00:00:00" in the time zone "Europe/Berlin"` is `"2026-10-25T00:00:00+02:00"`). A time that a clock change skips is moved forward by the change.
+- `between` with moments counts real time: from midnight to midnight in Berlin on the day the clocks go back is 25 hours. A date or a time without a zone can't be compared with a moment.
+- Years are 1 to 9999. A date written in the program is checked when compiling; a wrong one met when running is an error of kind `date`: `The date "2026-02-30" is not understood.`, `I don't know the time zone "Mars/Base".`, `"5/12" is not a date written as "DD.MM.YYYY".`, `The date is outside the years 1 to 9999.`
+- Time zones are read from the time zone database of the computer (`/usr/share/zoneinfo`) by Plain itself, the same way by the interpreter and by native programs. On a computer without it (Windows) only `"UTC"` and offsets work; WebAssembly sees it when the runtime gives it (`node tools/run-wasm.mjs` does).
 
 ### 11.4 The system
 

@@ -18,7 +18,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
                    lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
-from .values import pattern_problem
+from .values import TIME_UNITS, _parse_moment, pattern_problem
 
 
 class TVar:
@@ -37,6 +37,10 @@ class Con:
 
 
 INT, FLOAT, TEXT, BOOL, NOTHING = Con("Int"), Con("Float"), Con("Text"), Con("Bool"), Con("Nothing")
+# what dates and times take: the date first, then a count or a second text
+DATE_BUILTINS = {"moment_now": [], "in_zone": [TEXT, TEXT], "date_format": [TEXT, TEXT], "date_read": [TEXT, TEXT]}
+for _u in TIME_UNITS:
+    DATE_BUILTINS.update({_u + "s_after": [TEXT, INT], _u + "s_before": [TEXT, INT], _u + "s_between": [TEXT, TEXT]})
 RATIO = Con("Ratio")      # an exact number: "0.1 exactly"
 NUMERIC = ("Int", "Float")
 
@@ -992,6 +996,16 @@ class Checker:
             self.eq(a0, ListT(self.new()), lambda: f'Only lists can be joined, and "{sub}" is {words(a0)}.')
             self.eq(ts[1], TEXT, "What goes between the items must be text.")
             return TEXT
+        if n in DATE_BUILTINS:
+            for t, want in zip(ts, DATE_BUILTINS[n]):
+                self.eq(t, want, lambda want=want: f'"{english(e)}" needs a date (text like "2026-12-01") and a whole number.'
+                        if want is INT else f'"{english(e)}" works with dates written as text, like "2026-12-01".')
+            for k, arg in enumerate(e.args):     # a date written in the program is checked when compiling
+                if isinstance(arg, Text) and (k == 0 or n.endswith("_between")) and n != "date_read":
+                    if _parse_moment(arg.value) is None:
+                        self.fail(f'The date "{arg.value}" is not understood. Write it like 2026-12-01 or '
+                                  '2026-12-01T10:30:00.')
+            return INT if n.endswith("_between") else TEXT
         if n in ("pattern_all", "pattern_replace"):
             for t in ts:
                 self.eq(t, TEXT, lambda: f'"{english(e)}" works with texts only.')

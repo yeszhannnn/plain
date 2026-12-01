@@ -23,13 +23,20 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
+from .values import (DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
+                     PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
                      app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
                      form_fields, path_match, content_type)
 from fractions import Fraction
 from decimal import Decimal
 
+DATE_WORK = {"moment_now": lambda a: moment_now(time.time()), "in_zone": lambda a: in_zone(a[0], a[1]),
+             "date_format": lambda a: date_format(a[0], a[1]), "date_read": lambda a: date_read(a[0], a[1])}
+for _k, _u in enumerate(TIME_UNITS):
+    DATE_WORK[_u + "s_after"] = lambda a, k=_k: time_add(a[0], a[1], k, False)
+    DATE_WORK[_u + "s_before"] = lambda a, k=_k: time_add(a[0], a[1], k, True)
+    DATE_WORK[_u + "s_between"] = lambda a, k=_k: time_between(a[0], a[1], k)
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 
@@ -595,6 +602,11 @@ class Interpreter:
         if n == "join":
             el = self.T(e.args[0]).args[0]
             return args[1].join(fmt(x, el) for x in a)
+        if n in DATE_WORK:
+            try:
+                return DATE_WORK[n](args)
+            except DateError as why:
+                self.fail_as("date", str(why))
         if n == "pattern_all":
             return self.pattern(lambda: [args[1][s:t] for s, t in pattern_spans(args[1], a)], a)
         if n == "pattern_replace":

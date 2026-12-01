@@ -28,8 +28,9 @@ PREFIX_BUILTINS = {"LENGTH": "length", "SUM": "sum", "AVERAGE": "average", "LARG
                    "SMALLEST": "smallest", "SQRT": "sqrt", "ABS": "abs", "WORDSOF": "words", "LINESOF": "lines",
                    "LETTERSOF": "letters", "CONTENTS": None, "SIN": "sin", "COS": "cos", "TAN": "tan",
                    "LOG": "log", "CODE_OF": "code", "CHAR_OF_CODE": "char", "ENV": "env", "FORM_VALUE": "form_value"}
-NULLARY_BUILTINS = {"CURRENT_TIME": "now", "TIMESTAMP": "timestamp", "MILLIS": "millis", "EXIT_CODE": "exit_code",
+NULLARY_BUILTINS = {"CURRENT_MOMENT": "moment_now", "CURRENT_TIME": "now", "TIMESTAMP": "timestamp", "MILLIS": "millis", "EXIT_CODE": "exit_code",
                     "REQUEST_PATH": "request_path"}
+DATE_POSTFIX = {"IN_ZONE": "in_zone", "DATE_FORMAT": "date_format", "DATE_READ": "date_read"}
 SPEC_WORDS = {"number": ("int",), "numbers": ("int",), "decimal": ("float",), "decimals": ("float",),
               "text": ("text",), "texts": ("text",), "word": ("text",), "words": ("text",)}
 MOMENT_FIELDS = ["year", "month", "day", "hour", "minute", "second", "weekday"]
@@ -718,6 +719,12 @@ class Parser:
             if not res:
                 self.err("Write it like: a random decimal from 0 to 1.")
             return res
+        if k == "TIME_BETWEEN":     # the days between "2026-01-01" and "2026-12-01"
+            res = []
+            for x, j in self.exprs(toks, i + 1):
+                if j < len(toks) and toks[j].kind == "AND":
+                    res += [(Builtin(toks[i].value.split()[0] + "_between", [x, y]), m) for y, m in self.tight(toks, j + 1)]
+            return res
         if k == "PATALL":           # every match of the pattern "[0-9]+" in line
             res = []
             for x, j in self.exprs(toks, i + 1):
@@ -1084,6 +1091,11 @@ class Parser:
                     if m < len(toks) and toks[m].kind == "TIMES"]
         if k == "JOINED":
             return [(Builtin("join", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
+        if k in ("TIME_AFTER", "TIME_BEFORE"):     # 3 days after "2026-12-01"
+            name = t.value.split()[0].rstrip("s") + "s_" + t.value.split()[1]
+            return [(Builtin(name, [d, a]), m) for d, m in self.tight(toks, j + 1)]
+        if k in DATE_POSTFIX:                       # x in the time zone "Asia/Almaty", x written in the format "DD.MM.YYYY"
+            return [(Builtin(DATE_POSTFIX[k], [a, s]), m) for s, m in self.primaries(toks, j + 1)]
         if k == "SPLIT":
             return [(Builtin("split", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
         if k == "APPLY":
