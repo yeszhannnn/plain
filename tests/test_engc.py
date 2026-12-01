@@ -1267,6 +1267,23 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class LargePrograms(unittest.TestCase):
+    def test_a_large_program_compiles_the_same_in_both(self):
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, "big.eng")
+        with open(path, "w") as f:
+            f.write(subprocess.run([sys.executable, os.path.join(ROOT, "bench", "compile", "make_big.py"), "60"],
+                                   capture_output=True, text=True, check=True).stdout)
+        plain = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
+        if not os.path.exists(plain):
+            self.skipTest("plain is not built")
+        for cmd in ("core", "explain"):
+            a = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), cmd, path], capture_output=True, text=True)
+            b = subprocess.run([plain, cmd, path], capture_output=True, text=True)
+            self.assertEqual(a.returncode, 0, a.stderr)
+            self.assertEqual(a.stdout, b.stdout)
+
+
 class AllProblems(unittest.TestCase):
     def test_every_unreadable_sentence_is_reported(self):
         path = os.path.join(tempfile.mkdtemp(), "broken.eng")

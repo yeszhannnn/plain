@@ -174,11 +174,36 @@ struct Constraint {
     line: u32,
     file: String,
     weak: bool, // its fallback is only a guess: use it after every other decision
+    done: bool, // solved; taken out of the list at the end of the round
+}
+
+/// What every checker of one program reads and never changes, shared between the scratch checkers.
+#[derive(Clone)]
+struct Shared {
+    sigs: Rc<Vec<Sig>>,
+    kinds: Rc<IndexMap<String, Kind>>,
+    parent: Rc<HashMap<String, String>>,
+    currencies: Rc<IndexMap<String, (String, u32)>>,
+}
+
+impl Shared {
+    fn of(funcs: &Funcs) -> Shared {
+        let kinds = funcs.kinds.by_name.clone();
+        let children: HashSet<String> = kinds.values().filter(|k| !k.parent.is_empty()).map(|k| k.parent.clone()).collect();
+        let mut parent = HashMap::new();
+        for k in kinds.values() {
+            if !k.parent.is_empty() || children.contains(&k.name) {
+                parent.insert(k.name.clone(), k.parent.clone());
+            }
+        }
+        Shared { sigs: Rc::new(funcs.sigs.clone()), kinds: Rc::new(kinds), parent: Rc::new(parent), currencies: Rc::new(funcs.currencies.clone()) }
+    }
 }
 
 pub struct Checker {
-    sigs: Vec<Sig>,
-    pub kinds: IndexMap<String, Kind>,
+    sigs: Rc<Vec<Sig>>,
+    lazy: bool, // a scratch check of one function: types of kinds and functions are made when first used
+    pub kinds: Rc<IndexMap<String, Kind>>,
     tv: Vec<TVar>,
     vars: IndexMap<(String, String, String), Ty>, // (scope, func, name) -> type
     kind_fields: IndexMap<String, IndexMap<String, Ty>>,
@@ -199,17 +224,22 @@ pub struct Checker {
     persist: Option<S>,
     handlers: bool,
     types: HashMap<usize, Ty>, // expression id -> type
-    parent: HashMap<String, String>, // kind -> its parent ("" for none), for kinds with a parent or children
+    parent: Rc<HashMap<String, String>>, // kind -> its parent ("" for none), for kinds with a parent or children
     parallel: Vec<(E, u32, String)>,  // work done at the same time, checked once types are known
-    pub currencies: IndexMap<String, (String, u32)>,
+    pub currencies: Rc<IndexMap<String, (String, u32)>>,
     pub money: HashMap<usize, String>, // arithmetic with money: expression id -> money | exact | ratio
 }
 
 impl Checker {
     fn create(funcs: &Funcs, generic: HashSet<String>) -> Checker {
-        let kinds = funcs.kinds.by_name.clone();
+        Checker::make(&Shared::of(funcs), generic, false)
+    }
+
+    fn make(shared: &Shared, generic: HashSet<String>, lazy: bool) -> Checker {
+        let kinds = shared.kinds.clone();
         let mut c = Checker {
-            sigs: funcs.sigs.clone(),
+            sigs: shared.sigs.clone(),
+            lazy,
             kinds: kinds.clone(),
             tv: Vec::new(),
             vars: IndexMap::new(),
@@ -231,16 +261,13 @@ impl Checker {
             persist: None,
             handlers: false,
             types: HashMap::new(),
-            parent: HashMap::new(),
+            parent: shared.parent.clone(),
             parallel: Vec::new(),
-            currencies: funcs.currencies.clone(),
+            currencies: shared.currencies.clone(),
             money: HashMap::new(),
         };
-        let children: HashSet<String> = kinds.values().filter(|k| !k.parent.is_empty()).map(|k| k.parent.clone()).collect();
-        for k in kinds.values() {
-            if !k.parent.is_empty() || children.contains(&k.name) {
-                c.parent.insert(k.name.clone(), k.parent.clone());
-            }
+        if lazy {
+            return c;
         }
         for k in kinds.values() {
             let fields: IndexMap<String, Ty> = k.fields.iter().map(|f| (f.clone(), c.new())).collect();
@@ -266,10 +293,46 @@ impl Checker {
                 }
             }
         }
-        for sig in funcs.sigs.clone() {
+        for sig in shared.sigs.iter() {
             c.signature(&sig);
         }
         c
+    }
+
+    /// In a lazy checker, the types of a kind's fields, made when first needed.
+    fn ensure_kind(&mut self, name: &str) {
+        if !self.lazy || self.kind_fields.contains_key(name) {
+            return;
+        }
+        let k = self.kinds[name].clone();
+        let fields: IndexMap<String, Ty> = k.fields.iter().map(|f| (f.clone(), self.new())).collect();
+        self.kind_fields.insert(name.to_string(), fields.clone());
+        if name == "moment" {
+            for (f, t) in &fields {
+                let _ = self.unify(t, &if f == "weekday" { text_t() } else { int() });
+            }
+        }
+        for (f, spec) in k.field_specs.borrow().iter() {
+            let sp = self.from_spec(spec);
+            let _ = self.unify(&fields[f], &sp);
+        }
+        if !k.parent.is_empty() {
+            self.ensure_kind(&k.parent);
+            for f in self.kinds[&k.parent].fields.clone() {
+                let b = self.kind_fields[&k.parent][&f].clone();
+                let _ = self.unify(&fields[&f], &b);
+            }
+        }
+    }
+
+    /// In a lazy checker, the types of a function's values, made when first needed.
+    fn ensure_sig(&mut self, name: &str) {
+        if !self.lazy || self.params.contains_key(name) {
+            return;
+        }
+        if let Some(sig) = self.sigs.iter().find(|s| s.name == name).cloned() {
+            self.signature(&sig);
+        }
     }
 
     fn signature(&mut self, sig: &Sig) {
@@ -540,7 +603,7 @@ impl Checker {
 
     fn defer(&mut self, step: Step, weak: bool) {
         self.next_constraint += 1;
-        self.deferred.push(Constraint { id: self.next_constraint, step: Some(step), line: self.line, file: self.file.clone(), weak });
+        self.deferred.push(Constraint { id: self.next_constraint, step: Some(step), line: self.line, file: self.file.clone(), weak, done: false });
     }
 
     fn var_type(&mut self, v: &VarRef) -> Ty {
@@ -1022,6 +1085,7 @@ impl Checker {
                         kind.members[0]
                     ));
                 }
+                self.ensure_kind(&kind.name);
                 let fields = self.kind_fields[&kind.name].clone();
                 for (key, x) in inits {
                     let t = self.expr(x)?;
@@ -1309,6 +1373,7 @@ impl Checker {
                     return c.fail(format!("\"{}\" is {}, so it has no {}.", en(&obj), c.wc(&k, false), display));
                 }
                 let kname = k.name[5..].to_string();
+                c.ensure_kind(&kname);
                 let fields = c.kind_fields[&kname].clone();
                 if !fields.contains_key(&fld) {
                     let kind = &c.kinds[&kname];
@@ -1624,6 +1689,7 @@ impl Checker {
             *func.borrow_mut() = inst.clone();
             sig = inst;
         }
+        self.ensure_sig(&sig.name);
         let ps = self.params[&sig.name].clone();
         for (a, p) in args.iter().zip(ps) {
             let t = self.expr(a)?;
@@ -1637,6 +1703,7 @@ impl Checker {
             )?;
         }
         self.calls.push((self.func.as_ref().map(|f| f.name.clone()), sig.clone(), self.in_handler, self.line, self.file.clone()));
+        self.ensure_sig(&sig.name);
         Ok(self.ret[&sig.name].clone())
     }
 
@@ -2452,6 +2519,7 @@ impl Checker {
         };
         let t = self.expr(e)?;
         let display = func.display.clone();
+        self.ensure_sig(&func.name);
         let r = self.ret[&func.name].clone();
         self.flow(
             t,
@@ -2462,6 +2530,7 @@ impl Checker {
 
     fn function(&mut self, sig: &Sig) -> Res<()> {
         self.func = Some(sig.clone());
+        self.ensure_sig(&sig.name);
         let ps = self.params[&sig.name].clone();
         for (name, t) in sig.params.iter().zip(ps) {
             self.vars.insert(("local".into(), sig.name.clone(), name.clone()), t);
@@ -2476,6 +2545,7 @@ impl Checker {
             let gives = walk_no_funcs(&b).iter().any(|x| matches!(&x.k, St::Return(Some(_))));
             if let Some(result) = result {
                 let display = sig.display.clone();
+                self.ensure_sig(&sig.name);
                 let r = self.ret[&sig.name].clone();
                 self.flow(
                     result,
@@ -2498,14 +2568,23 @@ impl Checker {
 
     // ── solving ──
 
+    /// Constraints are kept in the order they were made, so one is found by its id quickly.
+    fn constraint_at(&self, id: u64) -> usize {
+        self.deferred.binary_search_by_key(&id, |c| c.id).unwrap()
+    }
+
+    fn compact(&mut self) {
+        self.deferred.retain(|c| !c.done);
+    }
+
     fn run_constraint(&mut self, id: u64, fin: bool) -> Res<bool> {
-        let pos = self.deferred.iter().position(|c| c.id == id).unwrap();
+        let pos = self.constraint_at(id);
         let mut step = self.deferred[pos].step.take().unwrap();
         let r = step(self, fin);
-        let pos = self.deferred.iter().position(|c| c.id == id).unwrap();
+        let pos = self.constraint_at(id);
         match r {
             Ok(true) => {
-                self.deferred.remove(pos);
+                self.deferred[pos].done = true;
                 Ok(true)
             }
             Ok(false) => {
@@ -2529,6 +2608,7 @@ impl Checker {
                         progress = true;
                     }
                 }
+                self.compact();
             }
             // numbers whose kind was only seen through stored values
             let mut bound = false;
@@ -2578,6 +2658,7 @@ impl Checker {
                     break;
                 }
             }
+            self.compact();
             if !done {
                 let c = &self.deferred[0];
                 return Err(EngError::new("I can't tell what kind of value this is. Give it a value first.", c.line, &c.file));
@@ -2602,6 +2683,7 @@ impl Checker {
                     progress = true;
                 }
             }
+            self.compact();
         }
         Ok(())
     }
@@ -2892,11 +2974,13 @@ impl Types {
 /// Functions whose values stay open after checking the body on its own: they work with any type.
 fn find_generic(funcs: &Funcs) -> HashSet<String> {
     let mut generic = HashSet::new();
+    let shared = Shared::of(funcs);
     for sig in &funcs.sigs {
-        let mut scratch = Checker::create(funcs, HashSet::new());
+        let mut scratch = Checker::make(&shared, HashSet::new(), true);
         if scratch.function(sig).is_err() || scratch.settle().is_err() {
             continue;
         }
+        scratch.ensure_sig(&sig.name);
         let mut ts = scratch.params[&sig.name].clone();
         if sig.returns {
             ts.push(scratch.ret[&sig.name].clone());

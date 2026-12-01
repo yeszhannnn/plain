@@ -197,6 +197,7 @@ class Kinds:
     def __init__(self):
         self.by_name = {}         # "book" -> KindInfo
         self.fields = {}          # field key -> tuple of words, for every kind
+        self.fields_first = {}    # first word -> field keys, in the order of self.fields
         self.by_header = {}       # (file, line) -> KindInfo
 
     def add(self, kind):
@@ -207,12 +208,17 @@ class Kinds:
 
     def register(self, kind):
         for key in kind.fields:
+            if key not in self.fields:
+                self.fields_first.setdefault(key.split("_")[0], []).append(key)
             self.fields[key] = tuple(key.split("_"))
 
     def match_field(self, toks, i):
         """Field names (longest first) whose words start at toks[i]."""
         out = []
-        for key, words in self.fields.items():
+        if i >= len(toks) or toks[i].kind != "WORD":
+            return out
+        for key in self.fields_first.get(toks[i].value, ()):
+            words = self.fields[key]
             n = len(words)
             if all(i + k < len(toks) and is_word(toks[i + k], words[k]) for k in range(n)):
                 out.append((key, i + n))
@@ -510,15 +516,31 @@ class Funcs:
         """Versions of a family are called through the family's function; adjectives only after "is"."""
         return [s for s in self.sigs if not s.member_of and not s.adjective]
 
+    def index(self):
+        """Callable functions by the word they start with (or the first word after a value), in their order."""
+        if getattr(self, "_index_of", None) != len(self.sigs):
+            idx = {}
+            for s in self.callable():
+                where = ("prefix" if s.pattern[0][0] == "lit" else "postfix") if s.returns else "command"
+                el = s.pattern[1] if where == "postfix" else s.pattern[0]
+                if el[0] != "lit":
+                    continue
+                key = (where, el[1], el[2] if el[1] in ("WORD", "NUM") else None)
+                idx.setdefault(key, []).append(s)
+            self._index, self._index_of = idx, len(self.sigs)
+        return self._index
+
+    def lookup(self, where, tok):
+        return self.index().get((where, tok.kind, tok.value if tok.kind in ("WORD", "NUM") else None), [])
+
     def prefix(self, tok):
-        return [s for s in self.callable() if s.returns and s.pattern[0][0] == "lit" and lit_match(s.pattern[0], tok)]
+        return self.lookup("prefix", tok)
 
     def postfix(self, tok):
-        return [s for s in self.callable() if s.returns and s.pattern[0][0] == "param" and
-                lit_match(s.pattern[1], tok)]
+        return self.lookup("postfix", tok)
 
     def commands(self, tok):
-        return [s for s in self.callable() if not s.returns and lit_match(s.pattern[0], tok)]
+        return self.lookup("command", tok)
 
     def first_words(self):
         return {s.pattern[0][2] for s in self.sigs if s.pattern[0][0] == "lit"}
@@ -636,7 +658,8 @@ class Parser:
         self.user_vars = {}     # their.x -> display
         self.func = None        # FuncSig while parsing a body
         self.locals = {}
-        self.visible = set()    # globals a function body can see
+        self.visible = 0        # a function body sees the globals made before it: the first this many
+        self.global_place = {}  # global name -> the order it was made in
         self.last_var = None    # target of "it"
         self.line = 0
         self.file = ""
@@ -646,6 +669,7 @@ class Parser:
         self.file_ids = {}      # file -> number, for the names of function values
         self.arity = {}         # name -> how many values the function value in it takes
         self.multi = []         # names of several words, in the order they appeared
+        self.multi_first = {}   # first word -> those names, in the same order
         self.adjectives = {}    # "even" -> the functions that decide it
 
     def err(self, msg):
@@ -668,7 +692,7 @@ class Parser:
         if self.func is not None:
             if name in self.locals:
                 return "local"
-            return "global" if name in self.visible else None
+            return "global" if self.global_place.get(name, self.visible) < self.visible else None
         return "global" if name in self.globals else None
 
     def make_var(self, name, depth=None):
@@ -690,6 +714,7 @@ class Parser:
         name = tok.value
         if " " in name and name not in self.multi:
             self.multi.append(name)
+            self.multi_first.setdefault(name.split(" ")[0], []).append(name)
         if self.scope_of(name) is None:
             if self.frames:
                 self.frames[-1]["names"][name] = tok.text
@@ -698,6 +723,7 @@ class Parser:
             elif self.func is not None:
                 self.locals[name] = tok.text
             else:
+                self.global_place[name] = len(self.globals)
                 self.globals[name] = tok.text
         self.last_var = name
         return self.make_var(name)
@@ -705,7 +731,7 @@ class Parser:
     def enter_function(self, sig):
         self.func = sig
         self.locals = {p: p for p in sig.params}
-        self.visible = set(self.globals)
+        self.visible = len(self.globals)
         self.saved_last = self.last_var
         self.last_var = None
 
@@ -879,7 +905,7 @@ class Parser:
             return []
 
         res = [(Call(sig, args), j) for sig in self.funcs.prefix(t) for args, j in self.match(sig.pattern, toks, i)]
-        for name in self.multi:            # names of several words: unit price
+        for name in self.multi_first.get(t.value, ()):     # names of several words: unit price
             words = name.split(" ")
             if all(i + k < len(toks) and toks[i + k].kind == "WORD" and toks[i + k].value == w
                    for k, w in enumerate(words)) and self.scope_of(name) is not None:

@@ -309,26 +309,30 @@ class Constraint:
 
 
 class Checker:
-    def __init__(self, funcs, generic=()):
+    def __init__(self, funcs, generic=(), lazy=False):
         self.funcs = funcs
         self.tvars = []
         self.vars = {}            # (scope, func, name) -> type
         self.kinds = getattr(funcs, "kinds", None)
         kinds = self.kinds.by_name.values() if self.kinds else []
-        self.kind_fields = {k.name: {f: self.new() for f in k.fields} for k in kinds}
-        if "moment" in self.kind_fields:
-            for f, t in self.kind_fields["moment"].items():
-                unify(t, TEXT if f == "weekday" else INT)
-        for k in kinds:
-            for f, spec in k.field_specs.items():
-                unify(self.kind_fields[k.name][f], self.from_spec(spec))
-        for k in kinds:
-            if k.parent:
-                for f in self.kinds.by_name[k.parent].fields:
-                    unify(self.kind_fields[k.name][f], self.kind_fields[k.parent][f])
-        self.params, self.ret = {}, {}
-        for sig in funcs.sigs:
-            self.signature(sig)
+        if lazy:     # a scratch check of one function: types of kinds and functions are made when first used
+            self.kind_fields = OnDemand(self.lazy_fields)
+            self.params, self.ret = OnDemand(self.lazy_sig("params")), OnDemand(self.lazy_sig("ret"))
+        else:
+            self.kind_fields = {k.name: {f: self.new() for f in k.fields} for k in kinds}
+            if "moment" in self.kind_fields:
+                for f, t in self.kind_fields["moment"].items():
+                    unify(t, TEXT if f == "weekday" else INT)
+            for k in kinds:
+                for f, spec in k.field_specs.items():
+                    unify(self.kind_fields[k.name][f], self.from_spec(spec))
+            for k in kinds:
+                if k.parent:
+                    for f in self.kinds.by_name[k.parent].fields:
+                        unify(self.kind_fields[k.name][f], self.kind_fields[k.parent][f])
+            self.params, self.ret = {}, {}
+            for sig in funcs.sigs:
+                self.signature(sig)
         self.generic = set(generic)   # functions checked again for every use, with that use's types
         self.active = {}              # generic function -> the copy being checked (for recursion)
         self.instances = []
@@ -342,6 +346,29 @@ class Checker:
         self.persist = None
         self.handlers = False
         self.parallel = []        # (work done at the same time, line, file), checked once types are known
+
+    def lazy_fields(self, name):
+        k = self.kinds.by_name[name]
+        fields = {f: self.new() for f in k.fields}
+        if name == "moment":
+            for f, t in fields.items():
+                unify(t, TEXT if f == "weekday" else INT)
+        for f, spec in k.field_specs.items():
+            unify(fields[f], self.from_spec(spec))
+        if k.parent:
+            parent = self.kind_fields[k.parent]
+            for f in self.kinds.by_name[k.parent].fields:
+                unify(fields[f], parent[f])
+        return fields
+
+    def lazy_sig(self, which):
+        def make(name):
+            by_name = getattr(self.funcs, "_by_name", None)
+            if by_name is None or len(by_name) != len(self.funcs.sigs):
+                by_name = self.funcs._by_name = {s.name: s for s in self.funcs.sigs}
+            self.signature(by_name[name])
+            return dict.__getitem__(getattr(self, which), name)
+        return make
 
     def signature(self, sig):
         self.params[sig.name] = [self.new() for _ in sig.params]
@@ -1572,11 +1599,23 @@ class Types:
         return deep(self.ret[sig.name])
 
 
+class OnDemand(dict):
+    """A table whose entries are made the first time they are asked for."""
+    def __init__(self, make):
+        super().__init__()
+        self.make = make
+
+    def __missing__(self, key):
+        value = self.make(key)
+        self[key] = value
+        return value
+
+
 def find_generic(funcs):
     """Functions whose values stay open after checking the body on its own: they work with any type."""
     generic = set()
     for sig in funcs.sigs:
-        scratch = Checker(funcs)
+        scratch = Checker(funcs, lazy=True)
         try:
             scratch.function(sig)
             scratch.settle()

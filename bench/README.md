@@ -54,3 +54,8 @@ buffer on the stack.
   functions are inlined into the program.
 - A loop `for every n from A to B` with ends that are worked out always counts up, and its direction
   is known when compiling.
+
+## Compiling large programs
+
+How long the compilers take to check programs of 3,000 to 34,000 lines is in
+[compile/README.md](compile/README.md): `plain check` reads 34,000 lines in 1.6 seconds.

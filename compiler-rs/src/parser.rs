@@ -281,6 +281,7 @@ pub fn english_choices(names: &[String]) -> String {
 pub struct Kinds {
     pub by_name: IndexMap<String, Kind>,
     pub fields: IndexMap<String, Vec<String>>,
+    pub fields_first: HashMap<String, Vec<String>>, // first word -> field keys, in the order of fields
     pub by_header: HashMap<(String, u32), Kind>,
 }
 
@@ -291,6 +292,9 @@ impl Kinds {
         self.by_name.insert(kind.name.clone(), kind.clone());
         self.by_header.insert((kind.file.clone(), kind.line), kind.clone());
         for key in &kind.fields {
+            if !self.fields.contains_key(key) {
+                self.fields_first.entry(key.split('_').next().unwrap().to_string()).or_default().push(key.clone());
+            }
             self.fields.insert(key.clone(), key.split('_').map(String::from).collect());
         }
     }
@@ -332,7 +336,9 @@ impl Kinds {
     /// Field names (longest first) whose words start at toks[i].
     pub fn match_field(&self, toks: &[Tok], i: usize) -> Vec<(String, usize)> {
         let mut out = Vec::new();
-        for (key, words) in &self.fields {
+        let Some(first) = toks.get(i).filter(|t| t.kind == "WORD") else { return out };
+        for key in self.fields_first.get(&first.value).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let words = &self.fields[key];
             let n = words.len();
             if (0..n).all(|k| i + k < toks.len() && toks[i + k].is_word(&[words[k].as_str()])) {
                 out.push((key.clone(), i + n));
@@ -811,8 +817,11 @@ fn adjective_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Ki
     })
 }
 
+type SigIndex = HashMap<(&'static str, String, Option<String>), Vec<Sig>>;
+
 #[derive(Default)]
 pub struct Funcs {
+    index: RefCell<Option<(usize, Rc<SigIndex>)>>, // callable functions by where they are and their first word
     pub sigs: Vec<Sig>,
     pub by_header: HashMap<(String, u32), Sig>,
     pub kinds: Kinds,
@@ -831,19 +840,48 @@ impl Funcs {
         self.sigs.iter().filter(|s| s.member_of.borrow().is_empty() && !s.adjective)
     }
 
+    /// Callable functions by the word they start with (or the first word after a value), in their order.
+    fn index(&self) -> Rc<SigIndex> {
+        if let Some((n, idx)) = &*self.index.borrow() {
+            if *n == self.sigs.len() {
+                return idx.clone();
+            }
+        }
+        let mut idx: SigIndex = HashMap::new();
+        for s in self.callable() {
+            let at = if !s.returns {
+                "command"
+            } else if matches!(s.pattern[0], Pat::Lit { .. }) {
+                "prefix"
+            } else {
+                "postfix"
+            };
+            let el = if at == "postfix" { s.pattern.get(1) } else { s.pattern.first() };
+            if let Some(Pat::Lit { kind, value }) = el {
+                let v = if kind == "WORD" || kind == "NUM" { Some(value.clone()) } else { None };
+                idx.entry((at, kind.clone(), v)).or_default().push(s.clone());
+            }
+        }
+        let idx = Rc::new(idx);
+        *self.index.borrow_mut() = Some((self.sigs.len(), idx.clone()));
+        idx
+    }
+
+    fn lookup(&self, at: &'static str, tok: &Tok) -> Vec<Sig> {
+        let v = if tok.kind == "WORD" || tok.kind == "NUM" { Some(tok.value.clone()) } else { None };
+        self.index().get(&(at, tok.kind.clone(), v)).cloned().unwrap_or_default()
+    }
+
     fn prefix(&self, tok: &Tok) -> Vec<Sig> {
-        self.callable().filter(|s| s.returns && matches!(s.pattern[0], Pat::Lit { .. }) && lit_match(&s.pattern[0], tok)).cloned().collect()
+        self.lookup("prefix", tok)
     }
 
     fn postfix(&self, tok: &Tok) -> Vec<Sig> {
-        self.callable()
-            .filter(|s| s.returns && matches!(s.pattern[0], Pat::Param(_)) && s.pattern.len() > 1 && lit_match(&s.pattern[1], tok))
-            .cloned()
-            .collect()
+        self.lookup("postfix", tok)
     }
 
     fn commands(&self, tok: &Tok) -> Vec<Sig> {
-        self.callable().filter(|s| !s.returns && lit_match(&s.pattern[0], tok)).cloned().collect()
+        self.lookup("command", tok)
     }
 
     fn first_words(&self) -> HashSet<String> {
@@ -1046,7 +1084,7 @@ struct Parser<'a> {
     user_vars: IndexMap<String, String>,
     func: Option<Sig>,
     locals: IndexMap<String, String>,
-    visible: HashSet<String>,
+    visible: usize, // a function body sees the globals made before it: the first this many
     last_var: Option<String>,
     saved_last: Option<String>,
     line: u32,
@@ -1058,6 +1096,7 @@ struct Parser<'a> {
     sentence_toks: Vec<Tok>,             // the whole sentence being read
     keep: Vec<Rc<Vec<Tok>>>,             // token lists of function bodies (memo keys point into them)
     multi: Vec<String>,                  // names of several words, in the order they appeared
+    multi_first: HashMap<String, Vec<String>>, // first word -> those names, in the same order
     adjectives: IndexMap<String, Vec<Sig>>, // "even" -> the functions that decide it
 }
 
@@ -1101,7 +1140,7 @@ impl<'a> Parser<'a> {
             if self.locals.contains_key(name) {
                 return Some("local");
             }
-            return if self.visible.contains(name) { Some("global") } else { None };
+            return if self.globals.get_index_of(name).is_some_and(|k| k < self.visible) { Some("global") } else { None };
         }
         if self.globals.contains_key(name) {
             Some("global")
@@ -1153,6 +1192,7 @@ impl<'a> Parser<'a> {
         let name = tok.value.clone();
         if name.contains(' ') && !self.multi.contains(&name) {
             self.multi.push(name.clone());
+            self.multi_first.entry(name.split(' ').next().unwrap().to_string()).or_default().push(name.clone());
         }
         if self.scope_of(&name).is_none() {
             // A new name changes how words read. plainc never reuses what it read in another slice of the
@@ -1175,7 +1215,7 @@ impl<'a> Parser<'a> {
     fn enter_function(&mut self, sig: &Sig) {
         self.func = Some(sig.clone());
         self.locals = sig.params.iter().map(|p| (p.clone(), p.clone())).collect();
-        self.visible = self.globals.keys().cloned().collect();
+        self.visible = self.globals.len();
         self.saved_last = self.last_var.take();
     }
 
@@ -1465,7 +1505,7 @@ impl<'a> Parser<'a> {
                 res.push((call(sig.clone(), a), j));
             }
         }
-        for name in self.multi.clone() {
+        for name in self.multi_first.get(&t.value).cloned().unwrap_or_default() {
             // names of several words: unit price
             let words: Vec<&str> = name.split(' ').collect();
             if words.iter().enumerate().all(|(k, w)| i + k < toks.len() && toks[i + k].kind == "WORD" && toks[i + k].value == *w)
@@ -3511,7 +3551,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             user_vars: IndexMap::new(),
             func: None,
             locals: IndexMap::new(),
-            visible: HashSet::new(),
+            visible: 0,
             last_var: None,
             saved_last: None,
             line: 0,
@@ -3523,6 +3563,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             sentence_toks: Vec::new(),
             keep: Vec::new(),
             multi: Vec::new(),
+            multi_first: HashMap::new(),
             adjectives: IndexMap::new(),
         };
         for sig in &funcs.sigs {
