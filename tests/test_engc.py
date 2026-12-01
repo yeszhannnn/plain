@@ -1112,6 +1112,55 @@ class Packages(unittest.TestCase):
         finally:
             server.shutdown()
 
+    def test_registry_search_versions_and_lock(self):
+        import hashlib
+        import http.server
+        import json
+        import threading
+        site = tempfile.mkdtemp(dir=BUILD)
+        files = {"geometry/1.0.0/geometry.eng": "to find the area of a width by a height, give back the width times the height.\n",
+                 "geometry/1.2.0/geometry.eng": 'use "units.eng".\nto find the area of a width by a height, give back '
+                                                "the width times the height.\n",
+                 "geometry/1.2.0/units.eng": "to find a length in centimetres, give back the length times 100.\n"}
+        for name, text in files.items():
+            os.makedirs(os.path.join(site, os.path.dirname(name)), exist_ok=True)
+            with open(os.path.join(site, name), "w") as f:
+                f.write(text)
+        handler = lambda *a: http.server.SimpleHTTPRequestHandler(*a, directory=site)
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        digest = lambda n: hashlib.sha256(files[n].encode()).hexdigest()
+        index = {"packages": {"geometry": {"description": "Areas and lengths.", "versions": {
+            v: {"url": f"{base}/geometry/{v}/geometry.eng", "sha256": digest(f"geometry/{v}/geometry.eng")}
+            for v in ("1.0.0", "1.2.0")}}}}
+        with open(os.path.join(site, "index.json"), "w") as f:
+            json.dump(index, f)
+        env = dict(os.environ, PLAIN_REGISTRY=f"{base}/index.json", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+        try:
+            tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
+            locks = []
+            for tool in tools:
+                run = lambda *a, cwd=None: subprocess.run([*tool, *a], capture_output=True, text=True, env=env, cwd=cwd)
+                self.assertEqual(run("search", "area").stdout, "geometry 1.2.0: Areas and lengths.\n")
+                self.assertEqual(run("search", "zebra").stdout, 'No packages match "zebra".\n')
+                app = tempfile.mkdtemp(dir=BUILD)
+                main = os.path.join(app, "main.eng")
+                with open(main, "w") as f:
+                    f.write('use the package "geometry" version "1.2".\nsay the area of 3 by 4.\nsay 2 in centimetres.\n')
+                self.assertIn('"geometry" version "1.2" is not in plain.lock yet', run("run", main).stderr)
+                self.assertEqual(run("get", main).stdout, "got 2 packages; wrote plain.lock\n")
+                self.assertEqual(run("run", main).stdout, "12\n200\n")
+                with open(os.path.join(app, "plain.lock")) as f:
+                    locks.append(f.read())
+                with open(main, "w") as f:
+                    f.write('use the package "geometry" version "3".\n')
+                self.assertIn('The registry has no version "3" of the package "geometry".', run("get", main).stderr)
+            self.assertEqual(len(set(locks)), 1)
+            self.assertEqual(json.loads(locks[0])["names"]["geometry"]["version"], "1.2.0")
+        finally:
+            server.shutdown()
+
 
 class InTheBackground(unittest.TestCase):
     def test_uncaught_error_comes_out_where_the_program_waits(self):
@@ -1234,6 +1283,9 @@ BRIDGE_ERRORS = [
     'to find the noisy of a number\n  say number.\n  give back number.\nthat\'s all.\n'
     'set j to the noisy of 1, in the background.\n',
     'use "https://example.com/lib/missing.eng".\n',
+    'use the package "bad name!".\n',
+    'use the package "geometry" version "1.a".\n',
+    'use the package "geometry".\n',
 ]
 
 

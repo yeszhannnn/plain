@@ -44,16 +44,17 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def read_lock(root):
+def read_lock(root, part="packages"):
     try:
         with open(os.path.join(root, LOCK), encoding="utf-8") as f:
-            return json.load(f).get("packages", {})
+            return json.load(f).get(part, {})
     except (OSError, ValueError):
         return {}
 
 
-def write_lock(root, packages):
-    text = json.dumps({"edition": "2026", "packages": dict(sorted(packages.items()))}, indent=2, ensure_ascii=False) + "\n"
+def write_lock(root, packages, names=None):
+    text = json.dumps({"edition": "2026", "packages": dict(sorted(packages.items())),
+                       "names": dict(sorted((names or {}).items()))}, indent=2, ensure_ascii=False) + "\n"
     with open(os.path.join(root, LOCK), "w", encoding="utf-8") as f:
         f.write(text)
 
@@ -77,17 +78,124 @@ def open_package(root, main, url, line, file):
     return path, data.decode("utf-8")
 
 
+# ── the registry: an index of named packages and their versions ──
+
+REGISTRY = "https://raw.githubusercontent.com/yeszhannnn/plain-packages/main/index.json"
+
+
+def registry():
+    return os.environ.get("PLAIN_REGISTRY") or REGISTRY
+
+
+def package_target(name, version, line, file):
+    """use the package "geometry" version "1.2" -> "package:geometry@1.2" """
+    if not name or not all(c.isalnum() or c in "-_" for c in name) or not name[0].isalnum():
+        raise EngError(f'"{name}" is not the name of a package: use letters, digits, "-" and "_".', line, file)
+    if version and not all(p.isdigit() for p in version.split(".")):
+        raise EngError(f'"{version}" is not a version: write it like "1.2" or "1.2.0".', line, file)
+    return f"package:{name}@{version}"
+
+
+def version_key(v):
+    return tuple(int(p) for p in v.split("."))
+
+
+def fits_version(have, wanted):
+    """1.2.5 fits "1.2" and "1"; "" takes any."""
+    return not wanted or version_key(have)[:len(version_key(wanted))] == version_key(wanted)
+
+
+def locked_address(root, main, target, line, file):
+    """The address plain.lock recorded for a named package."""
+    name, _, wanted = target[len("package:"):].partition("@")
+    entry = read_lock(root, "names").get(name)
+    if not entry or not fits_version(entry.get("version", "0"), wanted):
+        need = f' version "{wanted}"' if wanted else ""
+        raise EngError(f'The package "{name}"{need} is not in plain.lock yet. Run: plain get {os.path.basename(main)}',
+                       line, file)
+    return entry["url"]
+
+
+def read_index(fetch):
+    try:
+        data = json.loads(fetch(registry()).decode("utf-8"))
+    except (OSError, ValueError) as e:
+        raise EngError(f"I couldn't read the package registry at {registry()}: {e}.")
+    return data.get("packages", {})
+
+
+def choose(index, name, wanted, line, file):
+    """(version, url, sha256) of the newest version that fits."""
+    versions = index.get(name, {}).get("versions", {})
+    fitting = sorted((v for v in versions if all(p.isdigit() for p in v.split(".")) and fits_version(v, wanted)),
+                     key=version_key)
+    if not fitting:
+        what = f'version "{wanted}" of the package "{name}"' if wanted else f'package "{name}"'
+        raise EngError(f"The registry has no {what}.", line, file)
+    v = fitting[-1]
+    return v, versions[v]["url"], versions[v]["sha256"]
+
+
+def search(word, fetch):
+    """Lines that describe the packages whose name or description has the word."""
+    index = read_index(fetch)
+    out = []
+    for name in sorted(index):
+        info = index[name]
+        versions = sorted((v for v in info.get("versions", {}) if all(p.isdigit() for p in v.split("."))),
+                          key=version_key)
+        text = f"{name} {info.get('description', '')}".lower()
+        if word.lower() in text and versions:
+            out.append(f"{name} {versions[-1]}: {info.get('description', '')}")
+    return out
+
+
+def publish(path, name, version, url):
+    """The entry to add to the registry's index for a file (publishing is a change to the index)."""
+    package_target(name, version, 0, "")
+    check_address(url, 0, "")
+    with open(path, "rb") as f:
+        digest = sha256(f.read())
+    return json.dumps({name: {"description": "", "versions": {version: {"url": url, "sha256": digest}}}}, indent=2)
+
+
 def get(main, fetch, lx):
     """Download everything main uses by address. fetch(url) -> bytes. Gives the number of packages."""
     from .parser import use_target
     from .syntax import split_sentences
     root = os.path.dirname(os.path.abspath(main))
-    found, done = {}, set()
+    found, done, names, index = {}, set(), {}, []
 
     def visit(src, where, url):
         for s in split_sentences(src, where):
             target = use_target(s, lx)
             if target is None:
+                continue
+            if target.startswith("package:"):
+                name, _, wanted = target[len("package:"):].partition("@")
+                if not index:
+                    index.append(read_index(fetch))
+                version, address, digest = choose(index[0], name, wanted, s.line, s.file)
+                if name in names and names[name]["version"] != version:
+                    raise EngError(f'The package "{name}" is used with versions {names[name]["version"]} and '
+                                   f'{version}. Use one version.', s.line, s.file)
+                names[name] = {"version": version, "url": address}
+                check_address(address, s.line, s.file)
+                if address in found:
+                    continue
+                try:
+                    data = fetch(address)
+                except OSError as e:
+                    raise EngError(f'I couldn\'t download "{address}": {e}.', s.line, s.file)
+                if sha256(data) != digest:
+                    raise EngError(f'The file of the package "{name}" {version} is not the one the registry lists.',
+                                   s.line, s.file)
+                found[address] = digest
+                path = cached(root, address)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "wb") as f:
+                    f.write(data)
+                visit(data.decode("utf-8"), path, address)
                 continue
             if is_address(target) or url:
                 address = target if is_address(target) else joined(url, target)
@@ -119,7 +227,7 @@ def get(main, fetch, lx):
     done.add(os.path.abspath(main))
     with open(main, encoding="utf-8") as f:
         visit(f.read(), main, None)
-    write_lock(root, found)
+    write_lock(root, found, names)
     return len(found)
 
 

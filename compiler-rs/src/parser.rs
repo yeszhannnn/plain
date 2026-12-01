@@ -3177,8 +3177,17 @@ pub fn use_target(s: &Sentence, lx: &Lexicon) -> Res<Option<String>> {
         return Ok(None);
     }
     let toks = canonical(&s.text, s.line, &s.file, lx)?;
+    if (toks.len() == 3 || toks.len() == 5)
+        && toks[0].kind == "USE"
+        && toks[1].is_word(&["package"])
+        && toks[2].kind == "STR"
+        && (toks.len() == 3 || (toks[3].is_word(&["version"]) && toks[4].kind == "STR"))
+    {
+        let version = if toks.len() == 5 { toks[4].value.clone() } else { String::new() };
+        return crate::packages::package_target(&toks[2].value, &version, s.line, &s.file).map(Some);
+    }
     if toks.len() != 2 || toks[0].kind != "USE" || toks[1].kind != "STR" {
-        return Err(EngError::new("Write it like: use \"helpers.eng\".", s.line, &s.file));
+        return Err(EngError::new("Write it like: use \"helpers.eng\", or: use the package \"geometry\" version \"1.2\".", s.line, &s.file));
     }
     Ok(Some(toks[1].value.clone()))
 }
@@ -3186,16 +3195,19 @@ pub fn use_target(s: &Sentence, lx: &Lexicon) -> Res<Option<String>> {
 /// All sentences of a file, with "use" lines replaced by the used file's sentences.
 /// main: the program's own file (packages live next to it); url: where this file was downloaded from.
 fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexicon, main: &str, url: Option<&str>) -> Res<Vec<Sentence>> {
-    use crate::packages::{is_address, joined, open_package};
+    use crate::packages::{is_address, joined, locked_address, open_package};
     let mut out = Vec::new();
     for s in split_sentences(src, file)? {
-        let target = match use_target(&s, lx)? {
+        let mut target = match use_target(&s, lx)? {
             Some(t) => t,
             None => {
                 out.push(s);
                 continue;
             }
         };
+        if target.starts_with("package:") {
+            target = locked_address(&dirname(&abspath(main)), main, &target, s.line, &s.file)?;
+        }
         if is_address(&target) || url.is_some() {
             let address = if is_address(&target) { target.clone() } else { joined(url.unwrap(), &target) };
             if !seen.insert(address.clone()) {

@@ -1848,15 +1848,19 @@ def use_target(s, lx):
     if not starts_with_word(s.text, "use"):
         return None
     toks = canonical(s.text, s.line, s.file, lx)
+    if len(toks) in (3, 5) and toks[0].kind == "USE" and is_word(toks[1], "package") and toks[2].kind == "STR" and \
+            (len(toks) == 3 or (is_word(toks[3], "version") and toks[4].kind == "STR")):
+        from .packages import package_target
+        return package_target(toks[2].value, toks[4].value if len(toks) == 5 else "", s.line, s.file)
     if len(toks) != 2 or toks[0].kind != "USE" or toks[1].kind != "STR":
-        raise EngError('Write it like: use "helpers.eng".', s.line, s.file)
+        raise EngError('Write it like: use "helpers.eng", or: use the package "geometry" version "1.2".', s.line, s.file)
     return toks[1].value
 
 
 def load_sentences(src, file, seen, lx, main=None, url=None):
     """All sentences of a file, with "use" lines replaced by the used file's sentences.
     main: the program's own file (packages live next to it); url: where this file was downloaded from."""
-    from .packages import is_address, joined, open_package
+    from .packages import is_address, joined, open_package, locked_address
     main = main or file
     out = []
     for s in split_sentences(src, file):
@@ -1864,6 +1868,8 @@ def load_sentences(src, file, seen, lx, main=None, url=None):
         if target is None:
             out.append(s)
             continue
+        if target.startswith("package:"):
+            target = locked_address(os.path.dirname(os.path.abspath(main)), main, target, s.line, s.file)
         if is_address(target) or url:
             address = target if is_address(target) else joined(url, target)
             if address in seen:

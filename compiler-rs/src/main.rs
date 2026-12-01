@@ -24,7 +24,10 @@ Usage:
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
-    plain get   FILE                download the packages FILE uses by address; write plain.lock
+    plain get   FILE                download the packages FILE uses; write plain.lock
+    plain search WORD               find packages in the registry
+    plain publish FILE --name N --version V --url U
+                                    the registry entry for a file you have put online
     plain explain FILE              show how each sentence was read, with brackets
     plain fmt   FILE [--check]      lay the program out the one standard way (the words stay)
 
@@ -71,9 +74,24 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "check", "ir", "core", "explain", "fmt", "get"].contains(&cmd) {
+    if !["run", "build", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
+    }
+    if cmd == "search" || cmd == "publish" {
+        let r = if cmd == "search" {
+            packages::search(path).map(|lines| if lines.is_empty() { format!("No packages match \"{}\".", path) } else { lines.join("\n") })
+        } else {
+            let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1)).cloned().unwrap_or_default();
+            packages::publish(path, &opt("--name"), &opt("--version"), &opt("--url"))
+        };
+        match r {
+            Ok(text) => {
+                println!("{}", text);
+                exit(0)
+            }
+            Err(e) => report(e),
+        }
     }
     if cmd == "get" {
         let n = packages::get(path, &Lexicon::load()).unwrap_or_else(|e| report(e));

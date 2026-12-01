@@ -10,7 +10,10 @@ Usage:
     engc.py explain FILE              show how each sentence was read, with brackets
     engc.py fmt   FILE [--check]      lay the program out the one standard way (the words stay)
     engc.py check FILE [--json]       only check the program
-    engc.py get   FILE                download the packages FILE uses by address; write plain.lock
+    engc.py get   FILE                download the packages FILE uses; write plain.lock
+    engc.py search WORD               find packages in the registry
+    engc.py publish FILE --name N --version V --url U
+                                      the registry entry for a file you have put online
     engc.py debug FILE [ARGS...]      run sentence by sentence: breakpoints, stepping, names
     engc.py mcp                       serve the tools to AI agents (Model Context Protocol, stdio)
     engc.py lsp                       serve editors (Language Server Protocol, stdio)
@@ -103,6 +106,22 @@ def main(argv):
         print(__doc__.strip())
         return 2
     cmd, path = ALIASES.get(argv[0], argv[0]), argv[1]
+    if cmd in ("search", "publish"):
+        from plainc import packages
+        try:
+            if cmd == "search":
+                lines = packages.search(path, packages.download)
+                print("\n".join(lines) if lines else f'No packages match "{path}".')
+            else:
+                opt = lambda k: argv[argv.index(k) + 1] if k in argv and argv.index(k) + 1 < len(argv) else ""
+                print(packages.publish(path, opt("--name"), opt("--version"), opt("--url")))
+        except EngError as e:
+            print(e.report(os.path.basename(path)), file=sys.stderr)
+            return 1
+        except FileNotFoundError:
+            print(f"I can't find the file {path}.", file=sys.stderr)
+            return 1
+        return 0
     if cmd == "get":
         from plainc import packages
         from plainc.syntax import Lexicon

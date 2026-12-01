@@ -298,7 +298,8 @@ say the title of copy.
 `use "helpers.eng".` brings in another file next to this one. `use "https://example.com/lib/geometry.eng".`
 brings in a file by its address: run `plain get program.eng` once to download it (and what it uses)
 into `plain-packages/` and record its hash in `plain.lock`. Compiling never uses the network and
-refuses a downloaded file whose hash is not the one in `plain.lock`.
+refuses a downloaded file whose hash is not the one in `plain.lock`. Named packages come from a registry:
+`use the package "geometry" version "1.2".` (`plain search WORD` finds them; `plain get` locks the version).
 
 ## Sites and databases
 

@@ -615,6 +615,18 @@ use "https://example.com/lib/geometry.eng".
 - При сборке каждый скачанный файл сверяется с `plain.lock`. Если файла нет: `The package "…" is not downloaded yet. Run: plain get program.eng`. Если файл изменился: `The package "…" is not the one recorded in plain.lock.` Поэтому программа с `plain.lock` собирается одинаково на любой машине.
 - `plain.lock` нужно хранить вместе с программой; `plain-packages/` можно хранить или скачивать заново.
 
+### 7.2 The registry: packages by name and version
+
+```text
+use the package "geometry" version "1.2".
+use the package "colours".
+```
+
+- A registry is a JSON index: `{"packages": {"geometry": {"description": "…", "versions": {"1.2.0": {"url": "https://…/geometry.eng", "sha256": "…"}}}}}`. The default one is `https://raw.githubusercontent.com/yeszhannnn/plain-packages/main/index.json`; `PLAIN_REGISTRY` names another.
+- Versions are numbers with dots. `version "1.2"` takes the newest `1.2.x`, `version "1"` the newest `1.x`, and no version the newest of all. `plain get` chooses, checks that the file has the SHA-256 the registry lists, downloads it with what it uses (7.1), and records the choice under `names` in `plain.lock`. Compiling reads only `plain.lock`: `The package "geometry" version "1.2" is not in plain.lock yet. Run: plain get program.eng`. Two different versions of one package in one program are an error.
+- `plain search WORD` lists the packages whose name or description has the word, with their newest version.
+- Publishing is a change to the index: put the file online (for example in a Git repository, at an address with the version in it) and run `plain publish geometry.eng --name geometry --version 1.2.0 --url https://…/geometry.eng`, which prints the entry with its SHA-256 to add to the index.
+
 ## 8. Сравнения
 
 | Смысл | Формы |
@@ -915,7 +927,6 @@ set counts to page as a table of numbers.
 
 ## 14. Чего пока нет
 
-- реестра пакетов с поиском и версиями: пакет — это адрес файла, версия — это адрес (например, тег в пути) плюс хэш в `plain.lock`;
 - a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
 - sites, network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
