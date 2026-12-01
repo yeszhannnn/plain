@@ -1,10 +1,13 @@
-# Plain: язык программирования для эпохи ИИ, в котором программа пишется по-английски
+# Plain: a programming language for the age of AI, written in English
 
-Расширение файлов `.eng`, компилятор `plain` (на Rust) и эталонный `engc.py` (на Python). Редакция словаря: 2026.
+Files end in `.eng`; the compiler is `plain` (in Rust) with the reference `engc.py` (in Python).
+Vocabulary edition: 2026.
 
-## Часть 1. Язык глазами человека
+## Part 1. The language as a person sees it
 
-Это всё, что нужно знать тому, кто пишет программы. Остальные части документа описывают внутренности компилятора, их пользователь никогда не видит.
+This is all someone writing programs needs to know. The other parts describe the inside of the
+compiler, which users never see. The full reference is [SPEC.md](SPEC.md); the guide for AI agents is
+[AGENTS.md](AGENTS.md).
 
 ```text
 say hello five times.
@@ -26,19 +29,24 @@ keep doubling the number until it is bigger than 100.
 say "yay" twice, but only if the user is happy.
 ```
 
-Правила:
+The rules:
 
-- Одно предложение делает одно действие. Предложение заканчивается точкой или переводом строки.
-- Регистр букв не важен: `Say`, `say` и `SAY` значат одно и то же.
-- Группа действий начинается словами `do the following …` и заканчивается `that's all`, `done` или пустой строкой. Отступы можно ставить для красоты, компилятор на них не смотрит.
-- Текст из нескольких слов берётся в кавычки, как прямая речь. Одно слово можно без кавычек: если такого имени ещё нет, это просто текст (`say hello` печатает `hello`).
-- Числа можно писать цифрами или словами: `five`, `twenty-one`, `one hundred and five`, `twice`.
-- Типов нет. Имя получает значение при первом `set …`, `… is …` или `add … to …` (счётчик начинается с нуля). Одно имя хранит один вид значения: если `age` было числом, текстом оно уже не станет, и компилятор скажет об этом.
-- `it` значит последнее имя, которому что-то присвоили.
-- Слова `a`, `an`, `the` компилятор пропускает, поэтому назвать переменную `a` нельзя.
-- Арифметику можно писать словами (`plus`, `minus`, `times`, `divided by`) или знаками (`+ - * /`). Знаки подчиняются школьным правилам, слова читаются как речь (подробнее в части 4).
+- One sentence does one thing. A sentence ends with a period or a line break.
+- Letter case does not matter: `Say`, `say` and `SAY` mean the same.
+- A group of actions starts with words like `do the following …` and ends with `that's all` or
+  `done`. Indentation is for the eye; the compiler ignores it (`plain fmt` lays it out).
+- Text of several words goes in quotes, like speech. A single word can go without quotes: if there is
+  no name like it, it is just text (`say hello` prints `hello`).
+- Numbers can be digits or words: `five`, `twenty-one`, `one hundred and five`, `twice`.
+- Types are never written. A name gets its value from the first `set …`, `… is …` or `add … to …`
+  (a counter starts at zero). A name holds one type of value: if `age` was a number, it can't become
+  text, and the compiler says so.
+- `it` means the last name that was set.
+- The compiler drops `a`, `an` and `the`, so a name can't be `a`.
+- Arithmetic can be written in words (`plus`, `minus`, `times`, `divided by`) or symbols (`+ - * /`).
+  Symbols follow the rules from school; words are read like speech (more in part 4).
 
-Ошибки компилятор пишет простым английским:
+The compiler writes its errors in plain English:
 
 ```text
 I don't know the word "prnit". Did you mean "print"?
@@ -48,57 +56,78 @@ This sentence can mean 2 different things:
   2) say (1 plus 2) times 3
 Please add brackets or rewrite it so that only one reading is possible.
 
-"age" was a number on line 1, and here it would become text. A name keeps one kind of value.
+"age" holds a whole number, so it can't become text.
 ```
 
-### Позиция проекта
+### Where the project stands
 
-Свободный английский как язык программирования не работает, потому что в нём есть неустранимая двусмысленность. Работает контролируемый естественный язык: закрытый словарь, фиксированные шаблоны фраз, записанные правила, к чему относится каждое слово. Самый удачный существующий пример такого подхода Inform 7: он компилирует английскую прозу в исполняемые игры с 2006 года. Близкие предшественники: Attempto Controlled English, AppleScript, HyperTalk, COBOL.
+Free English does not work as a programming language, because its ambiguity can't be removed. A
+controlled natural language does: a closed vocabulary, fixed patterns of phrases, and written rules
+for what every word attaches to. The most successful example of this is Inform 7, which has compiled
+English prose into playable games since 2006. Close relatives: Attempto Controlled English,
+AppleScript, HyperTalk, COBOL.
 
-Plain берёт у них идею, но отличается в одном пункте. Неоднозначная фраза никогда не исполняется по догадке: компилятор находит все прочтения и, если их больше одного, останавливается и показывает их человеку. Ощущение «пишу как говорю» дают широкая карта синонимов и свободный порядок слов, а детерминизм сохраняется тем, что у каждой принятой фразы ровно одно значение.
+Plain takes their idea but differs in one point. An ambiguous sentence is never run on a guess: the
+compiler finds every reading and, if there is more than one, stops and shows them. The feeling of
+"writing as I speak" comes from a wide map of synonyms and free word order; determinism is kept
+because every accepted sentence has exactly one meaning.
 
-Почему это язык для ИИ. Код всё чаще пишут модели, а отвечают за него люди, которые его читают. У Plain текст программы и есть её описание, поэтому проверка сводится к чтению. Модели при этом нужен не «естественный язык вообще», а язык, где каждая фраза значит одно и где компилятор сразу говорит, что не так: неоднозначность — ошибка со списком прочтений, `plain explain` показывает, как прочитано каждое предложение, `check --json` и MCP-сервер отдают это агенту напрямую, а `AGENTS.md` учит модель языку (его примеры — тесты). Слова заморожены по редакциям, так что программа, написанная моделью сегодня, через годы значит то же самое.
+Why this is a language for AI. More and more code is written by models, while people answer for it
+by reading it. In Plain the text of a program is its description, so checking it is reading it. A
+model needs not "natural language in general" but a language where each sentence means one thing and
+where the compiler says at once what is wrong: an ambiguity is an error that lists the readings,
+`plain explain` shows how each sentence was read, `check --json` and the MCP server give this straight
+to an agent, and `AGENTS.md` teaches a model the language (its examples are tests). Words are frozen
+by edition, so a program a model writes today means the same thing years from now.
 
 ---
 
-## Часть 1.5. Что умеет язык
+## Part 1.5. What the language can do
 
-Полный список — в [SPEC.md](SPEC.md), руководство для ИИ-агентов — в [AGENTS.md](AGENTS.md). Коротко: свои виды с полями и виды видов, версии команд по настоящему виду, обобщённые функции, функции как значения, свои прилагательные, работа одновременно с проверкой безопасности, точные деньги с обязательным округлением, ошибки с видами, файлы, JSON прямо в свои виды, HTTP, сайты с формами и SQLite, вызов функций C и Python, модули и пакеты по адресу с файлом блокировки.
+Kinds of things with fields and kinds of kinds, versions of commands by the real kind, generic
+functions, functions as values, your own adjectives, command words as names, work at the same time
+and in the background (both checked to be safe), exact money that must be rounded explicitly, exact
+numbers, errors with kinds, files, JSON straight into your kinds, HTTP, sites with forms, pages built
+from sentences, accounts with password hashes and SQLite, calling C and Python, modules, packages by
+address and a registry with versions and a lock file, builds for WebAssembly and Windows, and tools:
+`explain`, `fmt`, `check --json`, a debugger, a language server, an MCP server and a VS Code extension.
 
 ---
 
-## Часть 2. Грамматика и карта синонимов (внутри компилятора)
+## Part 2. Grammar and the map of synonyms (inside the compiler)
 
-### 2.1 Стадии фронтенда
+### 2.1 Stages of the front end
 
 ```
-текст
- → разбиение на предложения (точка, двоеточие, перевод строки; кавычки не режутся)
- → токены (слова, числа, текст в кавычках, знаки)
- → нормализация
- → словарь: синонимы превращаются в канонические ключевые слова
- → парсер, который возвращает ВСЕ разборы
- → проверка однозначности
+text
+ → sentences (period, colon, line break; quotes are never cut)
+ → tokens (words, numbers, text in quotes, symbols)
+ → normalization
+ → the vocabulary: synonyms become canonical keywords
+ → a parser that returns EVERY parse
+ → the check that there is one meaning
  → Core IR
 ```
 
-Нормализация чисто механическая и не зависит от контекста:
+Normalization is purely mechanical and does not depend on context:
 
-| Что | Пример |
+| What | Example |
 |---|---|
-| сокращения | `that's` → `that is`, `it's` → `it is`, `isn't` → `is not` |
-| числительные | `five` → 5, `twenty-one` → 21, `one hundred and five` → 105, `twice` → `2 times` |
-| притяжательные | `the user's score` → одно имя `user.score` |
-| артикли и вежливые слова | `the`, `a`, `an`, `please`, `just` удаляются |
-| слова-ярлыки | `the word 'Hello'`, `the number 5` → `'Hello'`, `5` (только если за ярлыком стоит значение) |
+| contractions | `that's` → `that is`, `it's` → `it is`, `isn't` → `is not` |
+| number words | `five` → 5, `twenty-one` → 21, `one hundred and five` → 105, `twice` → `2 times` |
+| possessives | `the user's score` → one name `user.score` |
+| articles and polite words | `the`, `a`, `an`, `please`, `just` are dropped |
+| label words | `the word 'Hello'`, `the number 5` → `'Hello'`, `5` (only when a value follows the label) |
 
-### 2.2 Карта синонимов
+### 2.2 The map of synonyms
 
-Хранится в `lexicon.json`, это данные, а не код. Словарь заморожен внутри редакции: программа, которая компилируется сегодня, через пять лет даст то же дерево. Новые синонимы попадают только в следующую редакцию, как `edition` в Rust.
+It lives in `lexicon.json`: data, not code. The vocabulary is frozen within an edition: a program that
+compiles today gives the same tree in five years. Within an edition phrases can only be added, and
+only when no existing program reads differently; `editions/2026.json` is the snapshot a test checks.
 
-| Ключевое слово | Формы в тексте |
+| Keyword | Forms in the text |
 |---|---|
-| `PRINT` | print, show, say, display, output, write, tell, echo, announce (+ формы на -s/-ing) |
+| `PRINT` | print, show, say, display, output, write, tell, echo, announce (and their -s/-ing forms) |
 | `REPEAT` | repeat, do the following, repeat the following, do this |
 | `SET` / `TO` | set, let, make / to, be |
 | `IS` | is, are, equals, is equal to, will be, becomes |
@@ -108,25 +137,28 @@ Plain берёт у них идею, но отличается в одном п�
 | `IF` | if, when, only if, but only if, but if, provided that |
 | `OTHERWISE` | otherwise, else, or else |
 | `GT` `LT` `GE` `LE` `NE` | is more/greater/bigger/larger/higher than, is above, exceeds; is less/smaller/lower than, is below; is at least; is at most; is not |
-| `PLUS` `MINUS` `MUL` `DIV` | plus, minus, times / multiplied by, divided by, а также `+ - * /` |
+| `PLUS` `MINUS` `MUL` `DIV` | plus, minus, times / multiplied by, divided by, and `+ - * /` |
 | `CONCAT` | and then, followed by |
 | `END` | that's all, that's it, done, end |
 
-Сопоставление идёт по самой длинной фразе: `is greater than or equal to` распознаётся целиком раньше, чем `is greater than`, а `and then` раньше, чем `and`.
+Matching takes the longest phrase: `is greater than or equal to` is recognised whole before
+`is greater than`, and `and then` before `and`.
 
-### 2.3 Грамматика
+### 2.3 The grammar
 
-Записана над каноническими ключевыми словами. Она намеренно неоднозначна, поэтому парсер обязан уметь вернуть все разборы. LALR-генераторы (Bison, lalrpop) не подходят: они разрешают конфликты молча, а для Plain поиск таких конфликтов и есть главная работа фронтенда.
+It is written over the canonical keywords. It is ambiguous on purpose, so the parser must be able to
+return every parse. LALR generators (Bison, lalrpop) don't fit: they settle conflicts silently, and for
+Plain finding those conflicts is the main job of the front end.
 
 ```ebnf
 sentence   = simple [ guard ]
            | IF cond ( "," | THEN ) sentence          (* if x, say hi *)
-           | IF cond                                   (* открывает группу *)
+           | IF cond                                   (* opens a group *)
            | OTHERWISE [ sentence ]
-           | REPEAT expr TIMES [ sentence ]            (* без тела открывает группу *)
+           | REPEAT expr TIMES [ sentence ]            (* without a body it opens a group *)
            | KEEP simple ( UNTIL | WHILE ) cond
            | END ;
-guard      = [ "," ] IF cond ;                         (* хвостовое "but only if" *)
+guard      = [ "," ] IF cond ;                         (* a trailing "but only if" *)
 
 simple     = PRINT args [ expr TIMES ]                 (* say hi 5 times *)
            | SET name TO expr
@@ -141,65 +173,76 @@ expr       = expr op expr | NUM | STR | name | IT | "(" expr ")" ;
 op         = PLUS | MINUS | MUL | TIMES | DIV ;
 ```
 
-`expr = expr op expr` записано без приоритетов специально. Приоритеты применяются фильтром после разбора (раздел 4.1), и только там, где их подразумевает сам текст.
+`expr = expr op expr` is written without precedence on purpose. Precedence is applied by a filter
+after parsing (section 4.1), and only where the text itself implies it.
 
-### 2.4 Три фразы, одно дерево
+### 2.4 Three phrases, one tree
 
 ```
 "Print the word 'Hello' 5 times"
-   нормализация → print 'Hello' 5 times
-   токены       → PRINT STR(Hello) NUM(5) TIMES
-   правило      → simple = PRINT args expr TIMES
+   normalization → print 'Hello' 5 times
+   tokens        → PRINT STR(Hello) NUM(5) TIMES
+   rule          → simple = PRINT args expr TIMES
 
 "Repeat 5 times: show 'Hello'"
-   двоеточие делит на заголовок и тело на той же строке
-   токены       → REPEAT NUM(5) TIMES | PRINT STR(Hello)
-   правило      → sentence = REPEAT expr TIMES, тело = одно предложение
+   the colon splits the header from the body on the same line
+   tokens        → REPEAT NUM(5) TIMES | PRINT STR(Hello)
+   rule          → sentence = REPEAT expr TIMES, body = one sentence
 
 "Say 'Hello' five times"
-   нормализация → say 'Hello' 5 times
-   токены       → PRINT STR(Hello) NUM(5) TIMES
+   normalization → say 'Hello' 5 times
+   tokens        → PRINT STR(Hello) NUM(5) TIMES
 ```
 
-После десахаризации (хвостовое повторение становится внешним циклом) все три дают:
+After desugaring (a trailing repetition becomes an outer loop) all three give:
 
 ```
 Repeat(Int(5))
   Print(Text("Hello"))
 ```
 
-Прототип это проверяет: `engc.py core` на четырёх файлах `examples/hello_*.eng` выводит одно и то же.
+`engc.py core` on the four files `examples/hello_*.eng` prints the same thing, and the tests check it.
 
 ### 2.5 Core IR
 
-Маленький и ничего не знает о естественном языке (`plainc/core.py`):
+Small, and it knows nothing about natural language (`plainc/core.py`, `compiler-rs/src/core.rs`):
 
 ```
-выражения:  Int Dec Text Truth Var Bin Cmp Logic Concat ListLit EmptyMap Index Slice Lookup
-            Random OneOf RandomItem Call Builtin(name, args) New Field Nothing FromJson IsKind
-            ErrorText Comprehension BestBy Lambda Apply Parallel ToMoney Foreign
-            Msg Name MsgNum IsNum
-команды:    Assign AddTo Print WriteFile Reply Repeat While ForEach ForRange If
-            Break Continue Exit Return RemoveValue RemoveAt RemoveKey DeleteFile
-            Sort Reverse Eval Try Fail Ask CallStmt Persist Handler FuncDef
+expressions: Int Dec Text Truth Var Bin Cmp Logic Concat ListLit EmptyMap Index Slice Lookup
+             Random OneOf RandomItem Call Builtin(name, args) New Field Nothing FromJson IsKind
+             ErrorText Comprehension BestBy Lambda Apply Parallel Background Await ToMoney Foreign
+             Msg Name MsgNum IsNum
+statements:  Assign AddTo Print WriteFile Reply Repeat While ForEach ForRange If
+             Break Continue Exit Return RemoveValue RemoveAt RemoveKey DeleteFile
+             Sort Reverse Eval Try Fail Ask CallStmt Persist Handler FuncDef
 ```
 
-Встроенные функции (`length`, `sum`, `upper`, `split`, `file_text` и другие) — один узел `Builtin` с именем. Новая встроенная функция требует строчки в словаре, ветки в парсере, правила типа, ветки в интерпретаторе и вызова рантайма; грамматика и бэкенды от этого не усложняются.
+Built-in functions (`length`, `sum`, `upper`, `split`, `file_text`, `to_exact`, `ui_page` and others)
+are one node, `Builtin`, with a name. A new built-in function needs a line in the vocabulary, a branch
+in the parser, a type rule, a branch in the interpreter and a runtime call; the grammar and back ends
+don't grow more complex.
 
-### 2.6 Типы без объявлений
+### 2.6 Types without declarations
 
-Вывод типов (`plainc/types.py`) — унификация в стиле Хиндли — Милнера без полиморфизма:
+Type inference (`plainc/types.py`) is unification in the style of Hindley–Milner without
+polymorphism, plus copies of generic functions:
 
-- у каждого значения есть переменная типа, предложения добавляют уравнения между ними;
-- решения, которые зависят от ещё неизвестного типа, откладываются: `add X to Y` становится сложением, добавлением в список или приклеиванием текста, только когда известен тип `Y`; `contains`, `the length of`, `for every … in` и индексы ждут так же;
-- числа: имя, которому присваивались только целые, остаётся `Int`; если хоть раз пришло дробное, оно `Float`, а целые в нём преобразуются. Это единственное неявное преобразование;
-- отложенные решения проверяются раундами; в конце неизвестное по умолчанию становится целым числом, а ответ на `ask` без подсказок — текстом.
+- every value has a type variable, and sentences add equations between them;
+- decisions that depend on a type not yet known wait: `add X to Y` becomes addition, appending to a
+  list or gluing text only once the type of `Y` is known; `contains`, `the length of`, `for every … in`
+  and indexes wait the same way;
+- numbers: a name that only ever got whole numbers stays `Int`; if a decimal (or exact) number ever
+  reaches it, it is `Float` (or `Ratio`) and whole numbers in it are converted. The number kinds that
+  reach a name also reach the names it flows into. This is the only implicit conversion;
+- waiting decisions are checked in rounds; at the end, an unknown number becomes a whole number, and
+  an answer to `ask` with no hints becomes text.
 
-После проверки у каждого значения один машинный тип: `i64`, `double`, `i1` или указатель. Сгенерированный код не проверяет типы во время выполнения.
+After checking, every value has one machine type: `i64`, `double`, `i1` or a pointer. The generated
+code never checks types at runtime.
 
-### 2.7 Условие "but only if the user is happy"
+### 2.7 The condition "but only if the user is happy"
 
-Хвостовое условие относится ко всему предложению:
+A trailing condition applies to the whole sentence:
 
 ```
 say "yay" twice, but only if the user is happy.
@@ -208,11 +251,13 @@ say "yay" twice, but only if the user is happy.
       Print(Text("yay"))
 ```
 
-`the user is happy.` присваивает имени `user` текст `happy`, а `if the user is happy` сравнивает с ним. Свои прилагательные (`a number is even if it mod 2 is 0.`, механизм Inform 7) становятся функциями, и `if n is even` вызывает их.
+`the user is happy.` sets the name `user` to the text `happy`, and `if the user is happy` compares with
+it. Your own adjectives (`a number is even if it mod 2 is 0.`, the mechanism of Inform 7) become
+functions, and `if n is even` calls them.
 
-### 2.8 Циклы без for и while
+### 2.8 Loops without for and while
 
-| Фраза | Core IR |
+| Phrase | Core IR |
 |---|---|
 | `say hi 3 times`, `do the following 3 times` | `Repeat(3)` |
 | `for every guest in the guests` | `ForEach` |
@@ -223,108 +268,135 @@ say "yay" twice, but only if the user is happy.
 
 ---
 
-## Часть 3. Архитектура компилятора
+## Part 3. The compiler's architecture
 
-### 3.1 Конвейер
+### 3.1 The pipeline
 
 ```
-program.eng (+ файлы из "use")
-  1. предложения, перенос строк, комментарии, "use"             syntax.rs / syntax.py
-  2. токены → нормализация → словарь (синонимы)                 syntax.rs, lexicon.json
-  3. виды ("a book has ...") и заголовки "to ..." собираются заранее
-  4. парсер всех разборов; больше одного разного дерева → ошибка   parser.rs / parser.py
-  5. Core IR                                                    core.rs / core.py
-  6. вывод типов, копии обобщённых функций для каждого набора типов   types.rs / types.py
-  7. Core IR → LLVM IR → clang -O3 (+ LTO, если есть lld)       llvm.rs / llvm.py
-  8. линковка с рантаймом и Boehm GC                            runtime/*.c, -lgc (-lcurl, -lsqlite3, библиотеки C по надобности)
+program.eng (+ files from "use", and packages from plain.lock)
+  1. sentences, continued lines, comments, "use"               syntax.rs / syntax.py
+  2. tokens → normalization → vocabulary (synonyms)            syntax.rs, lexicon.json
+  3. kinds ("a book has ...") and "to ..." headers gathered first
+  4. a parser of all parses; more than one different tree → error   parser.rs / parser.py
+  5. Core IR                                                   core.rs / core.py
+  6. type inference, copies of generic functions per set of types    types.rs / types.py
+  7. Core IR → LLVM IR → clang -O3 (+ LTO when lld is there)   llvm.rs / llvm.py
+  8. linking with the runtime and the Boehm GC                 runtime/*.c, -lgc (-lcurl, -lsqlite3, C libraries when used)
   ▼
-./program  (нативный исполняемый файл)
+./program  (a native executable; or program.wasm, or program.exe)
 ```
 
-Компиляторов два, и они делают одно и то же:
+There are two compilers, and they do the same thing:
 
-- `compiler-rs/`: команда `plain` на Rust, около 10 500 строк. Словарь, рантайм и объявления его функций вшиты в бинарник через `include_str!`, рантайм компилируется при первой сборке и кэшируется во временной папке. Из зависимостей только `serde_json` и `indexmap`.
-- `plainc/` и `engc.py`: эталон на Python, около 8200 строк, плюс интерпретатор (`engc.py run` выполняет программу без сборки), серверы MCP и LSP.
+- `compiler-rs/`: the `plain` command in Rust, about 11,400 lines. The vocabulary, the runtime and the
+  declarations of its functions are built into the binary with `include_str!`; the runtime is compiled
+  on the first build and cached in the temporary folder. Its only dependencies are `serde_json` and
+  `indexmap`.
+- `plainc/` and `engc.py`: the reference in Python, about 9,200 lines, plus the interpreter
+  (`engc.py run` runs a program without building it), the debugger and the MCP and LSP servers.
 
-Тест `RustCompiler` проверяет, что на каждом примере оба компилятора выдают побайтно одинаковые Core IR, LLVM IR и `explain`, а на наборе неправильных программ одинаковые сообщения об ошибках и `check --json`. Поэтому язык меняется так: сначала правка в `plainc/`, где это быстрее, потом та же правка в `compiler-rs/`, и тест сразу показывает расхождение.
+The `RustCompiler` tests check that on every example both compilers give byte-for-byte the same Core
+IR, LLVM IR and `explain`, and on a set of wrong programs the same error messages and `check --json`.
+So the language changes like this: first in `plainc/`, where it is quicker, then the same change in
+`compiler-rs/`, and the tests show any difference at once.
 
-Рантайм около 2900 строк на C: печать, текст с UTF-8 и регистром (латиница, кириллица, казахские буквы), списки, таблицы с порядком добавления, виды, точные деньги, `try` через `setjmp`/`longjmp` с видами ошибок, потоки для работы одновременно, JSON, HTTP через libcurl, HTTP-сервер для сайтов, SQLite, вызов Python, время. Память освобождает Boehm GC.
+The runtime is about 3,700 lines of C: printing; text with UTF-8 and letter case (Latin, Cyrillic,
+Kazakh letters); lists; tables in insertion order; kinds; exact money and exact numbers; `try` through
+`setjmp`/`longjmp` with kinds of errors; threads for work at the same time and in the background;
+JSON; HTTP through libcurl; an HTTP server for sites that receives and answers requests in parallel;
+SQLite; SHA-256, HMAC and PBKDF2 for passwords; calling Python; time. The Boehm GC frees memory.
+For WebAssembly, `runtime/wasm/` provides small stand-ins for threads, setjmp and the GC.
 
-### 3.2 Что делает код быстрым
+### 3.2 What makes the code fast
 
-- `item N of list` компилируется в проверку границ и загрузку прямо в LLVM IR, без вызова функции.
-- Переменные верхнего уровня, которых не касаются функции и правила сайта, живут в регистрах `main`.
-- `add X to t` для текстовой переменной дописывает на месте, пока буфер никто больше не держит. Любое копирование значения помечает буфер общим, и следующее дописывание делает копию.
-- LTO встраивает функции рантайма в код программы.
+- `item N of list` compiles to a bounds check and a load right in LLVM IR, without a function call.
+- Top-level names that no function or rule touches live in registers of `main`.
+- `add X to t` for a text name appends in place while nobody else holds the buffer. Any copy of the
+  value marks the buffer shared, and the next append makes a copy.
+- LTO inlines runtime functions into the program.
 
-Замеры в `bench/README.md`: на числах и вызовах функций Plain идёт вровень с C, на решете отстаёт в 4 раза из-за 8-байтных элементов списка.
+Measurements are in `bench/README.md`: on numbers and function calls Plain runs as fast as C; the
+sieve is 4 times slower because of 8-byte list items.
 
-### 3.3 Парсер
+### 3.3 The parser
 
-Парсер написан в стиле list-of-successes: каждая функция возвращает список всех удачных разборов, промежуточные результаты запоминаются внутри предложения. Для этой грамматики результат совпадает с Earley (все деревья). В плане было заменить его в Rust-версии на Earley с общим лесом разборов, но от этого отказались: тогда Rust-компилятор перестал бы совпадать с эталоном по тексту ошибок неоднозначности, а предложения короткие, и перебор с запоминанием укладывается в миллисекунды.
+The parser is written in the list-of-successes style: every function returns a list of all
+successful parses, and results are memoized within a sentence. For this grammar the result is the
+same as Earley (all trees). A plan to replace it in the Rust version with Earley and a shared parse
+forest was dropped: the Rust compiler would then stop matching the reference in the text of ambiguity
+errors, and sentences are short, so search with memoization takes milliseconds.
 
 ```bash
-plain run   examples/grades.eng            # собрать и запустить
-plain build examples/primes.eng -o primes  # собрать
+plain run   examples/grades.eng            # build and run
+plain build examples/primes.eng -o primes  # build
 plain ir    examples/hello_print.eng       # LLVM IR
 plain core  examples/hello_say.eng         # Core IR
-plain explain examples/kinds.eng           # как прочитано каждое предложение
-plain fmt   examples/kinds.eng             # стандартная раскладка
-python3 engc.py run examples/grades.eng    # интерпретатор, без clang
-python3 engc.py mcp                        # сервер MCP для ИИ-агентов
+plain explain examples/kinds.eng           # how each sentence was read
+plain fmt   examples/kinds.eng             # the standard layout
+python3 engc.py run examples/grades.eng    # the interpreter, without clang
+python3 engc.py debug examples/grades.eng  # step through it
+python3 engc.py mcp                        # the MCP server for AI agents
 python3 -m unittest discover tests
 ```
 
 ---
 
-## Часть 4. Проблемы и решения
+## Part 4. Problems and solutions
 
-### 4.1 Двусмысленность
+### 4.1 Ambiguity
 
-Принцип один: неоднозначность находится механически, по числу разборов, и неоднозначная фраза не компилируется. Компилятор предлагает варианты, человек выбирает. Угадывать намерение компилятору запрещено, потому что угаданная программа однажды сделает не то, что имелось в виду, и никто этого не заметит.
+There is one principle: ambiguity is found mechanically, by counting parses, and an ambiguous
+sentence does not compile. The compiler offers the readings, and a person chooses. The compiler is not
+allowed to guess the intent, because a guessed program will one day do something other than what was
+meant, and nobody will notice.
 
-| Проблема | Пример | Решение |
+| Problem | Example | Solution |
 |---|---|---|
-| приоритет операций в речи | `say 1 plus 2 times 3` | В устной речи у `plus` и `times` нет приоритета, слушатель понимает фразу двумя способами. Поэтому словесные операторы разной силы не получают приоритета, оба дерева доживают до проверки, и компилятор просит скобки. Знаки (`1 + 2 * 3`) читаются по школьным правилам и дают 7. Операторы одной силы (`10 minus 3 minus 2`) читаются слева направо. |
-| две роли слова `times` | `say 2 times 3 4 times` | `times` между двумя значениями означает умножение, `times` в конце предложения после числа означает повторение. Фраза печатает 6 четыре раза. Если после `times` нет значения и это не конец предложения, разбора нет и выдаётся ошибка. |
-| к чему относится условие | `say hi 3 times, but only if x is 2` | Хвостовое условие всегда относится ко всему предложению. Правило записано в спецификации, а не выведено из контекста. |
-| `is`: присваивание или сравнение | `the score is 100` и `if the score is 100` | По позиции: в начале предложения присваивание, после `if`/`until`/`when` сравнение. |
-| местоимения | `set x to 4. double it.` | `it` означает последнее имя, которому что-то присвоили. `plain explain` и подсказка языкового сервера показывают имя вместо `it`. |
-| опечатки | `prnit hello` | Ошибка с подсказкой по похожести слова. Автоисправления нет: исправление без спроса меняет смысл программы. |
-| смысл слов меняется со временем | новый синоним в новой версии | Словарь заморожен внутри редакции, редакция указана в проекте. |
-| `and`/`or` вместе | `if p is 1 and q is 2 or r is 3` | `and` сильнее `or`, как в логике. `plain explain` показывает группировку скобками: `((p is 1) and (q is 2)) or (r is 3)`. |
+| precedence in speech | `say 1 plus 2 times 3` | In speech `plus` and `times` have no precedence; a listener can understand the sentence two ways. So word operators of different strength get no precedence, both trees survive to the check, and the compiler asks for brackets. Symbols (`1 + 2 * 3`) follow the rules from school and give 7. Operators of the same strength (`10 minus 3 minus 2`) are read left to right. |
+| two roles of `times` | `say 2 times 3 4 times` | `times` between two values multiplies; `times` at the end of a sentence after a number repeats. The sentence prints 6 four times. If no value follows `times` and it is not the end of the sentence, there is no parse and an error is given. |
+| what a condition attaches to | `say hi 3 times, but only if x is 2` | A trailing condition always applies to the whole sentence. The rule is written in the specification, not inferred from context. |
+| `is`: setting or comparing | `the score is 100` and `if the score is 100` | By position: at the start of a sentence it sets, after `if`/`until`/`when` it compares. |
+| pronouns | `set x to 4. double it.` | `it` means the last name that was set. `plain explain` and the language server's hover show the name in place of `it`. |
+| command words as names | `set double to 5. double double.` | A command word can be a name; after that it is read both ways, and a sentence that fits both is an ambiguity error. |
+| typos | `prnit hello` | An error with a suggestion by similarity. There is no autocorrection: a correction without asking changes the meaning of the program. |
+| words changing meaning over time | a new synonym in a new version | The vocabulary is frozen within an edition, and the edition is checked against a snapshot. |
+| `and`/`or` together | `if p is 1 and q is 2 or r is 3` | `and` binds tighter than `or`, as in logic. `plain explain` shows the grouping: `((p is 1) and (q is 2)) or (r is 3)`. |
 
-### 4.2 Многословие
+### 4.2 Wordiness
 
-Тут дешёвых решений хватает:
+Cheap solutions are enough here:
 
-| Проблема | Решение |
+| Problem | Solution |
 |---|---|
-| формулы словами длинные | Знаки разрешены прямо в предложении: `set area to width * height`. Словесная форма остаётся для тех, кому так понятнее, обе дают одно дерево. |
-| сложные выражения | Скобки разрешены как в обычном тексте: `say (1 plus 2) times 3`. |
-| повторяющиеся куски | Свои команды и функции: `to greet someone, say "hi" and then someone.`, дальше просто `greet "Ana".` |
-| длинные ссылки на данные | `it`, притяжательные (`the user's score`), имена из нескольких слов (`unit price`). |
-| скорость набора | `plain fmt` выравнивает раскладку по настоящей структуре программы. Синонимы он намеренно не трогает: выбор слова — часть того, как читается текст. Подсказки фраз в редакторе пока не сделаны. |
+| formulas in words are long | Symbols are allowed right in a sentence: `set area to width * height`. The word form stays for those who find it clearer; both give one tree. |
+| complex expressions | Brackets are allowed as in ordinary text: `say (1 plus 2) times 3`. |
+| repeated pieces | Your own commands and functions: `to greet someone, say "hi" and then someone.`, then simply `greet "Ana".` |
+| long references to data | `it`, possessives (`the user's score`), names of several words (`unit price`). |
+| typing speed | Completion in editors (`engc.py lsp`, `editors/vscode`). `plain fmt` lays the program out by its real structure; it leaves synonyms alone on purpose, because the choice of word is part of how a text reads. |
 
-Из матрицы видно, где основной объём работы. Многословие закрывается синтаксическим сахаром за пару недель. Двусмысленность требует архитектуры: парсер полного леса разборов, правила фильтрации и понятные сообщения с вариантами переписывания. На это уйдёт большая часть усилий по фронтенду.
+Wordiness closes with syntactic sugar; ambiguity needs architecture: a parser of all parses, rules
+for filtering, and clear messages with the readings. That is where most of the front end's effort
+went.
 
 ---
 
-## Часть 5. Дорожная карта
+## Part 5. Roadmap
 
-| Этап | Содержание | Состояние |
+| Stage | Content | State |
 |---|---|---|
-| M1 | фронтенд: словарь, нормализация, разбор всех прочтений, проверка однозначности, интерпретатор | сделано |
-| M2 | кодогенерация через LLVM, рантайм, сборка бинарника | сделано |
-| M3 | списки, таблицы, `for every`, свои команды и функции, рекурсия, дробные числа, текст, файлы, ввод, модули | сделано |
-| M4 | виды с полями, обобщённые функции, `try`/`fail`, перенос строк, сортировка по ключу, отбор, преобразование списков | сделано |
-| M5 | стандартная библиотека: HTTP, JSON в свои виды, время, математика, текст, переменные окружения, внешние команды | сделано |
-| M6 | скорость: инлайн доступа к спискам, регистры, текст на месте, `-O3` и LTO, замеры против C и Python | сделано |
-| M7 | компилятор на Rust (`plain`) с побайтной сверкой против эталона | сделано |
-| M8 | функции как значения, виды видов, работа одновременно, точные деньги, свои прилагательные, виды ошибок | сделано |
-| M9 | сайты, SQLite, вызов C и Python | сделано |
-| M10 | инструменты: `explain`, `fmt`, `check --json`, MCP-сервер, LSP, `AGENTS.md`, пакеты по адресу с `plain.lock`, заморозка редакции | сделано |
-| M11 | спецификация на английском, отладчик, подсказки фраз в редакторе, реестр пакетов | планируется |
-| M12 | нативная сборка под Windows и WebAssembly | планируется |
+| M1 | front end: vocabulary, normalization, all readings, the check for one meaning, interpreter | done |
+| M2 | code generation through LLVM, runtime, building executables | done |
+| M3 | lists, tables, `for every`, commands and functions, recursion, decimals, text, files, input, modules | done |
+| M4 | kinds with fields, generic functions, `try`/`fail`, continued lines, sorting by key, filtering, mapping | done |
+| M5 | standard library: HTTP, JSON into kinds, time, math, text, environment variables, commands | done |
+| M6 | speed: inlined list access, registers, text in place, `-O3` and LTO, benchmarks against C and Python | done |
+| M7 | the Rust compiler (`plain`), checked byte for byte against the reference | done |
+| M8 | functions as values, kinds of kinds, work at the same time and in the background, exact money and exact numbers, own adjectives, kinds of errors, command words as names | done |
+| M9 | sites (parallel connections, pages from sentences, installable on phones, accounts), SQLite, calling C and Python | done |
+| M10 | tools: `explain`, `fmt`, `check --json`, debugger, MCP server, LSP with completion, VS Code extension, `AGENTS.md`, packages by address and a registry with versions, a frozen edition | done |
+| M11 | WebAssembly (tested) and Windows (built and linked, not yet run on Windows) | done, with limits |
+| M12 | sites, network, databases and Python on WebAssembly and Windows; a debugger for native programs; a hosted registry | planned |
 
-Чего нет сейчас, перечислено в разделе 14 [SPEC.md](SPEC.md). Экосистему Python или Java с их сотнями тысяч библиотек язык не заменит: это годы работы сообщества. Мост к C и Python позволяет пользоваться их библиотеками уже сейчас.
+What is missing now is listed in section 14 of [SPEC.md](SPEC.md). Plain will not replace the ecosystems
+of Python or Java with their hundreds of thousands of libraries: that takes years of a community. The
+bridge to C and Python lets programs use their libraries already.

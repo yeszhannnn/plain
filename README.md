@@ -6,8 +6,6 @@ meant. The compiler never guesses: if a sentence can be read two ways, it is an 
 both readings. A program that compiles means one thing, and it compiles through LLVM to a native
 binary.
 
-[Русская версия](README.ru.md)
-
 ```text
 a book has a title, an author, a year and a rating.
 
@@ -69,19 +67,19 @@ guessing:
 
 | | |
 |---|---|
-| values | whole numbers, decimals, text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
+| values | whole numbers, decimals, exact numbers (`0.1 exactly + 0.2 exactly is 0.3 exactly`), text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
 | your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind |
-| functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`) |
+| functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`); command words can be names (`set output to 5`) |
 | control | `if` / `otherwise`, loops over lists, ranges and conditions, `try` with kinds of errors |
 | lists | sorting by any key, `every x in xs where …`, `… for every x in xs`, `the x in xs with the largest …` |
-| parallel | `… for every x in xs, at the same time` runs in threads, checked to be safe |
+| parallel | `… for every x in xs, at the same time` runs in threads; `set job to …, in the background` and `the result of job`; both checked to be safe |
 | outside world | files, JSON straight into your types, HTTP, the time, environment variables, shell commands |
-| sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, HTML templates, SQLite with `?` parameters only |
+| sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, pages built from sentences (`a page titled … with a heading saying …`) that install on phones, HTML templates, accounts with password hashes, SQLite with `?` parameters only; requests are received and answered in parallel |
 | other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
-| modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"` with `plain get` and a SHA-256 lock file |
+| modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "geometry" version "1.2"` from a registry; `plain get` and a SHA-256 lock file |
+| platforms | Linux and macOS natively; `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
 
-The full reference is [SPEC.md](SPEC.md) (in Russian for now); [BLUEPRINT.md](BLUEPRINT.md) describes the
-compiler.
+The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes the compiler.
 
 ## Install
 
@@ -123,17 +121,18 @@ plain build hello.eng -o hello      # build an executable
 
 ```bash
 plain run     FILE [ARGS...]    # build and run
-plain build   FILE -o OUT       # build an executable
+plain build   FILE -o OUT       # build an executable (add --target wasm or --target windows)
 plain check   FILE [--json]     # check only
 plain explain FILE              # each sentence as the compiler read it
 plain fmt     FILE [--check]    # the standard layout; words and meaning never change
-plain get     FILE              # download packages used by address, write plain.lock
+plain get     FILE              # download the packages a program uses, write plain.lock
+plain search  WORD              # find packages in the registry
 plain core    FILE              # the Core IR
 plain ir      FILE              # the LLVM IR
 ```
 
 `engc.py` (Python) has the same commands and is the reference implementation; its `run` interprets the
-program without building it, and it also serves `mcp` and `lsp`. The two compilers give byte-for-byte
+program without building it, `debug` steps through it, and it also serves `mcp` and `lsp`. The two compilers give byte-for-byte
 the same Core IR, LLVM IR, messages, `explain`, `fmt` and lock files; the tests check this.
 
 ## Speed

@@ -1,45 +1,56 @@
-# Скорость
+# Speed
 
-Пять программ, каждая написана три раза: на Plain (`.eng`), на C (`.c`) и на Python (`.py`). Алгоритм везде один и тот же.
+Five programs, each written three times: in Plain (`.eng`), in C (`.c`) and in Python (`.py`). The
+algorithm is the same in all three.
 
-| Замер | Что нагружает |
+| Benchmark | What it works hard |
 |---|---|
-| `primes` | решето Эратосфена до 5 000 000: список чисел, циклы |
-| `nbody` | 5 000 000 шагов задачи n тел (из Computer Language Benchmarks Game): дробные числа, поля объектов |
-| `fib` | числа Фибоначчи рекурсией, `fib(40)`: вызовы функций |
-| `words` | 5 000 000 слов из словаря в 10 000 слов считаются в таблице: таблицы и текст |
-| `text` | один текст из миллиона чисел, `add n as text to built`: сборка строки |
+| `primes` | the sieve of Eratosthenes up to 5,000,000: a list of numbers, loops |
+| `nbody` | 5,000,000 steps of the n-body problem (from the Computer Language Benchmarks Game): decimal numbers, fields of things |
+| `fib` | Fibonacci numbers by recursion, `fib(40)`: function calls |
+| `words` | 5,000,000 words from a vocabulary of 10,000 counted in a table: tables and text |
+| `text` | one text of a million numbers, `add n as text to built`: building a string |
 
-Запуск:
+Running:
 
 ```bash
-bench/run.sh        # лучшее из 3 запусков; bench/run.sh 5 — из пяти
+bench/run.sh        # the best of 3 runs; bench/run.sh 5 for the best of five
 ```
 
-Скрипт собирает C через `clang -O2`, Plain через `engc.py build` и печатает лучшее время каждого. Python запускается один раз.
+The script builds C with `clang -O2` and Plain with `engc.py build`, and prints the best time of
+each. Python runs once.
 
-## Результат
+## Results
 
-Облачный контейнер, clang 18, Python 3.13, `bench/run.sh 5`:
+A cloud container, clang 18, Python 3.13, `bench/run.sh 5`:
 
-| Замер | C | Plain | Python | Plain / C |
+| Benchmark | C | Plain | Python | Plain / C |
 |---|---|---|---|---|
-| primes | 0.03 с | 0.12 с | 1.82 с | 4.0 |
-| nbody | 0.29 с | 0.29 с | 21.15 с | 1.0 |
-| fib | 0.28 с | 0.28 с | 11.28 с | 1.0 |
-| words | 0.11 с | 0.19 с | 1.41 с | 1.7 |
-| text | 0.05 с | 0.09 с | 0.10 с | 1.8 |
+| primes | 0.03 s | 0.12 s | 1.82 s | 4.0 |
+| nbody | 0.29 s | 0.29 s | 21.15 s | 1.0 |
+| fib | 0.28 s | 0.28 s | 11.28 s | 1.0 |
+| words | 0.11 s | 0.19 s | 1.41 s | 1.7 |
+| text | 0.05 s | 0.09 s | 0.10 s | 1.8 |
 
-Время на этой машине скачет от запуска к запуску на 20–50 %, поэтому в таблице лучшее из пяти.
+Times on this machine vary by 20–50 % from run to run, so the table shows the best of five.
 
-`primes` в 4 раза медленнее C, и цель «не хуже 2×» здесь не достигнута. Программа на C хранит решето в массиве байтов (5 МБ), а список чисел в Plain занимает по 8 байт на элемент (40 МБ). Если в C взять массив `long`, C тратит 0.069 с, и разница становится 2.1×. Половина времени Plain уходит на то, чтобы заполнить список из 5 миллионов нулей.
+`primes` is 4 times slower than C, so the goal of "no worse than 2×" is not met here. The C program
+keeps the sieve in an array of bytes (5 MB), while a list of numbers in Plain takes 8 bytes per item
+(40 MB). With an array of `long` in C, C takes 0.069 s and the gap becomes 2.1×. Half of Plain's time
+goes into filling a list of 5 million zeros.
 
-В `words` и `text` Plain создаёт новый текст для каждого `n as text`, а C пишет число в буфер на стеке.
+In `words` and `text` Plain makes a new text for each `n as text`, while C writes the number into a
+buffer on the stack.
 
-## Что сделано для скорости
+## What was done for speed
 
-- `item N of list` и `set item N of list to ...` компилируются прямо в машинный код: проверка границ и загрузка, без вызова функции. Ветка с ошибкой помечена как редкая.
-- Переменные верхнего уровня, которых не касается ни одна функция и ни одно правило бота, живут в регистрах, а не в глобальной памяти.
-- `add X to t`, где `t` — переменная с текстом, дописывает текст на месте, как StringBuilder в Java. Как только значение `t` копируется куда-то ещё (в другую переменную, в список, в вызов функции), буфер помечается общим, и следующее дописывание делает копию. Поэтому копии никогда не меняются.
-- Программа и рантайм собираются вместе с LTO (`-flto`, `ld.lld`) и `-O3`: функции рантайма встраиваются в код программы.
-- Цикл `for every n from A to B` с вычисляемыми границами всегда идёт вверх, и направление известно при компиляции.
+- `item N of list` and `set item N of list to ...` compile straight to machine code: a bounds check
+  and a load, without a function call. The branch with the error is marked as rare.
+- Top-level names that no function and no rule touch live in registers, not in global memory.
+- `add X to t`, where `t` is a name holding text, appends in place, like a StringBuilder in Java. As
+  soon as the value of `t` is copied anywhere else (another name, a list, a function call), the buffer
+  is marked shared, and the next append makes a copy. So copies never change.
+- The program and the runtime are built together with LTO (`-flto`, `ld.lld`) and `-O3`: runtime
+  functions are inlined into the program.
+- A loop `for every n from A to B` with ends that are worked out always counts up, and its direction
+  is known when compiling.

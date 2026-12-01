@@ -1,20 +1,20 @@
-# Спецификация языка Plain
+# The Plain language specification
 
-Редакция словаря: 2026. Документ описывает поведение двух компиляторов из этого репозитория: `plain` (на Rust, папка `compiler-rs/`) и эталонного `engc.py` (на Python, папка `plainc/`). Они выдают одинаковый LLVM IR и одинаковые сообщения об ошибках, это проверяют тесты. Если документ и компиляторы расходятся, это ошибка, о ней нужно сообщить.
+Vocabulary edition: 2026. This document describes how the two compilers in this repository behave: `plain` (in Rust, folder `compiler-rs/`) and the reference `engc.py` (in Python, folder `plainc/`). They produce the same LLVM IR and the same error messages, and the tests check this. If this document and the compilers disagree, that is a bug; please report it.
 
-## 1. Исходный файл
+## 1. The source file
 
-- Расширение `.eng`, кодировка UTF-8.
-- Регистр букв в словах не важен: `Say`, `say` и `SAY` одинаковы. Текст в кавычках сохраняет регистр.
-- Отступы ни на что не влияют, их ставят для удобства чтения.
-- Комментарий — строка, которая начинается с `Note:` или `#`.
-- Пустые строки ни на что не влияют.
+- The extension is `.eng`, the encoding UTF-8.
+- Letter case does not matter in words: `Say`, `say` and `SAY` are the same. Text in quotes keeps its case.
+- Indentation means nothing; it is there to make programs easy to read (`plain fmt` lays it out the standard way).
+- A comment is a line that starts with `Note:` or `#`.
+- Empty lines mean nothing.
 
-### 1.1 Предложения
+### 1.1 Sentences
 
-Программа состоит из предложений. Предложение заканчивается точкой, концом строки или двоеточием, после которого на той же строке идёт тело (`repeat 5 times: show 'Hello'`).
+A program is made of sentences. A sentence ends with a period, the end of a line, or a colon followed by a body on the same line (`repeat 5 times: show 'Hello'`).
 
-Длинное предложение можно перенести. Следующая строка продолжает предыдущую, если та кончается запятой или одним из слов `and`, `or`, `with`, `of`, `to`, `by`, `and then`, `followed by`, а также если сама строка начинается с `and then` или `followed by`:
+A long sentence can go on to the next line. The next line continues the one before if that one ends with a comma or with one of the words `and`, `or`, `with`, `of`, `to`, `by`, `and then`, `followed by`, or if the next line itself starts with `and then` or `followed by`:
 
 ```text
 say "This sentence is long" and then name and then ", and it goes on"
@@ -23,111 +23,113 @@ add a new book with title "Dune", author "Frank Herbert",
   year 1965 and rating 4.5 to books.
 ```
 
-Правило механическое: компилятор смотрит только на последнее слово строки и первые слова следующей.
+The rule is mechanical: the compiler looks only at the last word of a line and the first words of the next.
 
-Точка между двумя цифрами — часть дробного числа (`2.5`). Точки, двоеточия и запятые внутри кавычек относятся к тексту.
+A period between two digits is part of a decimal number (`2.5`). Periods, colons and commas inside quotes belong to the text.
 
-### 1.2 Текст в кавычках
+### 1.2 Text in quotes
 
-Текст берётся в двойные `"…"` или одинарные `'…'` кавычки. Типографские кавычки `“ ” ‘ ’` равнозначны обычным. Апостроф между двумя буквами (`don't`, `user's`) считается частью слова. Пустой текст: `""`.
+Text goes in double `"…"` or single `'…'` quotes. Typographic quotes `“ ” ‘ ’` are the same as plain ones. An apostrophe between two letters (`don't`, `user's`) is part of the word. Empty text is `""`.
 
-Внутри кавычек работают `\"` (кавычка), `\\` (обратная косая черта), `\n` (перевод строки) и `\t` (табуляция): `say "She said \"hi\""`.
+Inside quotes, `\"` (a quote), `\\` (a backslash), `\n` (a new line) and `\t` (a tab) work: `say "She said \"hi\""`.
 
-### 1.3 Нормализация
+### 1.3 Normalization
 
-До разбора компилятор механически упрощает каждое предложение. Шаги идут в таком порядке:
+Before reading a sentence, the compiler simplifies it mechanically, in this order:
 
-1. Сокращения раскрываются: `that's` → `that is`, `it's` → `it is`, `isn't` → `is not`, `what's` → `what is`, `doesn't` → `does not`.
-2. Числа словами превращаются в числа (раздел 3.1).
-3. Притяжательная форма `X's Y` становится одним именем (`the user's score`).
-4. Удаляются артикли `the`, `a`, `an` и слова вежливости `please`, `just`, `kindly`. Поэтому `a`, `an` и `the` нельзя использовать как имена.
-5. Слова-ярлыки `word`, `words`, `text`, `number`, `value`, `phrase` удаляются, если за ними идёт текст в кавычках или число (`say the number 5`), а также если они стоят сразу после глагола печати или ответа перед другим словом (`print the word hello`).
-6. Синонимы заменяются ключевыми словами по словарю `lexicon.json`. Побеждает самая длинная подходящая фраза: `is greater than or equal to` распознаётся раньше, чем `is greater than`.
-7. `their X` становится переменной пользователя бота (раздел 9.4).
+1. Contractions are expanded: `that's` → `that is`, `it's` → `it is`, `isn't` → `is not`, `what's` → `what is`, `doesn't` → `does not`.
+2. Numbers written as words become numbers (section 3.1).
+3. The possessive `X's Y` becomes one name (`the user's score`).
+4. The articles `the`, `a`, `an` and the polite words `please`, `just`, `kindly` are dropped. So `a`, `an` and `the` can't be names.
+5. The label words `word`, `words`, `text`, `number`, `value`, `phrase` are dropped when text in quotes or a number follows them (`say the number 5`), or when they come right after a verb that prints or replies and before another word (`print the word hello`).
+6. Synonyms become keywords, from the vocabulary in `lexicon.json`. The longest matching phrase wins: `is greater than or equal to` is recognised before `is greater than`.
+7. `their X` becomes memory of each user or visitor (sections 9.4 and 9.7).
 
-## 2. Типы
+## 2. Types
 
-| Тип | Как появляется | Как печатается |
+| Type | How it appears | How it prints |
 |---|---|---|
-| целое число | `18`, `five`, арифметика с целыми | `18` |
-| дробное число | `2.5`, арифметика с дробными, `square root of` | `2.5`, `4.0` |
-| текст | `"hello"`, одно незнакомое слово, `the message` | как есть |
-| да/нет | условие (`x is 5`) | `true` / `false` |
-| список | `1, 2 and 3`, `an empty list` | `1, 2 and 3`; пустой — `nothing` |
-| таблица | `the price of "tea" is 5` | `tea: 5, coffee: 9`; пустая — `nothing` |
-| вещь своего вида | `a new book with title "Dune"` (раздел 6.4) | `book (title: Dune, year: 1965)` |
-| функция | `a function that turns x into x times 2` (раздел 6.5) | `function` |
-| деньги | `19.99 dollars`, `1999 tenge` (раздел 3.4.1) | `19.99 dollars` |
+| whole number | `18`, `five`, arithmetic with whole numbers | `18` |
+| decimal number | `2.5`, arithmetic with decimals, `square root of` | `2.5`, `4.0` |
+| exact number | `0.1 exactly` (section 3.4.2) | `0.3`, `1/3` |
+| text | `"hello"`, a single unknown word, `the message` | as it is |
+| yes/no | a condition (`x is 5`) | `true` / `false` |
+| list | `1, 2 and 3`, `an empty list` | `1, 2 and 3`; empty: `nothing` |
+| table | `the price of "tea" is 5` | `tea: 5, coffee: 9`; empty: `nothing` |
+| thing of your own kind | `a new book with title "Dune"` (section 6.4) | `book (title: Dune, year: 1965)` |
+| function | `a function that turns x into x times 2` (section 6.5) | `function` |
+| money | `19.99 dollars`, `1999 tenge` (section 3.4.1) | `19.99 dollars` |
+| background work | `X, in the background` (section 5.5.2) | `background work` |
 
-Типы не объявляются. Компилятор выводит их из того, как значения используются во всей программе, включая параметры своих команд и элементы списков.
+Types are never declared. The compiler infers them from how values are used in the whole program, including the parameters of your own commands and the items of lists.
 
-- Целые числа 64-битные. При переполнении значение переходит через границу, как в машинном коде.
-- Дробные числа — 64-битные числа с плавающей точкой, печатаются с 12 значащими цифрами.
-- Переменная хранит значения одного типа. Если `age` получила целое число, текстом она уже не станет: это ошибка компиляции.
-- Единственное автоматическое преобразование: целое число превращается в дробное там, где ожидается дробное. Если переменной хоть раз присвоено дробное значение, она дробная, и целые значения в ней хранятся как дробные (`set total to 0. add 0.5 to total.` даёт `0.5`).
-- В списке все элементы одного типа. `1, 2.5 and 3` — список дробных: `1.0, 2.5 and 3.0`.
-- Ключи таблицы — текст или целые числа, значения — любого одного типа, в том числе списки.
-- Вещи своего вида передаются по ссылке, как объекты в Java и Python. Пустая ссылка пишется `nothing`.
+- Whole numbers have 64 bits. On overflow the value wraps around, as in machine code.
+- Decimal numbers are 64-bit floating point numbers, printed with 12 significant digits.
+- A name holds values of one type. If `age` got a whole number, it can't become text: that is a compile error.
+- The only automatic conversion: a whole number becomes a decimal (or exact) number where one is needed. If a name is ever given a decimal value, it is a decimal name, and whole values in it are kept as decimals (`set total to 0. add 0.5 to total.` gives `0.5`).
+- All items of a list have one type. `1, 2.5 and 3` is a list of decimals: `1.0, 2.5 and 3.0`.
+- Table keys are text or whole numbers; the values are of any one type, lists included.
+- Things of your own kinds are passed by reference, like objects in Java and Python. An empty reference is written `nothing`.
 
-## 3. Значения
+## 3. Values
 
-### 3.1 Числа
+### 3.1 Numbers
 
-- Цифрами: `0`, `42`, `-7`, `2.5`, `-0.25`. Минус перед числом записывается символом.
-- Словами: `zero` … `nineteen`, `twenty` … `ninety`, `hundred`, `thousand` и их сочетания: `twenty-one`, `one hundred and five`, `two thousand`.
-- `once`, `twice`, `thrice` означают `1 times`, `2 times`, `3 times`.
-- `one` остаётся словом в `one of …` и после `next`, `this`, `that`, `each`, `any` (`skip to the next one`).
+- In digits: `0`, `42`, `-7`, `2.5`, `-0.25`. The minus before a number is written as a symbol.
+- In words: `zero` … `nineteen`, `twenty` … `ninety`, `hundred`, `thousand` and their combinations: `twenty-one`, `one hundred and five`, `two thousand`.
+- `once`, `twice`, `thrice` mean `1 times`, `2 times`, `3 times`.
+- `one` stays a word in `one of …` and after `next`, `this`, `that`, `each`, `any` (`skip to the next one`).
 
-### 3.2 Текст
+### 3.2 Text
 
-- В кавычках: `"Hello, world"`.
-- Одно слово без кавычек: если переменной с таким именем нет, это текст с исходным написанием (`say Hello` печатает `Hello`). Если переменная есть, берётся её значение.
-- Текст из нескольких слов обязательно берётся в кавычки.
-- Ключевые слова языка (`done`, `end`, `it`, `times`, `message` и другие из `lexicon.json`) без кавычек текстом не считаются.
-- `a new line` (также `line break`, `newline`) — текст из одного перевода строки.
+- In quotes: `"Hello, world"`.
+- A single word without quotes: if there is no name like it, it is text as written (`say Hello` prints `Hello`). If there is such a name, its value is taken.
+- Text of several words must be in quotes.
+- Keywords of the language (`done`, `end`, `it`, `times`, `message` and the others in `lexicon.json`) are not text without quotes.
+- `a new line` (also `line break`, `newline`) is text of one line break.
 
-### 3.3 Арифметика
+### 3.3 Arithmetic
 
-| Операция | Словами | Символом |
+| Operation | In words | As a symbol |
 |---|---|---|
-| сложение | `plus` | `+` |
-| вычитание | `minus`, `take away` | `-` |
-| умножение | `times`, `multiplied by` | `*`, `×` |
-| деление | `divided by` | `/` |
-| остаток | `mod`, `modulo`, `the remainder of A divided by B` | `%` |
-| степень | `to the power of`, `raised to` | `^` |
+| addition | `plus` | `+` |
+| subtraction | `minus`, `take away` | `-` |
+| multiplication | `times`, `multiplied by` | `*`, `×` |
+| division | `divided by` | `/` |
+| remainder | `mod`, `modulo`, `the remainder of A divided by B` | `%` |
+| power | `to the power of`, `raised to` | `^` |
 
-- Целое на целое делится нацело с округлением к нулю: `7 / 2` = 3. Если хоть одно число дробное, деление обычное: `7.0 / 2` = 3.5.
-- Остаток имеет знак делимого: `-7 mod 2` = -1.
-- Целое в отрицательной степени — ошибка выполнения: пишите `2.0 to the power of -1`.
-- Деление на ноль останавливает программу с ошибкой.
-- Круглые скобки группируют выражения.
+- A whole number divided by a whole number is divided whole, rounding towards zero: `7 / 2` is 3. If either number is a decimal, the division is ordinary: `7.0 / 2` is 3.5.
+- The remainder has the sign of the number divided: `-7 mod 2` is -1.
+- A whole number to a negative power is a runtime error: write `2.0 to the power of -1`.
+- Division by zero stops the program with an error.
+- Brackets group expressions.
 
-Приоритет:
-- символы подчиняются школьным правилам: `1 + 2 * 3` = 7;
-- словесные операции одной силы читаются слева направо: `10 minus 3 minus 2` = 5; степень читается справа налево;
-- словесные операции разной силы без скобок дают ошибку неоднозначности: `1 plus 2 times 3` можно понять двумя способами;
-- если в паре операций хотя бы одна записана символом, действуют школьные правила.
+Precedence:
+- symbols follow the rules from school: `1 + 2 * 3` is 7;
+- word operators of the same strength are read left to right: `10 minus 3 minus 2` is 5; powers are read right to left;
+- word operators of different strength without brackets are an ambiguity error: `1 plus 2 times 3` can be understood two ways;
+- if at least one operator of a pair is written as a symbol, the school rules apply.
 
-### 3.4 Числовые функции
+### 3.4 Number functions
 
-| Запись | Результат |
+| Written | Result |
 |---|---|
-| `the square root of x` | дробное; от отрицательного — ошибка |
-| `the absolute value of x` | того же типа |
-| `x squared` | того же типа |
-| `x rounded` | целое, половина округляется от нуля: `2.5` → 3 |
-| `x rounded up`, `x rounded down` | целое |
-| `a random number from 1 to 6` | целое, оба конца включены (также `between 1 and 6`) |
-| `one of "a", "b" and "c"` | случайный вариант из перечисленных |
-| `one of the guests` | случайный элемент списка |
-| `a random decimal from 0 to 1` | дробное, от первого числа включительно до второго |
+| `the square root of x` | a decimal; of a negative number, an error |
+| `the absolute value of x` | of the same type |
+| `x squared` | of the same type |
+| `x rounded` | a whole number, halves rounded away from zero: `2.5` → 3 |
+| `x rounded up`, `x rounded down` | a whole number |
+| `a random number from 1 to 6` | a whole number, both ends included (also `between 1 and 6`) |
+| `one of "a", "b" and "c"` | one of the values listed, at random |
+| `one of the guests` | a random item of a list |
+| `a random decimal from 0 to 1` | a decimal, from the first number included to the second |
 | `pi` | 3.141592653589793 |
-| `the sine of x`, `the cosine of x`, `the tangent of x` | дробное, угол в радианах |
-| `the logarithm of x` | натуральный логарифм; от нуля и отрицательных — ошибка |
-| `x with 2 decimals` | текст с двумя знаками после точки: `3.14159 with 2 decimals` → `3.14` |
+| `the sine of x`, `the cosine of x`, `the tangent of x` | a decimal, the angle in radians |
+| `the logarithm of x` | the natural logarithm; of zero and negative numbers, an error |
+| `x with 2 decimals` | text with two digits after the point: `3.14159 with 2 decimals` → `3.14` |
 
-### 3.4.1 Деньги
+### 3.4.1 Money
 
 ```text
 set price to 1999 tenge.
@@ -138,13 +140,13 @@ say (total / 3) rounded.
 if 0.1 dollars + 0.2 dollars is 0.3 dollars, say "exact".
 ```
 
-- Сумма — число с названием валюты: `dollars`, `euros`, `pounds`, `tenge`, `rubles`, `yen`, `yuan`, `rupees` (также в единственном числе и кодом: `usd`, `kzt`…). Деньги хранятся точно, в целых центах (тиынах, копейках); у иены дробной части нет.
-- В записанной сумме не может быть больше знаков после точки, чем у валюты: `19.999 dollars` — ошибка компиляции.
-- Деньги складываются и вычитаются только с деньгами той же валюты. Деньги умножаются на целые числа. Разные валюты в одном выражении — ошибка компиляции.
-- Всё, что может дать часть цента, — умножение на дробное число, деление на число, `the average of` — даёт сумму, которую нужно округлить. Её нельзя сохранить, напечатать, сравнить или передать дальше, пока не написано `rounded` (к ближайшему центу, половина от нуля), `rounded up` или `rounded down`. Без этого программа не компилируется. До округления счёт точный: `(price * 0.15 + fee) rounded` округляется один раз.
-- Деньги, делённые на деньги той же валюты, дают дробное число. `x as a decimal` превращает сумму в дробное число.
-- Печать: `19.99 dollars`, `1999.00 tenge`, `500 yen`. В JSON сумма записывается числом: `19.99`.
-- `the sum of`, `the largest of`, `the smallest of`, сортировка и сравнения работают с деньгами.
+- An amount is a number with the name of a currency: `dollars`, `euros`, `pounds`, `tenge`, `rubles`, `yen`, `yuan`, `rupees` (also in the singular and as codes: `usd`, `kzt`…). Money is kept exactly, in whole cents (or the smallest unit of the currency); the yen has no fraction.
+- A written amount can't have more digits after the point than the currency has: `19.999 dollars` is a compile error.
+- Money is added to and subtracted from money of the same currency only. Money is multiplied by whole numbers. Different currencies in one expression are a compile error.
+- Whatever could give part of a cent (multiplying by a decimal, dividing by a number, `the average of`) gives an amount that must be rounded. It can't be kept, printed, compared or passed on until `rounded` (to the nearest cent, halves away from zero), `rounded up` or `rounded down` is written; without it the program does not compile. Until it is rounded the arithmetic is exact: `(price * 0.15 + fee) rounded` is rounded once.
+- Money divided by money of the same currency gives a decimal number. `x as a decimal` turns an amount into a decimal number.
+- Printing: `19.99 dollars`, `1999.00 tenge`, `500 yen`. In JSON an amount is written as a number: `19.99`.
+- `the sum of`, `the largest of`, `the smallest of`, sorting and comparisons work with money.
 
 ### 3.4.2 Exact numbers
 
@@ -164,66 +166,66 @@ an item has a cost (exact number).
 - Comparisons, sorting, `the sum of`, `the average of` (exact), `the largest of`, `the smallest of`, `the absolute value of` and `squared` work with exact numbers. In JSON an exact number is written as a number; read from JSON, a number becomes exact as written with up to 12 significant digits.
 - The field type is `(exact number)`.
 
-### 3.5 Преобразования
+### 3.5 Conversions
 
-| Запись | Результат |
+| Written | Result |
 |---|---|
-| `x as a number` | целое; текст должен быть целым числом (`" 42 "` можно), дробное округляется к нулю |
-| `x as a decimal` | дробное; из текста вида `3`, `-2.5` |
-| `x as text` | текст так, как он был бы напечатан |
-| `x is a number` | условие: текст похож на целое или дробное число |
+| `x as a number` | a whole number; text must be a whole number (`" 42 "` is fine); a decimal is cut towards zero |
+| `x as a decimal` | a decimal number; from text like `3` or `-2.5` |
+| `x as text` | the text as it would be printed |
+| `x is a number` | a condition: the text looks like a whole or decimal number |
 
-### 3.6 Текст
+### 3.6 Text
 
-| Запись | Результат |
+| Written | Result |
 |---|---|
-| `x in uppercase`, `x in lowercase` | смена регистра для латиницы, кириллицы и казахских букв (Ә Ғ Қ Ң Ө Ұ Ү Һ І) |
-| `x trimmed` | без пробелов, табуляций и переводов строк по краям |
-| `x with "a" replaced by "b"` | все вхождения заменены |
-| `the words of x` | список слов (разделитель — пробелы, табуляции, переводы строк) |
-| `the lines of x` | список строк; последний перевод строки не даёт пустой строки |
-| `the letters of x` | список букв |
-| `x split by ","` | список частей, пустые части сохраняются |
-| `list joined with ", "` | текст из элементов списка; `joined together` — без разделителя |
-| `the number of letters in x` | длина в буквах (не в байтах) |
-| `letter 2 of x`, `the last letter of x` | одна буква |
-| `letters 2 to 4 of x` | часть текста; выход за края обрезается |
-| `the position of "lo" in x` | где начинается `"lo"`, считая буквы с 1; 0, если не найдено |
-| `x padded to 10`, `x padded on the left to 10` | текст, дополненный пробелами справа или слева до 10 букв |
-| `x repeated 3 times` | текст три раза подряд |
-| `the code of "A"`, `the letter with code 1046` | код буквы (65) и буква по коду (Ж) |
+| `x in uppercase`, `x in lowercase` | the case changed, for Latin, Cyrillic and Kazakh letters (Ә Ғ Қ Ң Ө Ұ Ү Һ І) |
+| `x trimmed` | without spaces, tabs and line breaks at the ends |
+| `x with "a" replaced by "b"` | every occurrence replaced |
+| `the words of x` | a list of words (split at spaces, tabs and line breaks) |
+| `the lines of x` | a list of lines; a final line break does not give an empty line |
+| `the letters of x` | a list of letters |
+| `x split by ","` | a list of parts; empty parts are kept |
+| `list joined with ", "` | text made of the items; `joined together` without anything between them |
+| `the number of letters in x` | the length in letters (not bytes) |
+| `letter 2 of x`, `the last letter of x` | one letter |
+| `letters 2 to 4 of x` | part of the text; going past the ends is cut off |
+| `the position of "lo" in x` | where `"lo"` starts, counting letters from 1; 0 if it is not there |
+| `x padded to 10`, `x padded on the left to 10` | the text with spaces added on the right or left up to 10 letters |
+| `x repeated 3 times` | the text three times in a row |
+| `the code of "A"`, `the letter with code 1046` | the code of a letter (65) and the letter of a code (Ж) |
 
-Части текста можно склеивать через `and then` или `followed by` (раздел 5.1), в том числе в значении переменной: `set greeting to "Hi" and then name and then "!"`. `add "!" to greeting` приклеивает текст к переменной без пробела.
+Parts of text are glued with `and then` or `followed by` (section 5.1), also in the value of a name: `set greeting to "Hi" and then name and then "!"`. `add "!" to greeting` glues text onto a name without a space.
 
 ### 3.7 `it`
 
-`it` означает последнюю переменную, которой выше по тексту что-то присвоили или которую изменили. Значение `it` определяется при компиляции по порядку предложений.
+`it` means the last name that was set or changed above in the text. What `it` means is decided when compiling, from the order of the sentences.
 
-### 3.8 Как читается «of»
+### 3.8 How "of" is read
 
-`of` связывает только ближайшее значение, а окончания (`rounded`, `in uppercase`, `joined with`, `as a number` и другие) относятся ко всей фразе перед ними:
+`of` takes only the nearest value, and endings (`rounded`, `in uppercase`, `joined with`, `as a number` and others) apply to the whole phrase before them:
 
 ```text
 say the sum of scores rounded.                 → (the sum of scores) rounded
 say the words of poem joined with "-".         → (the words of poem) joined with "-"
-say the words of (poem in lowercase).          скобки, чтобы окончание относилось к poem
+say the words of (poem in lowercase).          brackets, so that the ending applies to poem
 ```
 
-То же правило действует для своих функций: последнее значение после `of` — самое короткое. `the factorial of n minus 1` означает `(the factorial of n) minus 1`; чтобы передать `n minus 1`, нужны скобки.
+The same rule holds for your own functions: the last value after `of` is the shortest one. `the factorial of n minus 1` means `(the factorial of n) minus 1`; to pass `n minus 1`, use brackets.
 
-## 4. Переменные
+## 4. Names
 
-### 4.1 Имена
+### 4.1 Names
 
-Имя — одно слово (`age`, `score`, `r3`) или притяжательная пара (`the user's score`). Переменная появляется в том месте текста, где ей впервые что-то присвоили. Каждая переменная стартует с «нуля» своего типа: `0`, `0.0`, пустой текст, `false`, пустой список, пустая таблица.
+A name is one word (`age`, `score`, `r3`) or a possessive pair (`the user's score`). A name comes into being where it is first set in the text. Every name starts as the "zero" of its type: `0`, `0.0`, empty text, `false`, an empty list, an empty table.
 
-До первого присваивания одно слово с таким же написанием считается текстом: `say score.` до `set score to …` печатает `score`.
+Before it is first set, a single word spelled like a name is text: `say score.` before `set score to …` prints `score`.
 
-Имя может состоять из нескольких слов: `set unit price to 4.50 dollars.`, `add 1 to cup count.`, `say total price.` Такое имя появляется при первом присваивании и дальше узнаётся целиком. Первым словом не может быть `item`, `items`, `first`, `last`, `file`, `new`, `every`, `each`, в имени не может быть `of`, `in`, `with` и слов языка.
+A name can have several words: `set unit price to 4.50 dollars.`, `add 1 to cup count.`, `say total price.` Such a name comes into being when it is first set and is recognised as a whole after that. Its first word can't be `item`, `items`, `first`, `last`, `file`, `new`, `every`, `each`, and it can't contain `of`, `in`, `with` or other words of the language.
 
 Command words, the ones that start a sentence (`say`, `show`, `output`, `double`, `halve`, `keep`, `add`, `increase`, `remove`, `sort`, `reverse`, `ask`, `read`, `fetch`, `send`, `wait`, `run`, `reply`, `answer`, `return`, `quit`, `use`, `something`, …), can be names: `set output to 5.` After that the word is read both as the name and as the command, and a sentence that fits both readings is an ambiguity error; `double double.` doubles the name `double`. Other words of the language (`is`, `of`, `to`, `and`, `then`, `joined`, `rounded`, …) can't be names: `"then" is a word the language already uses, so it can't be a name.`
 
-### 4.2 Присваивание
+### 4.2 Setting
 
 ```text
 set age to 18.
@@ -232,30 +234,30 @@ age is 18.
 the guests are "Ana", "Bob" and "Dana".
 set item 2 of the guests to "Zed".
 the price of "coffee" is 900.
-set ready to age is 18.                  да/нет можно хранить в переменной
+set ready to age is 18.                  a name can hold yes or no
 ```
 
-Форма `X is …` работает, только если имя стоит в начале предложения. После `if`, `until`, `when` слово `is` означает сравнение.
+The form `X is …` sets only when the name starts the sentence. After `if`, `until` and `when`, `is` compares.
 
-### 4.3 Изменение значений
+### 4.3 Changing values
 
 ```text
 add 5 to score.            subtract 2 from score.
 increase score by 5.       decrease score by 2.
-increase score.            decrease score.             на 1
-double score.              halve score.                halve у целых делит нацело
-add "Eve" to the guests.   добавить в конец списка
-add "!" to greeting.       приклеить текст
+increase score.            decrease score.             by 1
+double score.              halve score.                halve divides whole numbers whole
+add "Eve" to the guests.   add to the end of a list
+add "!" to greeting.       glue text on
 add 1 to the count of "apples".
 ```
 
-`add X to Y` выбирает действие по типу `Y`: число — сложение, список — добавление элемента, текст — приклеивание. Если `Y` ещё не существует, то при числовом `X` появляется счётчик с нулём, а при любом другом — новый список.
+`add X to Y` chooses what to do from the type of `Y`: for a number it adds, for a list it appends, for text it glues. If `Y` does not exist yet, a counter starting at zero comes into being when `X` is a number, and a new list otherwise.
 
-Запись таблицы, которой ещё нет, при `add`, `increase`, `decrease`, `double` и `halve` начинается с нуля своего типа: `add 1 to the count of word` считает слова без подготовки.
+A table entry that does not exist yet starts at the zero of its type with `add`, `increase`, `decrease`, `double` and `halve`: `add 1 to the count of word` counts words with no preparation.
 
-## 5. Команды
+## 5. Commands
 
-### 5.1 Печать
+### 5.1 Printing
 
 ```text
 say "Hello".
@@ -264,29 +266,29 @@ show "score is" and then score.
 say the guests.                          → Ana, Bob and Dana
 ```
 
-Глаголы: `print`, `show`, `say`, `display`, `output`, `write`, `tell`, `echo`, `announce` и их формы на `-s` и `-ing`.
+Verbs: `print`, `show`, `say`, `display`, `output`, `write`, `tell`, `echo`, `announce` and their forms in `-s` and `-ing`.
 
-Части соединяются через `and then` или `followed by` и печатаются в одну строку. Между частями ставится один пробел, кроме трёх случаев: предыдущая часть заканчивается пробелом или переводом строки; следующая часть начинается с пробела или перевода строки; следующая часть начинается со знака `. , ! ? ; : )`.
+Parts are glued with `and then` or `followed by` and printed on one line, with one space between them, except in three cases: the part before ends with a space or a line break; the next part starts with a space or a line break; the next part starts with one of `. , ! ? ; : )`.
 
-`N times` в конце предложения повторяет печать N раз. `times` между двумя значениями означает умножение.
+`N times` at the end of a sentence repeats the printing N times. `times` between two values means multiplication.
 
-### 5.2 Группы
+### 5.2 Groups
 
-Группа — несколько предложений, которые относятся к одной команде. Группу открывают:
+A group is a number of sentences that belong to one command. These open a group:
 - `do the following N times`, `repeat N times`, `repeat the following N times`;
-- `do the following until <условие>`, `keep doing the following while <условие>`;
-- `as long as <условие>`, `while <условие>`;
+- `do the following until <condition>`, `keep doing the following while <condition>`;
+- `as long as <condition>`, `while <condition>`;
 - `for every x in …`, `for every n from A to B`;
-- `if <условие>` и `otherwise, if <условие>` без запятой;
-- `otherwise` без продолжения;
-- `to …` без запятой (своя команда, раздел 6);
-- `when someone sends …` без запятой (раздел 9).
+- `if <condition>` and `otherwise, if <condition>` without a comma;
+- `otherwise` with nothing after it;
+- `to …` without a comma (your own command, section 6);
+- `when someone opens …`, `when someone sends …` without a comma (section 9).
 
-Группу закрывают `that's all`, `that's it`, `done` или `end`. Группы своих команд и правил бота закрываются ещё и автоматически, когда начинается следующее определение `to …` или правило `when someone sends …`, а также в конце файла.
+`that's all`, `that's it`, `done` or `end` close a group. Groups of your own commands and of rules also close when the next `to …` definition or rule starts, and at the end of the file.
 
-Если после заголовка стоит двоеточие и текст на той же строке, тело — это одно предложение.
+When a header is followed by a colon and text on the same line, the body is that one sentence.
 
-### 5.3 Повторение и циклы
+### 5.3 Repeating and loops
 
 ```text
 say hi 3 times.
@@ -295,25 +297,25 @@ do the following 3 times. … that's all.
 
 for every guest in the guests, say "Welcome," and then the guest.
 for every letter in "кот", say letter.
-for every drink in the price, say drink.          ключи таблицы, в порядке добавления
+for every drink in the price, say drink.          the keys of a table, in the order they were added
 for every n from 1 to 10, say n squared.
-for every n from 10 to 1, say n.                  обратный счёт: обе границы записаны числами
-for every n from count down to 1, say n.          обратный счёт с вычисляемой границей
-for every j from i plus 1 to n, say j.            при i = n не выполнится ни разу
+for every n from 10 to 1, say n.                  counting down: both ends are written numbers
+for every n from count down to 1, say n.          counting down to an end that is worked out
+for every j from i plus 1 to n, say j.            when i is n, this runs no times
 
 as long as n is more than 1, halve n.
 do the following until n is 0. … that's all.
-keep doubling n until it is bigger than 100.      одно простое действие
+keep doubling n until it is bigger than 100.      one simple action
 ```
 
-- Количество повторений и границы счёта вычисляются один раз перед началом.
-- Счёт идёт вниз, только если обе границы записаны числами и первая больше (`from 10 to 1`) или если написано `down to`. В остальных случаях счёт идёт вверх, и цикл пустой, когда начало больше конца. Направление известно при компиляции.
-- `for every … in` проходит список так, как он выглядит в момент каждого шага: добавленные во время цикла элементы тоже будут пройдены. Таблица и текст проходятся по снимку, сделанному перед началом.
-- `stop the loop` (также `stop repeating`, `leave the loop`) выходит из ближайшего цикла.
-- `skip to the next one` (также `skip this one`, `go to the next one`) переходит к следующему шагу.
-- Вне цикла эти команды — ошибка компиляции.
+- The number of repetitions and the ends of a count are worked out once, before the start.
+- A count goes down only when both ends are written numbers and the first is bigger (`from 10 to 1`), or when `down to` is written. Otherwise it goes up, and the loop is empty when the start is bigger than the end. The direction is known when compiling.
+- `for every … in` goes through a list as it is at each step: items added during the loop are gone through too. A table and a text are gone through as a copy made before the start.
+- `stop the loop` (also `stop repeating`, `leave the loop`) leaves the nearest loop.
+- `skip to the next one` (also `skip this one`, `go to the next one`) goes on to the next step.
+- Outside a loop these are compile errors.
 
-### 5.4 Условия
+### 5.4 Conditions
 
 ```text
 if score is more than 50, say "well done".
@@ -331,50 +333,50 @@ that's all.
 say "yay" twice, but only if the user is happy.
 ```
 
-`otherwise` относится к ближайшему предыдущему `if` без `otherwise` в той же группе, в том числе к последнему звену цепочки `otherwise, if`. Условие в конце предложения (`if`, `when`, `only if`, `but only if`, `provided that`) относится ко всему предложению.
+`otherwise` belongs to the nearest `if` above it without an `otherwise` in the same group, including the last link of an `otherwise, if` chain. A condition at the end of a sentence (`if`, `when`, `only if`, `but only if`, `provided that`) applies to the whole sentence.
 
-### 5.5 Списки
+### 5.5 Lists
 
 ```text
-the guests are "Ana", "Bob" and "Dana".        список из перечисления
-set scores to a list of 5.                      список из одного элемента
+the guests are "Ana", "Bob" and "Dana".        a list from the values listed
+set scores to a list of 5.                      a list of one item
 set crossed to an empty list.
 add "Eve" to the guests.
-remove "Bob" from the guests.                   первое совпадение; если нет — ничего не происходит
+remove "Bob" from the guests.                   the first one that matches; nothing happens if there is none
 remove item 2 from the guests.
-sort the guests.                                по возрастанию; текст — по алфавиту кодов
+sort the guests.                                smallest first; text by letter codes
 reverse the guests.
-say item 1 of the guests.                       позиции с 1
+say item 1 of the guests.                       items are counted from 1
 say the first item of the guests.
 say the last item of the guests.
-say items 2 to 3 of the guests.                 выход за края обрезается
+say items 2 to 3 of the guests.                 going past the ends is cut off
 say the number of items in the guests.
 if the guests contain "Ana", say "here".
-say the sum of scores.                          также average, largest, smallest
+say the sum of scores.                          also average, largest, smallest
 ```
 
-- Позиция за пределами списка — ошибка выполнения: `There is no item 5: the list has 3 items.`
-- Списки передаются по ссылке: если положить список в другую переменную и изменить его там, изменится и исходный.
-- `the average of` всегда дробное. `largest`/`smallest`/`average` пустого списка — ошибка выполнения, `sum` пустого — 0.
-- Перечисление через `and` внутри условия читается как логическое «и». Если список нужен в условии или как значение функции, его берут в скобки: `the total of (1, 2 and 3)`.
+- An item outside the list is a runtime error: `There is no item 5: the list has 3 items.`
+- Lists are passed by reference: put a list in another name and change it there, and the first one changes too.
+- `the average of` is always a decimal number. `largest`, `smallest` and `average` of an empty list are runtime errors; the `sum` of an empty list is 0.
+- Values listed with `and` inside a condition are read as the logical "and". A list in a condition or as a function's value goes in brackets: `the total of (1, 2 and 3)`.
 
-Сортировка, отбор и преобразование:
+Sorting, choosing and changing:
 
 ```text
-sort scores from highest to lowest.             также in descending order; from lowest to highest — по возрастанию
-sort the books by year.                         по полю
-sort the words by the length of each.           по выражению; each — текущий элемент
+sort scores from highest to lowest.             also in descending order; from lowest to highest is the default
+sort the books by year.                         by a field
+sort the words by the length of each.           by a value; each is the item
 set recent to every book in the books where the year of book is more than 1960.
 set titles to the title of book for every book in the books.
 say n times 2 for every n in scores where n is more than 50.
-say the book in the books with the largest year.       также highest, biggest, most, smallest, lowest, least
+say the book in the books with the largest year.       also highest, biggest, most, smallest, lowest, least
 ```
 
-- Сортировка устойчивая: элементы с одинаковым ключом сохраняют порядок.
-- `every X in L where …` даёт новый список из подходящих элементов, `E for every X in L` — новый список из значений `E`. `where` можно добавить и ко второй форме.
-- `X in L with the largest K` даёт сам элемент, а не ключ. Из нескольких лучших берётся первый. Пустой список — ошибка выполнения.
+- Sorting is stable: items with the same key keep their order.
+- `every X in L where …` gives a new list of the items that fit; `E for every X in L` gives a new list of the values of `E`. `where` can be added to the second form too.
+- `X in L with the largest K` gives the item itself, not the key. Of several best ones, the first is taken. An empty list is a runtime error.
 
-### 5.5.1 Одновременно
+### 5.5.1 At the same time
 
 ```text
 set pages to the page at link for every link in links, at the same time.
@@ -382,13 +384,13 @@ set steps to the steps of s for every s in starts, at the same time.
 say every s in starts where the steps of s is more than 200, at the same time.
 ```
 
-- `… for every x in L [where C], at the same time` (также `in parallel`, `all at once`, `simultaneously`) работает так же, как `… for every x in L`, но каждый элемент считается в своём потоке. Результаты идут в порядке элементов.
-- Работа одновременно может только вычислять значения. Компилятор проверяет всё, что она вызывает: в ней нельзя печатать, отвечать, спрашивать, писать и удалять файлы, запускать команды, менять общие имена, а также списки, таблицы и вещи, которые существовали до её начала. Собственные имена внутри функций менять можно, читать файлы и делать HTTP-запросы тоже можно. Поэтому результат всегда тот же, что при счёте по одному.
-- Если в нескольких элементах случилась ошибка, программа сообщает ошибку элемента с самым маленьким номером. Её можно перехватить через `try`, как любую другую.
-- Группу команд (`for every … at the same time, say …`) одновременно выполнить нельзя: сначала посчитайте значения, потом напечатайте их.
-- `engc.py run` считает элементы по одному, собранная программа использует потоки. Вывод у них одинаковый.
+- `… for every x in L [where C], at the same time` (also `in parallel`, `all at once`, `simultaneously`) works like `… for every x in L`, but each item is worked out in its own thread. The results keep the order of the items.
+- Work done at the same time may only work out values. The compiler checks everything it calls: it may not print, reply, ask, write or delete files, run commands, or change shared names, or lists, tables and things that existed before it started. Names of its own inside functions can change, and it may read files and make HTTP requests. So the result is always the same as working item by item.
+- If several items fail, the program reports the error of the item with the smallest position. It can be caught with `try` like any other.
+- A group of commands (`for every … at the same time, say …`) can't be done at the same time: work out the values first, then print them.
+- `engc.py run` works the items one by one; the built program uses threads. They print the same.
 
-### 5.5.2 В фоне
+### 5.5.2 In the background
 
 ```text
 set job to the steps of n for every n in numbers, in the background.
@@ -397,62 +399,62 @@ say the result of job.
 wait for job.
 ```
 
-- `X, in the background` (также `as background work`) начинает считать `X` в отдельном потоке и сразу даёт значение «фоновая работа». Программа идёт дальше.
-- `the result of job` ждёт, пока работа закончится, и даёт её значение; повторный вызов даёт то же значение. `wait for job` только ждёт.
-- Всё, что работа берёт снаружи (имена, списки, таблицы, вещи, текст), копируется в момент начала. Если программа потом меняет эти значения, работа этого не видит.
-- Как и у работы одновременно (5.5.1), фоновая работа может только вычислять значения: в ней нельзя печатать, менять общие имена и так далее. Кроме того, функции, которые она вызывает, не могут читать общие имена: программа может менять их, пока работа идёт. Всё нужное передаётся в работу явно.
-- Ошибка в работе появляется там, где программа ждёт результат, с номером строки, где она случилась, и её можно перехватить через `try`. Если результат так и не понадобился, ошибка ничего не делает.
-- Интерпретатор `engc.py run` считает работу сразу, собранная программа — в потоке. Вывод у них одинаковый; различаться может только время, когда работа читает файлы или сеть.
-- `the result of x` читается так только если `result` не является своим именем, таблицей или началом своей функции.
+- `X, in the background` (also `as background work`) starts working out `X` in its own thread and at once gives a value of the type "background work". The program goes on.
+- `the result of job` waits until the work is done and gives its value; asking again gives the same value. `wait for job` only waits.
+- Everything the work takes from outside (names, lists, tables, things, text) is copied when it starts. If the program changes them afterwards, the work does not see it.
+- Like work at the same time (5.5.1), background work may only work out values: it can't print, change shared names and so on. Also, the functions it calls may not read shared names, since the program may change them while the work runs. Pass what it needs into it.
+- An error in the work comes out where the program waits for the result, with the line where it happened, and can be caught with `try`. If the result is never needed, the error does nothing.
+- The interpreter `engc.py run` does the work at once; the built program does it in a thread. They print the same; only the moment the work reads files or the network can differ.
+- `the result of x` is read this way only when `result` is not a name, table or the start of a function of your own.
 
-### 5.6 Таблицы
+### 5.6 Tables
 
 ```text
-the price of "coffee" is 900.                   таблица появляется с первой записью
+the price of "coffee" is 900.                   the table comes into being with its first entry
 set the price of "tea" to 600.
 say the price of "tea".
-if the price of "juice" is unknown, say "no juice".     также is known
+if the price of "juice" is unknown, say "no juice".     also is known
 remove the price of "tea".
 for every drink in the price, say drink and then the price of drink.
 say the number of items in the price.
-the scores of "Ana" are 95, 88 and 92.          значения могут быть списками
-add 1 to the count of "apples".                 отсутствующая запись начинается с нуля
+the scores of "Ana" are 95, 88 and 92.          values can be lists
+add 1 to the count of "apples".                 a missing entry starts at zero
 ```
 
-Чтение отсутствующей записи без `add`/`increase` — ошибка выполнения: `There is no price of "milk".` Записи хранятся в порядке добавления.
+Reading a missing entry without `add` or `increase` is a runtime error: `There is no price of "milk".` Entries are kept in the order they were added.
 
-### 5.7 Ввод
+### 5.7 Input
 
 ```text
 ask "What is your name?" and remember the answer as name.
 ask "How old are you?" and remember the answer as age.
 ```
 
-Вопрос печатается с пробелом в конце, ответ читается до конца строки. Тип ответа выводится из того, как переменная используется дальше: если `age` участвует в арифметике, это число, и на ответ, который числом не является, программа печатает `Please type a whole number.` и спрашивает снова. Если подсказок нет, ответ — текст. Конец ввода — ошибка выполнения. В ботах `ask` не работает.
+The question is printed with a space at the end, and the answer is read to the end of the line. The type of the answer comes from how the name is used: if `age` is used in arithmetic it is a number, and for an answer that is not a number the program prints `Please type a whole number.` and asks again. Without such hints the answer is text. The end of the input is a runtime error. `ask` does not work in rules that answer messages or visitors.
 
-### 5.8 Файлы
+### 5.8 Files
 
 ```text
 read the file "notes.txt" into notes.
 for every line in the lines of the file "notes.txt", say line.
-write "first line" to the file "out.txt".       перезаписать
-add "next line" to the file "out.txt".          дописать в конец
+write "first line" to the file "out.txt".       replaces the file
+add "next line" to the file "out.txt".          adds to the end
 if the file "out.txt" exists, say "found".
 delete the file "out.txt".
 ```
 
-- Пути считаются от папки, из которой запущена программа.
-- `write` и `add … to the file` дописывают перевод строки, если текст им не заканчивается. Части соединяются как при печати.
-- Нечитаемый файл — ошибка выполнения: `I can't read the file "x".` Удаление несуществующего файла ничего не делает.
+- Paths are counted from the folder the program was started in.
+- `write` and `add … to the file` add a line break if the text does not end with one. Parts are glued as when printing.
+- A file that can't be read is a runtime error: `I can't read the file "x".` Deleting a file that does not exist does nothing.
 
-### 5.9 Аргументы и выход
+### 5.9 Arguments and stopping
 
-- `the arguments` — список текстов, переданных программе: `plain run todo.eng add milk` или `./todo add milk`.
-- `stop the program` (также `quit`) завершает программу.
+- `the arguments` is the list of texts given to the program: `plain run todo.eng add milk` or `./todo add milk`.
+- `stop the program` (also `quit`) ends the program.
 
-## 6. Свои команды и функции
+## 6. Your own commands and functions
 
-### 6.1 Команда
+### 6.1 A command
 
 ```text
 to greet someone, say "Hi" and then someone and then "!".
@@ -465,11 +467,11 @@ that's all.
 visit "Almaty".
 ```
 
-Определение начинается с `to`. Значения, которые команда принимает (параметры), — это слова после `a`, `an` или `some`, а также `someone`, `somebody`, `something`. Остальные слова — неизменная часть фразы. Вызов — та же фраза с конкретными значениями на месте параметров.
+A definition starts with `to`. The values a command takes (its parameters) are the words after `a`, `an` or `some`, and `someone`, `somebody`, `something`. The other words are the fixed part of the phrase. A call is the same phrase with values in place of the parameters.
 
-### 6.2 Функция
+### 6.2 A function
 
-Определение `to find …` (также `to calculate`, `to compute`, `to get`, `to work out`) даёт функцию со значением. Её вызывают как существительное, без слова `find`:
+A definition `to find …` (also `to calculate`, `to compute`, `to get`, `to work out`) gives a function with a value. It is called like a noun, without the word `find`:
 
 ```text
 to find the area of a width and a height, give back the width times the height.
@@ -481,23 +483,23 @@ to find the factorial of a number
 that's all.
 
 to find a number doubled, give back the number times 2.
-say 21 doubled.                                 функция, которая начинается с параметра, пишется после значения
+say 21 doubled.                                 a function that starts with a parameter is written after the value
 ```
 
-- `give back X` (также `return X`) сразу возвращает значение.
-- `the result is X` задаёт значение, которое вернётся в конце, если раньше не было `give back`.
-- Функция, которая ничего не возвращает, — ошибка компиляции.
+- `give back X` (also `return X`) gives back the value at once.
+- `the result is X` sets the value given back at the end, if there was no `give back` before.
+- A function that gives back nothing is a compile error.
 
-### 6.3 Правила
+### 6.3 Rules
 
-- Команды и функции можно вызывать до определения и из самих себя (рекурсия).
-- Внутри определения видны его параметры, собственные переменные и общие переменные, заданные выше определения. Новое имя внутри определения — локальная переменная.
-- Типы параметров выводятся из тела и из вызовов. Если тело не требует от параметра конкретного типа, функция обобщённая: `to find the first of some things, give back item 1 of the things.` работает и со списком чисел, и со списком книг. Для каждого набора типов компилятор делает отдельную копию функции, как шаблоны в C++.
-- Параметр, названный именем вида (`to describe a book`), сразу получает этот вид.
-- Первое слово определения должно быть своим словом, а не словом языка: `to show …` нельзя, потому что `show` уже означает печать.
-- Если вызов подходит под две фразы сразу, это ошибка неоднозначности.
+- Commands and functions can be called before their definition and from themselves (recursion).
+- Inside a definition its parameters are visible, its own names, and the shared names set above the definition. A new name inside a definition is its own.
+- The types of parameters come from the body and the calls. If the body does not need a certain type, the function is generic: `to find the first of some things, give back item 1 of the things.` works with a list of numbers and with a list of books. For each set of types the compiler makes its own copy of the function, like templates in C++.
+- A parameter named like a kind (`to describe a book`) has that kind.
+- The first word of a definition must be your own word, not a word of the language: `to show …` is not allowed, because `show` already prints.
+- If a call fits two phrases, it is an ambiguity error.
 
-### 6.3.1 Свои прилагательные
+### 6.3.1 Your own adjectives
 
 ```text
 a number is even if it mod 2 is 0.
@@ -509,9 +511,9 @@ say every w in words where w is short.
 if rex is not old, say "young".
 ```
 
-`a X is ADJ if <условие>` (также `when`) определяет прилагательное. В условии значение называется словом X или `it`. Дальше `… is ADJ` и `… is not ADJ` работают в любом условии. Прилагательное для вида работает и для его подвидов; разные версии для разных видов выбираются по настоящему виду, как у команд.
+`a X is ADJ if <condition>` (also `when`) defines an adjective. In the condition the value is called by the word X or `it`. After that, `… is ADJ` and `… is not ADJ` work in any condition. An adjective for a kind works for its kinds too; versions for different kinds are chosen by the real kind, as with commands.
 
-### 6.4 Виды (свои типы данных)
+### 6.4 Kinds (your own types)
 
 ```text
 a book has a title, an author and a year.
@@ -519,26 +521,26 @@ a weather has a temperature (decimal), a windspeed (decimal) and a code (number)
 a report has a current weather (a weather) and some notes (a list of texts).
 
 set dune to a new book with title "Dune", author "Frank Herbert" and year 1965.
-say the title of dune.                          также dune's title
+say the title of dune.                          also dune's title
 set the year of dune to 1966.
 add 1 to the year of dune.
 say dune.                                       → book (title: Dune, author: Frank Herbert, year: 1966)
 ```
 
-- Описание вида начинается с `a`, `an`, `every` или `each`, затем имя вида и `has`. Поля перечисляются через запятые и `and`; `some` перед именем поля отбрасывается (`some notes` — поле `notes`).
-- Типы полей выводятся из использования, как у переменных. В скобках после поля тип можно указать явно: `number`, `decimal`, `text`, `yes/no`, имя вида, `a list of …`, `a table of …`. Поле, названное как вид (`a weather has … and a place`, если есть вид `place`), получает этот вид. Явный тип нужен, когда поле только читается, например из JSON.
-- `a new book` создаёт вещь, у которой все поля равны нулю своего типа. После `with` перечисляются начальные значения: `with title "Dune" and year 1965`.
-- `the title of dune` и `dune's title` — одно и то же. Если `X of Y` подходит и под поле, и под таблицу, это ошибка неоднозначности.
-- `is` для вещей сравнивает, тот же ли это объект. `nothing` — пустая ссылка: `if the next of node is nothing`. Чтение поля у `nothing` — ошибка выполнения `There is no node here: it is nothing.`
-- При печати вложенные вещи сокращаются после трёх уровней: `node (value: 1, next: node (...))`.
+- A kind is described with `a`, `an`, `every` or `each`, the kind's name and `has`. Fields are listed with commas and `and`; `some` before a field's name is dropped (`some notes` is the field `notes`).
+- The types of fields come from use, as for names. A type can be written in brackets after a field: `number`, `decimal`, `exact number`, `text`, `yes/no`, a kind's name, `a list of …`, `a table of …`. A field named like a kind (`a weather has … and a place`, when there is a kind `place`) has that kind. A written type is needed when a field is only read, for example from JSON.
+- `a new book` makes a thing whose fields are all the zero of their type. After `with` come the first values: `with title "Dune" and year 1965`.
+- `the title of dune` and `dune's title` are the same. If `X of Y` fits both a field and a table, it is an ambiguity error.
+- `is` for things compares whether they are the same thing. `nothing` is an empty reference: `if the next of node is nothing`. Reading a field of `nothing` is the runtime error `There is no node here: it is nothing.`
+- When printing, things inside things are shortened after three levels: `node (value: 1, next: node (...))`.
 
-### 6.4.1 Виды видов
+### 6.4.1 Kinds of kinds
 
 ```text
 an animal has a name and an age.
 a dog is a kind of animal that has a breed.
 a cat is a kind of animal.
-a cat has a mood.                               поля можно дописать отдельным предложением
+a cat has a mood.                               fields can be added in a sentence of their own
 
 to describe an animal, say the name of the animal and then "is an animal.".
 to describe a dog, say the name of the dog and then "is a" and then the breed of the dog.
@@ -548,14 +550,14 @@ for every pet in pets, describe pet.            → Rex is a beagle / Tom is an 
 if pet is a cat, say the mood of (pet as a cat).
 ```
 
-- `a X is a kind of Y` объявляет вид X, у которого есть все поля Y, а потом свои: `… that has A and B` (также `with`, `and has`) или отдельное предложение `a X has …`. Порядок объявлений не важен. `a shape is a kind of thing` объявляет вид без родителя и без полей.
-- Вещь вида X можно положить туда, где ждут Y: в переменную, список, поле, значение команды. Если в одно место попадают вещи разных видов, его тип — ближайший общий вид (`dog` и `cat` → `animal`). Если общего вида нет, это ошибка компиляции.
-- Поле своего вида нельзя назвать как поле родителя.
-- `X is a dog` / `X is not a dog` проверяет, что вещь — собака или вид собаки. `nothing` не является никаким видом.
-- `X as a dog` даёт ту же вещь как собаку, чтобы прочитать её поля. Если это не собака, программа останавливается с ошибкой `"pet" is a cat, not a dog.` Для текста `as a dog` по-прежнему читает JSON.
-- Печать и JSON показывают настоящий вид вещи: собака в переменной-животном печатается как `dog (…)`.
+- `a X is a kind of Y` declares the kind X, which has all the fields of Y and then its own: `… that has A and B` (also `with`, `and has`) or a sentence `a X has …`. The order of declarations does not matter. `a shape is a kind of thing` declares a kind with no parent and no fields.
+- A thing of kind X can go where a Y is expected: into a name, a list, a field, a command's value. If things of different kinds go into one place, its type is their nearest common kind (`dog` and `cat` → `animal`). If there is none, it is a compile error.
+- A kind's field can't be named like a field of its parent.
+- `X is a dog` / `X is not a dog` checks that a thing is a dog or a kind of dog. `nothing` is no kind.
+- `X as a dog` gives the same thing as a dog, to read its fields. If it is not a dog, the program stops with the error `"pet" is a cat, not a dog.` For text, `as a dog` still reads JSON.
+- Printing and JSON show the real kind of a thing: a dog in an animal name prints as `dog (…)`.
 
-**Версии для разных видов.** Определения с одинаковыми словами, которые отличаются только видом значения (`to describe an animal`, `to describe a dog`), — версии одной команды или функции. При вызове выполняется версия для самого близкого вида, которым вещь является на самом деле. Так вид без собственных полей работает как интерфейс:
+**Versions for different kinds.** Definitions with the same words that differ only in the kind of the value (`to describe an animal`, `to describe a dog`) are versions of one command or function. A call runs the version for the nearest kind the thing really is. So a kind with no fields of its own works as an interface:
 
 ```text
 a shape is a kind of thing.
@@ -566,11 +568,11 @@ to find the area of a square, give back the side of the square squared.
 say the area of s for every s in shapes.
 ```
 
-Если версии для вида нет, это ошибка выполнения `"find the area of a shape" has no version for the kind blob.` Версии функции должны давать значение одного типа.
+If there is no version for a kind, it is the runtime error `"find the area of a shape" has no version for the kind blob.` The versions of a function must give values of one type.
 
-### 6.5 Функции как значения
+### 6.5 Functions as values
 
-Функцию можно создать прямо в выражении, положить в переменную, список, таблицу или поле, передать в другую функцию и вернуть из неё.
+A function can be made right in an expression, kept in a name, a list, a table or a field, passed to another function and given back from one.
 
 ```text
 set doubler to a function that turns x into x times 2.
@@ -587,33 +589,33 @@ to find the multiplier by a factor, give back a function that turns x into x tim
 set triple to the multiplier by 3.
 ```
 
-- `a function that turns X into …` и `a function that takes X and Y and gives back …` создают функцию. Значения, которые она принимает, — отдельные слова через запятые и `and`.
-- Тело — это всё до конца предложения или до закрывающей скобки, если функция стоит в скобках. Поэтому функцию, которую сразу вызывают или перечисляют с другими значениями, берут в скобки: `(a function that turns x into x plus 1) applied to 3`.
-- `F applied to A`, `F applied to A and B` (также `called with`) вызывает функцию. Последнее значение читается коротко, как после `of`: `f applied to x plus 1` означает `(f applied to x) plus 1`.
-- Имена снаружи, которые использует тело, копируются в момент создания функции. Если потом присвоить имени новое значение, функция его не увидит. Списки, таблицы и вещи копируются по ссылке, как везде.
-- Тело — одно значение, без команд. Функция ничего не меняет сама, она только вычисляет результат.
-- Типы значений и результата выводятся из использования. Одна функция-значение работает с одним набором типов; для разных типов создайте две функции или обобщённую функцию `to find …`.
-- `say f` печатает `function`. `is` сравнивает, та же ли это функция. В JSON функция записывается как `null`.
-- Вызов функции, которой не присвоено значение (например, пустое поле вещи), — ошибка выполнения `"the check of e" holds no function yet.`
+- `a function that turns X into …` and `a function that takes X and Y and gives back …` make a function. The values it takes are single words separated by commas and `and`.
+- The body is everything to the end of the sentence, or to the closing bracket if the function is in brackets. So a function that is called at once or listed with other values goes in brackets: `(a function that turns x into x plus 1) applied to 3`.
+- `F applied to A`, `F applied to A and B` (also `called with`) calls a function. The last value is read short, as after `of`: `f applied to x plus 1` means `(f applied to x) plus 1`.
+- Names from outside that the body uses are copied when the function is made. If such a name is set again later, the function does not see it. Lists, tables and things are copied by reference, as everywhere.
+- The body is one value, without commands. A function value changes nothing; it only works out its result.
+- The types of the values and the result come from use. One function value works with one set of types; for different types make two functions, or a generic function with `to find …`.
+- `say f` prints `function`. `is` compares whether it is the same function. In JSON a function is written as `null`.
+- Calling a function that has not been given a value (for example an empty field of a thing) is the runtime error `"the check of e" holds no function yet.`
 
-## 7. Модули
+## 7. Modules
 
 ```text
 use "shapes.eng".
 ```
 
-Подключает определения и предложения другого файла. Путь считается от папки текущего файла. Каждый файл подключается один раз, циклы подключений безопасны. В сообщениях об ошибках указывается файл, где ошибка.
+Brings in the definitions and sentences of another file. The path is counted from the folder of the current file. Each file is brought in once; loops of `use` are safe. Error messages name the file where the error is.
 
-### 7.1 Пакеты
+### 7.1 Packages by address
 
 ```text
 use "https://example.com/lib/geometry.eng".
 ```
 
-- Файл можно подключить по адресу `https://…` (для проверки на своей машине также `http://127.0.0.1…` и `http://localhost…`). Адрес должен вести к файлу `.eng`, без `?`, `#`, `..` и пустых частей пути.
-- Компилятор никогда не ходит в сеть. `plain get program.eng` (или `engc.py get`) скачивает все файлы, которые программа подключает по адресу, и всё, что подключают они (относительный `use` внутри скачанного файла считается от его адреса), в папку `plain-packages/<хост>/<путь>` рядом с программой и записывает SHA-256 каждого файла в `plain.lock`.
-- При сборке каждый скачанный файл сверяется с `plain.lock`. Если файла нет: `The package "…" is not downloaded yet. Run: plain get program.eng`. Если файл изменился: `The package "…" is not the one recorded in plain.lock.` Поэтому программа с `plain.lock` собирается одинаково на любой машине.
-- `plain.lock` нужно хранить вместе с программой; `plain-packages/` можно хранить или скачивать заново.
+- A file can be brought in by its address `https://…` (for trying things on your own computer also `http://127.0.0.1…` and `http://localhost…`). The address must lead to a `.eng` file, without `?`, `#`, `..` or empty parts of the path.
+- The compiler never goes to the network. `plain get program.eng` (or `engc.py get`) downloads every file the program brings in by address, and what those bring in (a relative `use` inside a downloaded file is counted from its address), into the folder `plain-packages/<host>/<path>` next to the program, and writes the SHA-256 of each file into `plain.lock`.
+- When building, each downloaded file is checked against `plain.lock`. If a file is missing: `The package "…" is not downloaded yet. Run: plain get program.eng`. If a file has changed: `The package "…" is not the one recorded in plain.lock.` So a program with its `plain.lock` builds the same on any computer.
+- Keep `plain.lock` with the program; `plain-packages/` can be kept or downloaded again.
 
 ### 7.2 The registry: packages by name and version
 
@@ -627,66 +629,67 @@ use the package "colours".
 - `plain search WORD` lists the packages whose name or description has the word, with their newest version.
 - Publishing is a change to the index: put the file online (for example in a Git repository, at an address with the version in it) and run `plain publish geometry.eng --name geometry --version 1.2.0 --url https://…/geometry.eng`, which prints the entry with its SHA-256 to add to the index.
 
-## 8. Сравнения
+## 8. Comparisons
 
-| Смысл | Формы |
+| Meaning | Forms |
 |---|---|
-| равно | `is`, `equals`, `is equal to`, `=` |
-| не равно | `is not`, `isn't`, `does not equal`, `is different from`, `!=` |
-| больше | `is more than`, `is greater than`, `is bigger than`, `is larger than`, `is higher than`, `is above`, `is over`, `exceeds`, `>` |
-| меньше | `is less than`, `is smaller than`, `is fewer than`, `is lower than`, `is below`, `is under`, `<` |
-| не меньше | `is at least`, `is not less than`, `>=` |
-| не больше | `is at most`, `is not more than`, `<=` |
-| содержит | `contains`, `contain`, `includes` (текст, список, таблица по ключу) |
-| начинается с | `starts with`, `begins with` |
+| equal | `is`, `equals`, `is equal to`, `=` |
+| not equal | `is not`, `isn't`, `does not equal`, `is different from`, `!=` |
+| more | `is more than`, `is greater than`, `is bigger than`, `is larger than`, `is higher than`, `is above`, `is over`, `exceeds`, `>` |
+| less | `is less than`, `is smaller than`, `is fewer than`, `is lower than`, `is below`, `is under`, `<` |
+| at least | `is at least`, `is not less than`, `>=` |
+| at most | `is at most`, `is not more than`, `<=` |
+| contains | `contains`, `contain`, `includes` (text, a list, a table by key) |
+| starts with | `starts with`, `begins with` |
+| password | `matches the password hash` (section 9.7.1) |
 
-- Целые и дробные можно сравнивать между собой. Тексты сравниваются по кодам букв.
-- `is` для текста точен и учитывает регистр. `contains` и `starts with` для текста регистр не учитывают.
-- Условия объединяются через `and`, `or`, `not`. `and` сильнее `or`. Части условия вычисляются слева направо и только пока результат не ясен: в `if the price of x is known and the price of x is more than 5` вторая часть не вычисляется, если записи нет.
-- Переменная да/нет — условие сама по себе: `if ready, …`.
+- Whole, decimal and exact numbers can be compared with each other, except decimal with exact. Texts are compared by letter codes.
+- `is` for text is exact and minds the case. `contains` and `starts with` for text don't mind the case.
+- Conditions are joined with `and`, `or`, `not`; `and` binds tighter than `or`. The parts are worked out left to right and only until the result is clear: in `if the price of x is known and the price of x is more than 5` the second part is not worked out when there is no entry.
+- A yes/no name is a condition by itself: `if ready, …`.
 
-## 9. Telegram-боты
+## 9. Answering messages (Telegram)
 
-Программа становится ботом, если в ней есть хотя бы одно правило `when someone sends …`.
+A program answers Telegram messages when it has at least one rule `when someone sends …`.
 
-### 9.1 Порядок выполнения
+### 9.1 Order of work
 
-1. Предложения вне правил выполняются один раз при запуске, сверху вниз.
-2. Если есть `remember everything in "file.json"`, память загружается из файла.
-3. Бот получает сообщения через long polling.
-4. Для каждого текстового сообщения правила проверяются сверху вниз; выполняется первое подходящее.
-5. После каждого сообщения память сохраняется в файл, если сохранение включено.
+1. Sentences outside rules run once at the start, from top to bottom.
+2. If there is `remember everything in "file.json"`, the memory is loaded from the file.
+3. Messages are received by long polling.
+4. For each text message the rules are checked from the top; the first one that fits runs.
+5. After each message the memory is saved to the file, if saving is on.
 
-Сообщения без текста (фото, стикеры, голосовые) пропускаются.
+Messages without text (photos, stickers, voice) are skipped.
 
-### 9.2 Правила
+### 9.2 Rules
 
-| Запись | Срабатывает, когда сообщение… |
+| Written | Fits when the message… |
 |---|---|
-| `when someone sends "/start"` | совпадает с текстом без учёта регистра и пробелов по краям |
-| `when someone sends "hi", "hello" or "hey"` | совпадает с любым из вариантов |
-| `when someone sends a number` | целиком является целым числом |
-| `when someone sends a message that contains "price"` | содержит текст без учёта регистра |
-| `when someone sends a message that starts with "/buy"` | начинается с текста |
-| `when someone sends anything` | любое (также `anything else`, `something`, `a message`) |
+| `when someone sends "/start"` | is the text, not minding case or spaces at the ends |
+| `when someone sends "hi", "hello" or "hey"` | is any of them |
+| `when someone sends a number` | is a whole number |
+| `when someone sends a message that contains "price"` | contains the text, not minding case |
+| `when someone sends a message that starts with "/buy"` | starts with the text |
+| `when someone sends anything` | any message (also `anything else`, `something`, `a message`) |
 
-Начало правила может звучать и как `when somebody sends`, `when anyone sends`, `when someone writes`, `when someone types`, `when someone says`, `when someone presses`, `when user sends`, `when they send`.
+The start of a rule may also be `when somebody sends`, `when anyone sends`, `when someone writes`, `when someone types`, `when someone says`, `when someone presses`, `when user sends`, `when they send`.
 
-### 9.3 Сообщение и отправитель
+### 9.3 The message and the sender
 
-| Выражение | Тип | Значение |
+| Written | Type | Value |
 |---|---|---|
-| `the message`, `their message`, `what they sent` | текст | текст сообщения |
-| `their name`, `their first name` | текст | имя отправителя из профиля Telegram |
-| `the number they sent` | целое | сообщение как число, или 0 |
+| `the message`, `their message`, `what they sent` | text | the text of the message |
+| `their name`, `their first name` | text | the sender's name from their profile |
+| `the number they sent` | whole number | the message as a number, or 0 |
 
-### 9.4 Память
+### 9.4 Memory
 
-- Переменные с `their` (`their score`, `their tasks`) хранятся отдельно для каждого чата. Они существуют с начала программы и у нового пользователя равны нулю своего типа.
-- Переменные без `their` общие для всех пользователей.
-- `remember everything in "bot-memory.json".` сохраняет общие переменные и все `their …` в JSON-файл после каждого сообщения и загружает их при запуске. Без этой строки память живёт, пока работает процесс. Формат файла одинаков у `engc.py run` и у собранного бинарника.
+- Names with `their` (`their score`, `their tasks`) are kept for each chat separately. They exist from the start of the program and are the zero of their type for a new person.
+- Names without `their` are shared by everyone.
+- `remember everything in "bot-memory.json".` saves the shared names and all `their …` to a JSON file after each message and loads them at the start. Without it, memory lasts while the program runs. The file is the same for `engc.py run` and for a built program.
 
-### 9.5 Ответ
+### 9.5 Replying
 
 ```text
 reply "Thanks!".
@@ -694,21 +697,21 @@ reply "Hi" and then their name and then "!".
 reply "Pick one" with buttons "Yes", "No" and "Maybe".
 ```
 
-Глаголы: `reply`, `answer`, `respond`, `reply with`, `answer with`, `respond with`, `send back`. Кнопки показываются клавиатурой под полем ввода, по три в ряд; нажатие приходит как обычное сообщение с текстом кнопки.
+Verbs: `reply`, `answer`, `respond`, `reply with`, `answer with`, `respond with`, `send back`. Buttons are shown as a keyboard under the input field, three in a row; pressing one comes as an ordinary message with the button's text.
 
-`reply`, `the message`, `their name`, `the number they sent` и переменные `their …` разрешены только внутри правил и внутри своих команд, которые вызываются из правил. Компилятор проверяет это по всем цепочкам вызовов.
+`reply`, `the message`, `their name`, `the number they sent` and `their …` names are allowed only inside rules and inside your own commands called from rules. The compiler checks this along every chain of calls.
 
-### 9.6 Переменные окружения
+### 9.6 Environment variables
 
-| Переменная | Назначение |
+| Variable | What for |
 |---|---|
-| `TELEGRAM_BOT_TOKEN` | токен бота от @BotFather, обязательна |
-| `TELEGRAM_API_URL` | адрес Bot API, по умолчанию `https://api.telegram.org` |
-| `PLAIN_BOT_EXIT_WHEN_IDLE` | бот завершается, когда новых сообщений нет; для тестов |
+| `TELEGRAM_BOT_TOKEN` | the token from @BotFather; required |
+| `TELEGRAM_API_URL` | the Bot API address, by default `https://api.telegram.org` |
+| `PLAIN_BOT_EXIT_WHEN_IDLE` | stop when there are no new messages; for tests |
 
-## 9.7 Сайты
+## 9.7 Sites
 
-Программа становится сайтом, если в ней есть правила `when someone opens "/путь"` (GET) или `when someone posts to "/путь"` (POST). Пример целиком — `examples/web/notes.eng`.
+A program is a site when it has rules `when someone opens "/path"` (GET) or `when someone posts to "/path"` (POST). A whole example is `examples/web/notes.eng`.
 
 ```text
 when someone opens "/"
@@ -726,15 +729,26 @@ when someone opens "/notes/{id}"
 that's all.
 ```
 
-- Правила проверяются сверху вниз, срабатывает первое, у которого совпали метод и путь. Часть пути в фигурных скобках (`{id}`) совпадает с любым словом и доступна как поле формы. Если ни одно правило не подошло, ответ — 404 `Not found`.
-- `reply …` добавляет текст в ответ; несколько `reply` идут через перевод строки. Тип ответа выбирается по первому знаку: `<` — HTML, `{` или `[` — JSON, иначе обычный текст.
-- `go to "/путь"` (также `redirect to`) отвечает перенаправлением 303.
-- `the form field "name"` — значение из строки запроса, из отправленной формы или из части пути; пустой текст, если такого нет. `the request path` — путь запроса.
-- `their …` — память для каждого посетителя: при первом заходе он получает cookie `plain_id`. `remember everything in "site.json"` сохраняет память на диск, как у ботов.
-- Ошибка выполнения в правиле не останавливает сайт: посетитель получает 500 `Something went wrong: …`, сообщение с номером строки пишется в stderr.
-- `x as html` (также `escaped for html`) заменяет `& < > " '` на HTML-сущности. `text filled with values` подставляет вместо `{{name}}` значение `name` из таблицы, уже экранированное для HTML; неизвестные имена остаются как есть.
+- Rules are checked from the top; the first whose method and path fit runs. A part of the path in braces (`{id}`) fits any word and is a form field. If no rule fits, the answer is 404 `Not found`.
+- `reply …` adds text to the answer; several `reply` are joined with line breaks. The type of the answer comes from its first character: `<` is HTML, `{` or `[` is JSON, anything else plain text.
+- `go to "/path"` (also `redirect to`) answers with a 303 redirect.
+- `the form field "name"` is the value from the query string, the form that was sent or the path; empty text if there is none. `the request path` is the path of the request.
+- `their …` is memory of each visitor: on the first visit they get the cookie `plain_id`. `remember everything in "site.json"` saves the memory to disk, as above.
+- A runtime error in a rule does not stop the site: the visitor gets 500 `Something went wrong: …`, and the message with its line goes to stderr.
+- `x as html` (also `escaped for html`) replaces `& < > " '` with HTML entities. `text filled with values` puts the value of `name` from a table, already escaped for HTML, in place of `{{name}}`; unknown names stay as they are.
 - Many requests are received and answered at the same time, each in its own thread, so a slow or stalled visitor holds up no one (a visitor gets 15 seconds to send a request). The rules run one after another on requests that have fully arrived, so a rule never sees another rule's half-done changes. Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
-- Порт берётся из переменной окружения `PORT`, по умолчанию 8080. Нельзя совмещать в одной программе правила сайта и бота.
+- The port comes from the environment variable `PORT`, by default 8080. A program can't have both site rules and message rules.
+
+### 9.7.1 Accounts and passwords
+
+```text
+run the query "insert into people (name, hash) values (?, ?)" on db with name and password hashed as a password.
+if the form field "password" matches the password hash stored hash, set their user to name.
+```
+
+- `x hashed as a password` gives text like `pbkdf2-sha256$600000$<salt>$<key>`: PBKDF2-HMAC-SHA256 with 600,000 rounds and a random 16-byte salt from the system's secure source. Keep only this text, never the password.
+- `p matches the password hash h` (also `matches the hash`) is a yes/no condition. The comparison takes the same time whatever the difference is. Text that is not such a hash matches nothing. A hash made by a native program is checked by the interpreter and the other way round.
+- Visitor ids in the `plain_id` cookie come from the system's secure random source (62 bits), and the cookie is `HttpOnly` and `SameSite=Lax`. A signed-in visitor is simply `their user` (any name of your own) set after the password matched; `examples/web/accounts.eng` shows sign up, sign in and sign out.
 
 ### 9.7.2 Pages built from sentences
 
@@ -761,18 +775,7 @@ reply a page titled "To do" with a heading saying "To do"
 - A site serves `/manifest.webmanifest` and `/icon.svg` itself (unless a rule answers them), so on a phone "Add to Home Screen" opens it like an app, named after the program's file. Native mobile apps are not made.
 - `examples/web/todo.eng` is a to-do app built this way.
 
-### 9.7.1 Accounts and passwords
-
-```text
-run the query "insert into people (name, hash) values (?, ?)" on db with name and password hashed as a password.
-if the form field "password" matches the password hash stored hash, set their user to name.
-```
-
-- `x hashed as a password` gives text like `pbkdf2-sha256$600000$<salt>$<key>`: PBKDF2-HMAC-SHA256 with 600,000 rounds and a random 16-byte salt from the system's secure source. Keep only this text, never the password.
-- `p matches the password hash h` (also `matches the hash`) is a yes/no condition. The comparison takes the same time whatever the difference is. Text that is not such a hash matches nothing. A hash made by a native program is checked by the interpreter and the other way round.
-- Visitor ids in the `plain_id` cookie come from the system's secure random source (62 bits), and the cookie is `HttpOnly` and `SameSite=Lax`. A signed-in visitor is simply `their user` (any name of your own) set after the password matched; `examples/web/accounts.eng` shows sign up, sign in and sign out.
-
-### 9.8 База данных
+### 9.8 Databases
 
 ```text
 run the query "create table if not exists notes (id integer primary key, text text)" on "notes.db".
@@ -781,12 +784,12 @@ run the query "select id, text from notes where id = ?" on "notes.db" with id an
 set found to rows as a list of notes.
 ```
 
-- Работает с SQLite; файл базы создаётся при первом запросе.
-- Значения подставляются только вместо `?` через `with a, b and c`, никогда склейкой текста, поэтому SQL-инъекция невозможна. Значения могут быть числами, текстом, да/нет и деньгами (деньги записываются как дробное число).
-- Ответ — текст JSON: список строк, каждая строка — объект `{"столбец": значение}`. Его читают прямо в свои виды: `rows as a list of notes`.
-- Ошибка базы — ошибка выполнения вида `database`: `The database said: no such table: x.`
+- This works with SQLite; the database file is made by the first query.
+- Values go only in place of `?`, with `with a, b and c`, never by gluing text, so SQL injection is not possible. Values can be numbers, text, yes/no and money (money is written as a decimal number).
+- The answer is JSON text: a list of rows, each row an object `{"column": value}`. It reads straight into your kinds: `rows as a list of notes`.
+- A database error is a runtime error of kind `database`: `The database said: no such table: x.`
 
-### 9.9 Функции из C и Python
+### 9.9 Functions from C and Python
 
 ```text
 set cube root to the C function "cbrt" from "m" taking a decimal and giving back a decimal.
@@ -795,20 +798,20 @@ set median to the Python function "statistics.median" taking a list of decimals 
 say median applied to (3.0, 1.0 and 7.0).
 ```
 
-- `the C function "имя" [from "библиотека"] taking ТИПЫ and giving back ТИП` даёт значение-функцию (6.5), её вызывают через `applied to`. Библиотека пишется без `lib` и расширения: `"m"` линкуется как `-lm`; без `from` функция берётся из стандартной библиотеки C.
-- Функция C принимает и возвращает только числа (`long long`), дроби (`double`), текст (`const char *`) и да/нет (`int`). Возвращённый текст копируется; `NULL` становится пустым текстом.
-- `the Python function "модуль.имя" taking ТИПЫ and giving back ТИП` вызывает функцию Python в отдельном процессе (`python3` или программа из `PLAIN_PYTHON`). Значения передаются как JSON, поэтому годятся любые типы: списки, таблицы, свои виды, деньги. Имя ищется от самого длинного модуля: `os.path.join`, `str.upper`, `len`.
-- Ошибка Python — ошибка выполнения вида `python`: `The Python function "math.sqrt" failed: ValueError: math domain error`.
-- Ответ проверяется по объявленному типу: `The Python function "math.floor" gave back 2, which is not text.` — тоже ошибка вида `python`. У вида могут не хватать полей (они станут нулевыми), но лишний или чужой тип не проходит.
-- Что функция печатает через `print`, уходит в stderr и не мешает ответу.
-- Если функции C нет, интерпретатор сообщает об ошибке вида `library` при вызове, а `build` не собирает программу.
-- Интерпретатор вызывает C через `ctypes`, бинарник вызывает его напрямую.
+- `the C function "name" [from "library"] taking TYPES and giving back TYPE` gives a function value (6.5), called with `applied to`. The library is written without `lib` and the extension: `"m"` is linked as `-lm`; without `from` the function comes from the C standard library.
+- A C function takes and gives back only whole numbers (`long long`), decimals (`double`), text (`const char *`) and yes/no (`int`). Text it gives back is copied; `NULL` becomes empty text.
+- `the Python function "module.name" taking TYPES and giving back TYPE` calls a Python function in a process of its own (`python3`, or the program in `PLAIN_PYTHON`). Values go as JSON, so any type works: lists, tables, your kinds, money. The name is looked up from the longest module: `os.path.join`, `str.upper`, `len`.
+- A Python error is a runtime error of kind `python`: `The Python function "math.sqrt" failed: ValueError: math domain error`.
+- The answer is checked against the declared type: `The Python function "math.floor" gave back 2, which is not text.` is also of kind `python`. A thing may lack fields (they become zero), but a wrong type does not pass.
+- What the function prints with `print` goes to stderr and does not get in the way of the answer.
+- If the C function does not exist, the interpreter reports an error of kind `library` when calling it, and `build` does not build the program.
+- The interpreter calls C through `ctypes`; a built program calls it directly.
 
-## 10. Ошибки
+## 10. Errors
 
-Программа с ошибкой компиляции не запускается. Ошибка выполнения останавливает программу с кодом 1, если её не перехватили. Сообщения пишутся по-английски, с файлом и номером строки, и совпадают у `engc.py run`, у бинарника `engc.py build` и у бинарника `plain`.
+A program with a compile error does not run. A runtime error stops the program with exit code 1 unless it is caught. Messages are in English, with the file and the line, and are the same for `engc.py run`, for a program built by `engc.py build` and for one built by `plain`.
 
-### 10.1 Перехват ошибок
+### 10.1 Catching errors
 
 ```text
 try the following.
@@ -821,32 +824,32 @@ try to read the file "x.txt" into notes, and if that fails, set notes to "".
 fail with "Age must be positive".
 ```
 
-- `try the following` открывает группу. Её закрывает `if something goes wrong` (также `if anything goes wrong`, `if it fails`, `on error`), за которым идут действия при ошибке и `that's all`.
-- `try to <действие>` перехватывает ошибку одного действия; `, and if that fails, <действие>` добавляет обработчик в том же предложении. Без обработчика ошибка просто пропускается.
-- `the error` (также `what went wrong`) — текст последней перехваченной ошибки.
-- `fail with "…"` останавливает программу своей ошибкой. Внутри `try` её можно перехватить, как любую другую. `fail with "Card declined" as "payment"` задаёт ей вид.
-- `the error kind` (также `the kind of error`) — вид последней перехваченной ошибки: `math` (деление на ноль, корень и логарифм), `list`, `table`, `text`, `number` (текст не число), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` не подошло), `function`, `money`, вид, заданный в `fail with … as …`, или `failure` для остальных.
-- Перехватываются все ошибки выполнения: выход за список, нет файла, деление на ноль, ошибки сети и JSON, `fail with`.
-- `stop the loop` и `give back` внутри `try` работают как обычно.
+- `try the following` opens a group. `if something goes wrong` (also `if anything goes wrong`, `if it fails`, `on error`) closes it; what to do on an error follows, and `that's all`.
+- `try to <action>` catches the error of one action; `, and if that fails, <action>` adds what to do in the same sentence. Without it the error is simply skipped.
+- `the error` (also `what went wrong`) is the text of the last caught error.
+- `fail with "…"` stops the program with your own error. Inside `try` it is caught like any other. `fail with "Card declined" as "payment"` gives it a kind.
+- `the error kind` (also `the kind of error`) is the kind of the last caught error: `math` (division by zero, roots, logarithms, exact numbers too large), `list`, `table`, `text`, `number` (text that is not a number), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` did not fit), `function`, `money`, `python`, `database`, `library`, a kind given in `fail with … as …`, or `failure` for the rest.
+- Every runtime error is caught: an item outside a list, a missing file, division by zero, network and JSON errors, `fail with`.
+- `stop the loop` and `give back` inside `try` work as usual.
 
-### 10.2 Сообщения
+### 10.2 Messages
 
-| Ситуация | Пример сообщения |
+| Situation | Example message |
 |---|---|
-| неизвестное слово | `I don't know the word "prnit". Did you mean "print"?` |
-| два прочтения | `This sentence can mean 2 different things: …` |
-| конфликт типов | `"age" holds a whole number, so it can't become text.` |
-| выход за список | `There is no item 5: the list has 3 items.` |
-| нет записи | `There is no price of "milk".` |
-| деление на ноль | `Division by zero.` |
-| не число | `"abc" is not a whole number.` |
-| нет файла | `I can't read the file "notes.txt".` |
+| an unknown word | `I don't know the word "prnit". Did you mean "print"?` |
+| two readings | `This sentence can mean 2 different things: …` |
+| a type conflict | `"age" holds a whole number, so it can't become text.` |
+| outside a list | `There is no item 5: the list has 3 items.` |
+| no entry | `There is no price of "milk".` |
+| division by zero | `Division by zero.` |
+| not a number | `"abc" is not a whole number.` |
+| no file | `I can't read the file "notes.txt".` |
 
-Компилятор никогда не выбирает одно из нескольких прочтений сам.
+The compiler never chooses one of several readings by itself.
 
-## 11. Стандартная библиотека
+## 11. The standard library
 
-### 11.1 Сеть
+### 11.1 The network
 
 ```text
 fetch "https://api.example.com/items" into page.
@@ -854,9 +857,9 @@ send order to "https://example.com/orders" and remember the reply as answer.
 send "plain text" to "https://example.com/notes".
 ```
 
-- `fetch URL into name` делает GET-запрос и кладёт тело ответа в текст. Ответ с кодом 400 и выше — ошибка выполнения `The request to URL failed with status 404.`, недоступный адрес — `I couldn't reach URL.`
-- `send X to URL` делает POST. Вещь, список или таблица отправляются как JSON (`Content-Type: application/json`); текст отправляется как есть, а если он похож на JSON, то тоже с типом JSON.
-- Ошибки сети перехватываются через `try`.
+- `fetch URL into name` makes a GET request and puts the body of the answer into text. An answer with status 400 or above is the runtime error `The request to URL failed with status 404.`; an address that can't be reached is `I couldn't reach URL.`
+- `send X to URL` makes a POST request. A thing, list or table is sent as JSON (`Content-Type: application/json`); text is sent as it is, and as JSON when it looks like JSON.
+- Network errors are caught with `try`.
 
 ### 11.2 JSON
 
@@ -867,43 +870,45 @@ set books to page as a list of books.
 set counts to page as a table of numbers.
 ```
 
-- `X as json` превращает любое значение в текст JSON. Поля вида пишутся с подчёркиванием вместо пробела: поле `first name` становится ключом `first_name`.
-- `text as <тип>` читает JSON прямо в тип: `a book`, `a list of books`, `a table of numbers`, `a number`, `a decimal`, `text`, `a list of texts`. При чтении ключ поля подходит и с подчёркиванием, и с пробелом.
-- Отсутствующий ключ или значение другого типа дают ноль своего типа, а не ошибку. Текст, который не является JSON, — ошибка выполнения `The text is not valid JSON.`
+- `X as json` turns any value into JSON text. Fields of kinds are written with an underscore instead of a space: the field `first name` becomes the key `first_name`.
+- `text as <type>` reads JSON straight into a type: `a book`, `a list of books`, `a table of numbers`, `a number`, `a decimal`, `text`, `a list of texts`. When reading, a field's key fits with an underscore or with a space.
+- A missing key or a value of another type gives the zero of its type, not an error. Text that is not JSON is the runtime error `The text is not valid JSON.`
 
-### 11.3 Время
+### 11.3 Time
 
-| Запись | Результат |
+| Written | Result |
 |---|---|
-| `the current time` | вещь вида `moment` с полями `year`, `month`, `day`, `hour`, `minute`, `second` (целые) и `weekday` (текст, `Monday`) |
-| `the current timestamp` | целое, секунды с 1970 года |
-| `the current time in milliseconds` | целое |
-| `wait 2 seconds`, `wait 300 milliseconds` | пауза; можно дробное число |
+| `the current time` | a thing of kind `moment` with the fields `year`, `month`, `day`, `hour`, `minute`, `second` (whole numbers) and `weekday` (text, `Monday`) |
+| `the current timestamp` | a whole number, seconds since 1970 |
+| `the current time in milliseconds` | a whole number |
+| `wait 2 seconds`, `wait 300 milliseconds` | a pause; the number can be a decimal |
 
-### 11.4 Система
+### 11.4 The system
 
-| Запись | Результат |
+| Written | Result |
 |---|---|
-| `the environment variable "HOME"` | текст; пустой, если переменной нет |
-| `run "ls -l"` | запускает команду оболочки и ждёт её окончания |
-| `run "ls -l" and remember the output as listing` | то же, вывод команды попадает в текст |
-| `the exit code` | код завершения последней команды |
+| `the environment variable "HOME"` | text; empty if there is no such variable |
+| `run "ls -l"` | runs a shell command and waits for it to end |
+| `run "ls -l" and remember the output as listing` | the same, with the command's output in text |
+| `the exit code` | the exit code of the last command |
 
-## 12. Инструменты
+## 12. Tools
 
-| Команда | Что делает |
+| Command | What it does |
 |---|---|
-| `plain check FILE`, `engc.py check FILE` | проверяет программу, ничего не собирая |
-| `… check FILE --json` | то же одной строкой JSON: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` или `{"ok": true, "file": "a.eng"}`; код выхода 0 или 1 |
-| `plain explain FILE`, `engc.py explain FILE` | каждое предложение так, как его прочитал компилятор, с номером строки; скобки показывают, что к чему относится: `say (price times 3) and then ((price times 0.15) rounded).` |
-| `plain fmt FILE`, `engc.py fmt FILE` | раскладывает программу одним стандартным способом: два пробела на каждый уровень настоящей структуры программы, продолжение длинного предложения на уровень глубже, комментарий — по предложению после него, без пробелов в конце строк и без нескольких пустых строк подряд. Слова не меняются. Если Core IR после этого изменился бы, файл не трогается. `--check` только сообщает, нужен ли `fmt` (код 1) |
-| `plain get FILE`, `engc.py get FILE` | скачивает пакеты, которые программа подключает по адресу, и пишет `plain.lock` (раздел 7.1) |
+| `plain check FILE`, `engc.py check FILE` | checks the program without building anything |
+| `… check FILE --json` | the same as one JSON line: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` or `{"ok": true, "file": "a.eng"}`; exit code 0 or 1 |
+| `plain explain FILE`, `engc.py explain FILE` | each sentence as the compiler read it, with its line; brackets show what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` |
+| `plain fmt FILE`, `engc.py fmt FILE` | lays the program out the one standard way: two spaces for each level of the program's real structure, a long sentence's next lines one level deeper, comments with the sentence after them, no spaces at the ends of lines and no runs of empty lines. Words never change. If the Core IR would change, the file is left alone. `--check` only says whether `fmt` is needed (exit code 1) |
+| `plain get FILE`, `engc.py get FILE` | downloads the packages the program uses and writes `plain.lock` (sections 7.1 and 7.2) |
+| `plain search WORD`, `plain publish FILE …` | the package registry (section 7.2) |
+| `plain build FILE --target wasm\|windows` | builds for another platform (section 12.1) |
 | `engc.py debug FILE [ARGS…]` | runs the program in the interpreter sentence by sentence: `step`, `next` (over commands and functions), `continue`, `break N`, `delete N`, `show NAME`, `names`, `where` (the commands and functions running), `explain` (how this sentence was read), `quit`. After an uncaught error it stops there so the names can be looked at. Its own messages go to stderr |
-| `engc.py mcp` | сервер Model Context Protocol (stdio) для ИИ-агентов: инструменты `plain_check`, `plain_explain`, `plain_run` (с вводом, аргументами и ограничением времени) и `plain_guide` |
-| `engc.py lsp` | сервер Language Server Protocol для редакторов: ошибки при наборе, при наведении — как прочитано предложение |
+| `engc.py mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
+| `engc.py lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
 | `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
-`check --json`, `explain` и `fmt` у обоих компиляторов дают одинаковый результат.
+`check --json`, `explain`, `fmt`, `get` and the lock file are the same for both compilers. The guide for AI agents is `AGENTS.md`; the tests check every example in it.
 
 ### 12.1 Other platforms
 
@@ -912,24 +917,24 @@ set counts to page as a table of numbers.
 - `try` works (setjmp/longjmp become WebAssembly exceptions). Work `at the same time` and `in the background` is done one item after another, which gives the same results; there is no garbage collector, so memory is given back when the program ends.
 - A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
 
-`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. The tests check that Windows programs build and link; they have not yet been run on Windows itself. Руководство для ИИ-агентов — `AGENTS.md`; все его примеры проверяются тестами.
+`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. The tests check that Windows programs build and link; they have not yet been run on Windows itself.
 
-## 13. Словарь
+## 13. The vocabulary
 
-Все синонимы перечислены в `lexicon.json`, редакция указана в его поле `edition` (сейчас 2026).
+Every synonym is listed in `lexicon.json`; the edition is in its field `edition` (now 2026).
 
-Правила редакции:
-- внутри редакции ни одна фраза не меняет значения и не исчезает; артикли, слова вежливости, слова-ярлыки, числительные, сокращения, знаки и валюты не меняются вовсе;
-- новые фразы внутри редакции добавлять можно, только если ни одна программа, которая компилировалась раньше, не читается иначе (примеры и тесты это охраняют);
-- всё остальное — новая редакция со своим снимком.
+The rules of an edition:
+- within an edition no phrase changes its meaning or disappears; articles, polite words, label words, number words, contractions, symbols and currencies don't change at all;
+- new phrases can be added within an edition only if no program that compiled before is read differently (the examples and tests guard this);
+- anything else is a new edition with its own snapshot.
 
-Снимок редакции лежит в `editions/2026.json`, тест `Editions` сверяет с ним словарь.
+The snapshot of the edition is `editions/2026.json`; the `Editions` test checks the vocabulary against it.
 
-## 14. Чего пока нет
+## 14. What is not there yet
 
 - a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
-- sites, network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
-- inline-кнопок под сообщением и рассылки всем пользователям бота;
+- sites, the network, databases and Python in WebAssembly and Windows programs (12.1), and a Windows build that has been run on Windows;
 - native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
-- HTTPS прямо в программе: сайт работает по HTTP, HTTPS даёт обратный прокси (nginx, Caddy);
-- rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7).
+- HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
+- rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7);
+- inline buttons under a message and sending a message to everyone.
