@@ -227,6 +227,15 @@ impl<'a> Gen<'a> {
     }
 
     fn call(&mut self, ret: &str, func: &str, args: &str) -> String {
+        if ret == "{i64, i64}" {
+            // a pair comes back through memory the function is given (as on every platform)
+            let slot = self.t();
+            self.alloca(&slot, ret);
+            self.emit(format!("call void @{}_to(ptr {}{}{})", func, slot, if args.is_empty() { "" } else { ", " }, args));
+            let r = self.t();
+            self.emit(format!("{} = load {}, ptr {}", r, ret, slot));
+            return r;
+        }
         if ret == "void" {
             self.emit(format!("call void @{}({})", func, args));
             return String::new();

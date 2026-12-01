@@ -154,6 +154,13 @@ class Gen:
         return self.strings[s]
 
     def call(self, ret, fn, args=""):
+        if ret == "{i64, i64}":     # a pair comes back through memory the function is given (as on every platform)
+            slot = self.f.t()
+            self.f.alloca(slot, ret)
+            self.f.emit(f"call void @{fn}_to(ptr {slot}{', ' if args else ''}{args})")
+            r = self.f.t()
+            self.f.emit(f"{r} = load {ret}, ptr {slot}")
+            return r
         if ret == "void":
             self.f.emit(f"call void @{fn}({args})")
             return None

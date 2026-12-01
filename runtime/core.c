@@ -937,6 +937,13 @@ Exact pl_money_average(List *l) {
     return exact_make(s, l->len);
 }
 
+/* What programs call: the result is written where they say. A pair returned by value travels differently on
+   Linux (two registers) and Windows (memory the caller gives), so programs never take one back. */
+void pl_exact_add_to(Exact *out, int64_t n1, int64_t d1, int64_t n2, int64_t d2) { *out = pl_exact_add(n1, d1, n2, d2); }
+void pl_exact_mul_to(Exact *out, int64_t n1, int64_t d1, int64_t n2, int64_t d2) { *out = pl_exact_mul(n1, d1, n2, d2); }
+void pl_float_ratio_to(Exact *out, double x) { *out = pl_float_ratio(x); }
+void pl_money_average_to(Exact *out, List *l) { *out = pl_money_average(l); }
+
 /* ── exact numbers: "0.1 exactly" is the fraction 1/10, kept as a whole numerator and denominator ── */
 
 static Ratio *ratio_make(__int128 n, __int128 d) {
