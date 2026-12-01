@@ -3232,6 +3232,7 @@ enum Place {
     Else(S),
     Body(S),
     Handler(S),
+    Scrap(Rc<RefCell<Vec<S>>>), // the body of a sentence that could not be read
 }
 
 impl Place {
@@ -3260,6 +3261,7 @@ impl Place {
                 St::Try { handler, .. } => f(handler.borrow_mut().as_mut().unwrap()),
                 _ => unreachable!(),
             },
+            Place::Scrap(v) => f(&mut v.borrow_mut()),
         }
     }
 }
@@ -3416,6 +3418,34 @@ fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexico
     Ok(out)
 }
 
+const MAX_ERRORS: usize = 20;
+const GROUP_STARTS: [&str; 7] = ["if", "while", "for", "repeat", "try", "when", "until"];
+
+/// Whether a sentence would open a group (no comma or colon outside quotes), judged by its words only.
+fn opens_group(text: &str) -> bool {
+    let first = text.split_whitespace().next().map(|w| w.to_lowercase()).unwrap_or_default();
+    if !GROUP_STARTS.contains(&first.as_str()) {
+        return false;
+    }
+    let (mut outside, mut quoted, mut escaped) = (String::new(), false, false);
+    for c in text.chars() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else {
+            outside.push(c);
+        }
+    }
+    !outside.contains(',') && !outside.contains(':')
+}
+
 pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Funcs)> {
     let mut seen = HashSet::new();
     if !file.is_empty() {
@@ -3508,145 +3538,168 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             stack.last().map(|f| f.place.clone()).unwrap_or(Place::Root)
         }
 
+        let mut errors: Vec<EngError> = Vec::new();
         for item in &sentences {
-            p.line = item.line;
-            p.file = item.file.clone();
-            if is_kind_decl(&item.text) {
-                stack.clear();
-                p.exit_function();
-                continue;
-            }
-            if let Some(sig) = funcs.by_header.get(&(item.file.clone(), item.line)).filter(|s| s.adjective).cloned() {
-                stack.clear();
-                p.exit_function();
-                root.borrow_mut().push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(sig.clone()) }));
-                p.enter_function(&sig);
-                p.last_var = Some(sig.params[0].clone()); // "it" is the thing being described
+            let result = (|| -> Res<()> {
+                p.line = item.line;
+                p.file = item.file.clone();
+                if is_kind_decl(&item.text) {
+                    stack.clear();
+                    p.exit_function();
+                    return Ok(());
+                }
+                if let Some(sig) = funcs.by_header.get(&(item.file.clone(), item.line)).filter(|s| s.adjective).cloned() {
+                    stack.clear();
+                    p.exit_function();
+                    root.borrow_mut().push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(sig.clone()) }));
+                    p.enter_function(&sig);
+                    p.last_var = Some(sig.params[0].clone()); // "it" is the thing being described
+                    let toks = canonical(&item.text, item.line, &item.file, lx)?;
+                    let cut = toks.iter().position(|t| t.kind == "IF").unwrap();
+                    p.memo.clear();
+                    p.sentence_toks = toks.clone();
+                    let cond = p.one_cond(&toks[cut + 1..])?;
+                    sig.body.borrow_mut().push(p.at(St::Return(Some(cond))));
+                    p.exit_function();
+                    return Ok(());
+                }
+                if starts_with_word(&item.text, &["to"]) {
+                    stack.clear();
+                    p.exit_function();
+                    let sig = funcs.by_header[&(item.file.clone(), item.line)].clone();
+                    root.borrow_mut().push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(sig.clone()) }));
+                    p.enter_function(&sig);
+                    let (_, inline) = header_split(&item.text, item.line, &item.file)?;
+                    match inline {
+                        Some(b) if !b.is_empty() => {
+                            p.memo.clear();
+                            let toks = apply_lexicon(&normalize(&b, lx), lx);
+                            p.sentence_toks = toks.clone();
+                            let node = p.inline(&toks)?;
+                            sig.body.borrow_mut().push(node.clone());
+                            if is_header(&node) {
+                                stack.push(Frame { kind: "function", place: Place::Func(sig.clone()), single_line: false });
+                                stack.push(header_frame(&node, item.header_colon));
+                            } else {
+                                p.exit_function();
+                            }
+                        }
+                        _ => stack.push(Frame { kind: "function", place: Place::Func(sig.clone()), single_line: item.header_colon }),
+                    }
+                    return Ok(());
+                }
                 let toks = canonical(&item.text, item.line, &item.file, lx)?;
-                let cut = toks.iter().position(|t| t.kind == "IF").unwrap();
-                p.memo.clear();
+                if !toks.is_empty() && ["ON_MESSAGE", "ON_OPEN", "ON_POST"].contains(&toks[0].kind.as_str()) {
+                    stack.clear();
+                    p.exit_function();
+                }
                 p.sentence_toks = toks.clone();
-                let cond = p.one_cond(&toks[cut + 1..])?;
-                sig.body.borrow_mut().push(p.at(St::Return(Some(cond))));
-                p.exit_function();
-                continue;
-            }
-            if starts_with_word(&item.text, &["to"]) {
-                stack.clear();
-                p.exit_function();
-                let sig = funcs.by_header[&(item.file.clone(), item.line)].clone();
-                root.borrow_mut().push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(sig.clone()) }));
-                p.enter_function(&sig);
-                let (_, inline) = header_split(&item.text, item.line, &item.file)?;
-                match inline {
-                    Some(b) if !b.is_empty() => {
-                        p.memo.clear();
-                        let toks = apply_lexicon(&normalize(&b, lx), lx);
-                        p.sentence_toks = toks.clone();
-                        let node = p.inline(&toks)?;
-                        sig.body.borrow_mut().push(node.clone());
-                        if is_header(&node) {
-                            stack.push(Frame { kind: "function", place: Place::Func(sig.clone()), single_line: false });
-                            stack.push(header_frame(&node, item.header_colon));
-                        } else {
+                let node = p.sentence(&toks)?;
+                let pop = |stack: &mut Vec<Frame>, p: &mut Parser| {
+                    if let Some(f) = stack.pop() {
+                        if f.kind == "function" {
                             p.exit_function();
                         }
                     }
-                    _ => stack.push(Frame { kind: "function", place: Place::Func(sig.clone()), single_line: item.header_colon }),
-                }
-                continue;
-            }
-            let toks = canonical(&item.text, item.line, &item.file, lx)?;
-            if !toks.is_empty() && ["ON_MESSAGE", "ON_OPEN", "ON_POST"].contains(&toks[0].kind.as_str()) {
-                stack.clear();
-                p.exit_function();
-            }
-            p.sentence_toks = toks.clone();
-            let node = p.sentence(&toks)?;
-            let pop = |stack: &mut Vec<Frame>, p: &mut Parser| {
-                if let Some(f) = stack.pop() {
-                    if f.kind == "function" {
-                        p.exit_function();
-                    }
-                }
-            };
-            match node {
-                Node::Empty => continue,
-                Node::End => {
-                    if stack.is_empty() {
-                        return Err(EngError::new("\"That's all\" closes a group, but no group is open here.", item.line, &item.file));
-                    }
-                    pop(&mut stack, &mut p);
-                }
-                Node::Else(stmt) => {
-                    let mut prev = current(&stack).with(&root, |l| open_if(l));
-                    if prev.is_none() && stack.last().is_some_and(|f| f.kind == "then") {
-                        pop(&mut stack, &mut p); // "otherwise" ends the block of a multi-line "if"
-                        prev = current(&stack).with(&root, |l| open_if(l));
-                    }
-                    let prev = match prev {
-                        None => return Err(EngError::new("\"Otherwise\" needs an \"if\" sentence right before it.", item.line, &item.file)),
-                        Some(p) => p,
-                    };
-                    if let St::If { else_, .. } = &prev.k {
-                        *else_.borrow_mut() = Some(vec![]);
-                    }
-                    match stmt {
-                        None => stack.push(Frame { kind: "else", place: Place::Else(prev.clone()), single_line: item.header_colon }),
-                        Some(s) => {
-                            Place::Else(prev.clone()).with(&root, |l| l.push(s.clone()));
-                            if is_header(&s) {
-                                // "otherwise, if X" with a block below
-                                stack.push(header_frame(&s, item.header_colon));
-                            }
+                };
+                match node {
+                    Node::Empty => return Ok(()),
+                    Node::End => {
+                        if stack.is_empty() {
+                            return Err(EngError::new("\"That's all\" closes a group, but no group is open here.", item.line, &item.file));
                         }
-                    }
-                }
-                Node::OnError(stmt) => {
-                    if stack.last().is_some_and(|f| f.kind == "try") {
-                        pop(&mut stack, &mut p); // "if something goes wrong" ends the block of "try the following"
-                    }
-                    let prev = current(&stack).with(&root, |l| l.last().cloned());
-                    let ok = matches!(&prev, Some(s) if matches!(&s.k, St::Try { handler, .. } if handler.borrow().is_none()));
-                    if !ok {
-                        return Err(EngError::new(
-                            "\"If something goes wrong\" needs \"try the following\" right before it.",
-                            item.line,
-                            &item.file,
-                        ));
-                    }
-                    let prev = prev.unwrap();
-                    if let St::Try { handler, .. } = &prev.k {
-                        *handler.borrow_mut() = Some(vec![]);
-                    }
-                    match stmt {
-                        None => stack.push(Frame { kind: "handler", place: Place::Handler(prev.clone()), single_line: item.header_colon }),
-                        Some(s) => {
-                            Place::Handler(prev.clone()).with(&root, |l| l.push(s.clone()));
-                            if is_header(&s) {
-                                stack.push(header_frame(&s, item.header_colon));
-                            }
-                        }
-                    }
-                }
-                Node::Stmt(s) => {
-                    if matches!(s.k, St::Persist(_)) && !stack.is_empty() {
-                        return Err(EngError::new(
-                            "\"Remember everything in\" must stand on its own, outside of any group.",
-                            item.line,
-                            &item.file,
-                        ));
-                    }
-                    current(&stack).with(&root, |l| l.push(s.clone()));
-                    // a same-line body ("repeat 5 times: say hi") holds one sentence
-                    while stack.last().is_some_and(|f| f.single_line && f.place.with(&root, |l| !l.is_empty())) {
                         pop(&mut stack, &mut p);
                     }
-                    if is_header(&s) {
-                        stack.push(header_frame(&s, item.header_colon));
+                    Node::Else(stmt) => {
+                        let mut prev = current(&stack).with(&root, |l| open_if(l));
+                        if prev.is_none() && stack.last().is_some_and(|f| f.kind == "then") {
+                            pop(&mut stack, &mut p); // "otherwise" ends the block of a multi-line "if"
+                            prev = current(&stack).with(&root, |l| open_if(l));
+                        }
+                        let prev = match prev {
+                            None => return Err(EngError::new("\"Otherwise\" needs an \"if\" sentence right before it.", item.line, &item.file)),
+                            Some(p) => p,
+                        };
+                        if let St::If { else_, .. } = &prev.k {
+                            *else_.borrow_mut() = Some(vec![]);
+                        }
+                        match stmt {
+                            None => stack.push(Frame { kind: "else", place: Place::Else(prev.clone()), single_line: item.header_colon }),
+                            Some(s) => {
+                                Place::Else(prev.clone()).with(&root, |l| l.push(s.clone()));
+                                if is_header(&s) {
+                                    // "otherwise, if X" with a block below
+                                    stack.push(header_frame(&s, item.header_colon));
+                                }
+                            }
+                        }
+                    }
+                    Node::OnError(stmt) => {
+                        if stack.last().is_some_and(|f| f.kind == "try") {
+                            pop(&mut stack, &mut p); // "if something goes wrong" ends the block of "try the following"
+                        }
+                        let prev = current(&stack).with(&root, |l| l.last().cloned());
+                        let ok = matches!(&prev, Some(s) if matches!(&s.k, St::Try { handler, .. } if handler.borrow().is_none()));
+                        if !ok {
+                            return Err(EngError::new(
+                                "\"If something goes wrong\" needs \"try the following\" right before it.",
+                                item.line,
+                                &item.file,
+                            ));
+                        }
+                        let prev = prev.unwrap();
+                        if let St::Try { handler, .. } = &prev.k {
+                            *handler.borrow_mut() = Some(vec![]);
+                        }
+                        match stmt {
+                            None => stack.push(Frame { kind: "handler", place: Place::Handler(prev.clone()), single_line: item.header_colon }),
+                            Some(s) => {
+                                Place::Handler(prev.clone()).with(&root, |l| l.push(s.clone()));
+                                if is_header(&s) {
+                                    stack.push(header_frame(&s, item.header_colon));
+                                }
+                            }
+                        }
+                    }
+                    Node::Stmt(s) => {
+                        if matches!(s.k, St::Persist(_)) && !stack.is_empty() {
+                            return Err(EngError::new(
+                                "\"Remember everything in\" must stand on its own, outside of any group.",
+                                item.line,
+                                &item.file,
+                            ));
+                        }
+                        current(&stack).with(&root, |l| l.push(s.clone()));
+                        // a same-line body ("repeat 5 times: say hi") holds one sentence
+                        while stack.last().is_some_and(|f| f.single_line && f.place.with(&root, |l| !l.is_empty())) {
+                            pop(&mut stack, &mut p);
+                        }
+                        if is_header(&s) {
+                            stack.push(header_frame(&s, item.header_colon));
+                        }
                     }
                 }
+                Ok(())
+            })();
+            if let Err(err) = result {
+                // go on, to find the other problems too
+                errors.push(err);
+                if errors.len() == MAX_ERRORS {
+                    break;
+                }
+                if starts_with_word(&item.text, &["to"]) {
+                    stack.clear();
+                    p.exit_function();
+                } else if opens_group(&item.text) {
+                    // so its "that's all" still closes something
+                    stack.push(Frame { kind: "broken", place: Place::Scrap(Rc::new(RefCell::new(Vec::new()))), single_line: false });
+                }
             }
+        }
+        if !errors.is_empty() {
+            let mut first = errors.remove(0);
+            first.more = errors;
+            return Err(first);
         }
     }
     let mut root = root.into_inner();

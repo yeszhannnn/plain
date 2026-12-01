@@ -15,14 +15,20 @@ pub struct EngError {
     pub line: u32,
     pub file: String,
     pub ambiguity: bool,
+    pub more: Vec<EngError>, // the other problems found in the same program, after this one
 }
 
 impl EngError {
     pub fn new(message: impl Into<String>, line: u32, file: &str) -> EngError {
-        EngError { message: message.into(), line, file: file.to_string(), ambiguity: false }
+        EngError { message: message.into(), line, file: file.to_string(), ambiguity: false, more: vec![] }
     }
 
+    /// This problem and the others found with it, each with its file and line.
     pub fn report(&self, default_file: &str) -> String {
+        std::iter::once(self).chain(self.more.iter()).map(|e| e.one_report(default_file)).collect::<Vec<_>>().join("\n\n")
+    }
+
+    pub fn one_report(&self, default_file: &str) -> String {
         let file = crate::pyfmt::basename(if self.file.is_empty() { default_file } else { &self.file });
         if self.line > 0 {
             format!("{}, line {}:\n{}", file, self.line, self.message)
@@ -461,7 +467,9 @@ pub fn apply_lexicon(toks: &[Tok], lx: &Lexicon) -> Vec<Tok> {
                 if window.iter().all(|w| w.kind == "WORD") {
                     let key: Vec<String> = window.iter().map(|w| w.value.clone()).collect();
                     if let Some(kw) = lx.phrases.get(&key) {
-                        if !(n == 2 && lx.protected.contains(&key[0]) && key[1] == "of") {
+                        // "x is the number of items in y": "is number" is the test only when no "of" follows
+                        let of_next = i + n < toks.len() && toks[i + n].kind == "WORD" && toks[i + n].value == "of";
+                        if !(n == 2 && lx.protected.contains(&key[0]) && key[1] == "of") && !((kw == "ISNUMBER" || kw == "ISNOTNUMBER") && of_next) {
                             let text: Vec<&str> = window.iter().map(|w| w.text.as_str()).collect();
                             out.push(Tok::new(kw, &key.join(" "), &text.join(" ")));
                             i += n;

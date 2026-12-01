@@ -292,7 +292,10 @@ def apply_lexicon(toks, lx):
                 window = toks[i:i + n]
                 if all(w.kind == "WORD" for w in window):
                     key = tuple(w.value for w in window)
-                    if key in lx.phrases and not (n == 2 and key[0] in lx.protected and key[1] == "of"):
+                    # "x is the number of items in y": "is number" is the test only when no "of" follows
+                    of_next = i + n < len(toks) and toks[i + n].kind == "WORD" and toks[i + n].value == "of"
+                    if key in lx.phrases and not (n == 2 and key[0] in lx.protected and key[1] == "of") and \
+                            not (lx.phrases[key] in ("ISNUMBER", "ISNOTNUMBER") and of_next):
                         out.append(Tok(lx.phrases[key], " ".join(key), " ".join(w.text for w in window)))
                         i += n
                         matched = True

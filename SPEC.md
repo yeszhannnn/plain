@@ -912,6 +912,8 @@ fail with "Age must be positive".
 
 The compiler never chooses one of several readings by itself.
 
+One check finds every sentence that can't be read (up to 20), not only the first: a sentence that fails is skipped, and if it would open a group (it starts with `if`, `while`, `for`, `repeat`, `try`, `when` or `until` and has no comma or colon outside quotes) the group is still counted as open, so its `that's all` does not give a second, false problem. They are printed one after another, each with its line. The types are checked only when every sentence could be read, and the first type problem is reported: later ones usually follow from it.
+
 ## 11. The standard library
 
 ### 11.1 The network
@@ -1007,7 +1009,7 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 | Command | What it does |
 |---|---|
 | `plain check FILE`, `engc.py check FILE` | checks the program without building anything |
-| `… check FILE --json` | the same as one JSON line: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` or `{"ok": true, "file": "a.eng"}`; exit code 0 or 1 |
+| `… check FILE --json` | the same as one JSON line: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` or `{"ok": true, "file": "a.eng"}`; exit code 0 or 1. When there are several problems, the first is given as before and `"errors"` lists all of them, each with `file`, `line`, `message` and `ambiguous` |
 | `plain explain FILE`, `engc.py explain FILE` | each sentence as the compiler read it, with its line; brackets show what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` |
 | `plain fmt FILE`, `engc.py fmt FILE` | lays the program out the one standard way: two spaces for each level of the program's real structure, a long sentence's next lines one level deeper, comments with the sentence after them, no spaces at the ends of lines and no runs of empty lines. Words never change. If the Core IR would change, the file is left alone. `--check` only says whether `fmt` is needed (exit code 1) |
 | `plain get FILE`, `engc.py get FILE` | downloads the packages the program uses and writes `plain.lock` (sections 7.1 and 7.2) |

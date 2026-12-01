@@ -108,14 +108,22 @@ fn main() {
                 exit(0)
             }
             Err(e) => {
-                let file = if e.file.is_empty() { name } else { pyfmt::basename(&e.file) };
-                println!(
-                    "{{\"ok\": false, \"file\": {}, \"line\": {}, \"message\": {}, \"ambiguous\": {}}}",
-                    pyfmt::json_str(&file),
-                    e.line,
-                    pyfmt::json_str(&e.message),
-                    e.ambiguity
-                );
+                let one = |e: &EngError| {
+                    let file = if e.file.is_empty() { name.clone() } else { pyfmt::basename(&e.file) };
+                    format!(
+                        "\"file\": {}, \"line\": {}, \"message\": {}, \"ambiguous\": {}",
+                        pyfmt::json_str(&file),
+                        e.line,
+                        pyfmt::json_str(&e.message),
+                        e.ambiguity
+                    )
+                };
+                let mut out = format!("{{\"ok\": false, {}", one(&e));
+                if !e.more.is_empty() {
+                    let all: Vec<String> = std::iter::once(&e).chain(e.more.iter()).map(|x| format!("{{{}}}", one(x))).collect();
+                    out += &format!(", \"errors\": [{}]", all.join(", "));
+                }
+                println!("{}}}", out);
                 exit(1)
             }
         }

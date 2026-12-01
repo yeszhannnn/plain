@@ -8,6 +8,7 @@ to guess.
 
 import difflib
 import os
+import re
 
 from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp, Concat, Continue, Dec, DeleteFile,
                    ElseMark, EmptyMap, End, Exit, ForEach, ForRange, FuncDef, FuncSig, Handler, If, Index, IsNum,
@@ -1988,6 +1989,19 @@ def load_sentences(src, file, seen, lx, main=None, url=None):
     return out
 
 
+MAX_ERRORS = 20
+GROUP_STARTS = ("if", "while", "for", "repeat", "try", "when", "until")
+
+
+def opens_group(text):
+    """Whether a sentence would open a group (no comma or colon outside quotes), judged by its words only."""
+    words = text.split()
+    if not words or words[0].lower() not in GROUP_STARTS:
+        return False
+    outside = re.sub(r'"(?:[^"\\]|\\.)*"', "", text)
+    return "," not in outside and ":" not in outside
+
+
 def parse_program(src, file="", lx=None):
     lx = lx or Lexicon()
     sentences = load_sentences(src, file, {os.path.abspath(file)} if file else set(), lx)
@@ -2037,92 +2051,107 @@ def parse_program(src, file="", lx=None):
         if frame[0] == "function":
             p.exit_function()
 
+    errors = []
     for item in sentences:
-        p.line, p.file = item.line, item.file
-        if is_kind_decl(item.text):
-            close_all()
-            continue
-        if (item.file, item.line) in funcs.by_header and funcs.by_header[(item.file, item.line)].adjective:
-            close_all()
-            sig = funcs.by_header[(item.file, item.line)]
-            root.append(FuncDef(sig))
-            p.enter_function(sig)
-            p.last_var = sig.params[0]          # "it" is the thing being described
-            toks = canonical(item.text, item.line, item.file, lx)
-            cut = next(k for k, t in enumerate(toks) if t.kind == "IF")
-            p.memo = {}
-            p.sentence_toks = toks
-            sig.body.append(p.at(Return(p.one_cond(toks[cut + 1:]))))
-            p.exit_function()
-            continue
-        if starts_with_word(item.text, "to"):
-            close_all()
-            sig = funcs.by_header[(item.file, item.line)]
-            root.append(FuncDef(sig))
-            p.enter_function(sig)
-            _, body = header_split(item.text, item.line, item.file)
-            if body:
+        try:
+            p.line, p.file = item.line, item.file
+            if is_kind_decl(item.text):
+                close_all()
+                continue
+            if (item.file, item.line) in funcs.by_header and funcs.by_header[(item.file, item.line)].adjective:
+                close_all()
+                sig = funcs.by_header[(item.file, item.line)]
+                root.append(FuncDef(sig))
+                p.enter_function(sig)
+                p.last_var = sig.params[0]          # "it" is the thing being described
+                toks = canonical(item.text, item.line, item.file, lx)
+                cut = next(k for k, t in enumerate(toks) if t.kind == "IF")
                 p.memo = {}
-                p.sentence_toks = apply_lexicon(normalize(body, lx), lx)
-                node = p.sentence(p.sentence_toks)
-                sig.body.append(node)
-                if is_header(node):
-                    stack.append(["function", sig.body, False, None])
-                    stack.append(header_frame(node, item.header_colon))
+                p.sentence_toks = toks
+                sig.body.append(p.at(Return(p.one_cond(toks[cut + 1:]))))
+                p.exit_function()
+                continue
+            if starts_with_word(item.text, "to"):
+                close_all()
+                sig = funcs.by_header[(item.file, item.line)]
+                root.append(FuncDef(sig))
+                p.enter_function(sig)
+                _, body = header_split(item.text, item.line, item.file)
+                if body:
+                    p.memo = {}
+                    p.sentence_toks = apply_lexicon(normalize(body, lx), lx)
+                    node = p.sentence(p.sentence_toks)
+                    sig.body.append(node)
+                    if is_header(node):
+                        stack.append(["function", sig.body, False, None])
+                        stack.append(header_frame(node, item.header_colon))
+                    else:
+                        p.exit_function()
                 else:
-                    p.exit_function()
-            else:
-                stack.append(["function", sig.body, item.header_colon, None])
-            continue
-        toks = canonical(item.text, item.line, item.file, lx)
-        if toks and toks[0].kind in ("ON_MESSAGE", "ON_OPEN", "ON_POST"):
-            close_all()
-        p.sentence_toks = toks
-        node = p.sentence(toks)
-        if node is None:
-            continue
-        if isinstance(node, End):
-            if not stack:
-                raise EngError('"That\'s all" closes a group, but no group is open here.', item.line, item.file)
-            pop()
-            continue
-        if isinstance(node, ElseMark):
-            prev = open_if(current())
-            if prev is None and stack and stack[-1][0] == "then":
-                pop()   # "otherwise" ends the block of a multi-line "if"
+                    stack.append(["function", sig.body, item.header_colon, None])
+                continue
+            toks = canonical(item.text, item.line, item.file, lx)
+            if toks and toks[0].kind in ("ON_MESSAGE", "ON_OPEN", "ON_POST"):
+                close_all()
+            p.sentence_toks = toks
+            node = p.sentence(toks)
+            if node is None:
+                continue
+            if isinstance(node, End):
+                if not stack:
+                    raise EngError('"That\'s all" closes a group, but no group is open here.', item.line, item.file)
+                pop()
+                continue
+            if isinstance(node, ElseMark):
                 prev = open_if(current())
-            if prev is None:
-                raise EngError('"Otherwise" needs an "if" sentence right before it.', item.line, item.file)
-            prev.else_ = []
-            if node.stmt is None:
-                stack.append(["else", prev.else_, item.header_colon, prev])
-            else:
-                prev.else_.append(node.stmt)
-                if is_header(node.stmt):     # "otherwise, if X" with a block below
-                    stack.append(header_frame(node.stmt, item.header_colon))
-            continue
-        if isinstance(node, ErrorMark):
-            if stack and stack[-1][0] == "try":
-                pop()   # "if something goes wrong" ends the block of "try the following"
-            prev = current()[-1] if current() else None
-            if not isinstance(prev, Try) or prev.handler is not None:
-                raise EngError('"If something goes wrong" needs "try the following" right before it.',
+                if prev is None and stack and stack[-1][0] == "then":
+                    pop()   # "otherwise" ends the block of a multi-line "if"
+                    prev = open_if(current())
+                if prev is None:
+                    raise EngError('"Otherwise" needs an "if" sentence right before it.', item.line, item.file)
+                prev.else_ = []
+                if node.stmt is None:
+                    stack.append(["else", prev.else_, item.header_colon, prev])
+                else:
+                    prev.else_.append(node.stmt)
+                    if is_header(node.stmt):     # "otherwise, if X" with a block below
+                        stack.append(header_frame(node.stmt, item.header_colon))
+                continue
+            if isinstance(node, ErrorMark):
+                if stack and stack[-1][0] == "try":
+                    pop()   # "if something goes wrong" ends the block of "try the following"
+                prev = current()[-1] if current() else None
+                if not isinstance(prev, Try) or prev.handler is not None:
+                    raise EngError('"If something goes wrong" needs "try the following" right before it.',
+                                   item.line, item.file)
+                prev.handler = []
+                if node.stmt is None:
+                    stack.append(["handler", prev.handler, item.header_colon, prev])
+                else:
+                    prev.handler.append(node.stmt)
+                    if is_header(node.stmt):
+                        stack.append(header_frame(node.stmt, item.header_colon))
+                continue
+            if isinstance(node, Persist) and stack:
+                raise EngError('"Remember everything in" must stand on its own, outside of any group.',
                                item.line, item.file)
-            prev.handler = []
-            if node.stmt is None:
-                stack.append(["handler", prev.handler, item.header_colon, prev])
-            else:
-                prev.handler.append(node.stmt)
-                if is_header(node.stmt):
-                    stack.append(header_frame(node.stmt, item.header_colon))
-            continue
-        if isinstance(node, Persist) and stack:
-            raise EngError('"Remember everything in" must stand on its own, outside of any group.',
-                           item.line, item.file)
-        add(node)
-        target = node.stmts[-1] if isinstance(node, Seq) else node
-        if is_header(target):
-            stack.append(header_frame(target, item.header_colon))
+            add(node)
+            target = node.stmts[-1] if isinstance(node, Seq) else node
+            if is_header(target):
+                stack.append(header_frame(target, item.header_colon))
+        except EngError as err:      # go on, to find the other problems too
+            errors.append(err)
+            if len(errors) == MAX_ERRORS:
+                break
+            if starts_with_word(item.text, "to"):
+                close_all()
+            elif opens_group(item.text):
+                stack.append(["broken", [], False, None])   # so its "that's all" still closes something
+    if errors:
+        first = errors[0]
+        first.more = errors[1:]
+        raise first
+
     close_all()
     rules = [s for s in root if isinstance(s, Handler)]
     web = [s for s in rules if is_web_rule(s)]

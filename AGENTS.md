@@ -15,8 +15,10 @@ sentence. So a program that compiles means exactly one thing, and you can check 
 2. Check it: `plain check program.eng --json`, `engc.py check program.eng --json`, or the
    `plain_check` tool of the MCP server (`engc.py mcp`). The answer is one JSON line:
    `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
-3. Fix the first problem and check again. Messages say what is wrong in plain words and often how
-   to write it instead.
+   With several problems, `"errors"` lists every sentence that could not be read (types are checked
+   once all sentences read, and the first type problem is given).
+3. Fix the problems and check again. Messages say what is wrong in plain words and often how to
+   write it instead.
 4. When it compiles, look at how each sentence was read: `plain explain program.eng`. Brackets show
    what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
    is not what you meant, change the sentence.

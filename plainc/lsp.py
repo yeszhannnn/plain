@@ -63,16 +63,17 @@ class Server:
         found = []
         try:
             self.compile(uri)
-        except EngError as e:
+        except EngError as first:
             lines = self.docs[uri].split("\n")
-            if e.file and os.path.abspath(e.file) != os.path.abspath(path_of(uri)):
-                where = f"{os.path.basename(e.file)}, line {e.line}: " if e.line else f"{os.path.basename(e.file)}: "
-                line, msg = 0, where + e.message
-            else:
-                line, msg = max((e.line or 1) - 1, 0), e.message
-            end = len(lines[line]) if line < len(lines) else 0
-            found.append({"range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": end}},
-                          "severity": 1, "source": "plain", "message": msg})
+            for e in [first] + first.more:     # every problem found, each on its line
+                if e.file and os.path.abspath(e.file) != os.path.abspath(path_of(uri)):
+                    where = f"{os.path.basename(e.file)}, line {e.line}: " if e.line else f"{os.path.basename(e.file)}: "
+                    line, msg = 0, where + e.message
+                else:
+                    line, msg = max((e.line or 1) - 1, 0), e.message
+                end = len(lines[line]) if line < len(lines) else 0
+                found.append({"range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": end}},
+                              "severity": 1, "source": "plain", "message": msg})
         except RecursionError:
             pass
         self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": found})

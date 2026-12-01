@@ -87,8 +87,12 @@ def check_report(path, error=None):
     name = os.path.basename(path)
     if error is None:
         return json.dumps({"ok": True, "file": name}, ensure_ascii=False)
-    return json.dumps({"ok": False, "file": os.path.basename(error.file or path), "line": error.line or 0,
-                       "message": error.message, "ambiguous": isinstance(error, AmbiguityError)}, ensure_ascii=False)
+    one = lambda e: {"file": os.path.basename(e.file or path), "line": e.line or 0, "message": e.message,
+                     "ambiguous": isinstance(e, AmbiguityError)}
+    out = {"ok": False, **one(error)}
+    if error.more:
+        out["errors"] = [one(e) for e in [error] + error.more]
+    return json.dumps(out, ensure_ascii=False)
 
 
 def main(argv):

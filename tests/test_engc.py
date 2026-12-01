@@ -1,5 +1,6 @@
 import glob
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -1266,6 +1267,21 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class AllProblems(unittest.TestCase):
+    def test_every_unreadable_sentence_is_reported(self):
+        path = os.path.join(tempfile.mkdtemp(), "broken.eng")
+        with open(path, "w") as f:
+            f.write("say \"hi\".\nprnit 5.\nwhile 1 is 1\n  pritn 3.\nthat's all.\nsay 1 plus 2 times 3.\nthat's all.\n"
+                    "if \"a, b\" is \"x\"\n  sya 1.\nthat's all.\n")
+        report = json.loads(subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "check", path, "--json"], capture_output=True,
+                                           text=True).stdout)
+        self.assertEqual([e["line"] for e in report["errors"]], [2, 4, 6, 7, 9])
+        self.assertEqual(report["line"], 2)
+        self.assertTrue(report["errors"][2]["ambiguous"])
+        text = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "check", path], capture_output=True, text=True).stderr
+        self.assertEqual(text.count("broken.eng, line"), 5)
+
+
 class MaybeValues(unittest.TestCase):
     def test_every_type_can_be_nothing(self):
         text = ("a box has a count (number or nothing), a weight (decimal or nothing), a label (text or nothing), "
@@ -1408,6 +1424,8 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
+    'say "hi".\nprnit 5.\nif x is more than, say 1.\nwhile 1 is 1\n  pritn 3.\nthat\'s all.\nsay 1 plus 2 times 3.\n'
+    'that\'s all.\nfor every n from 1 to 3\n  sya n.\nthat\'s all.\n',
     'a person has an age (number or nothing).\nset ana to a new person.\nsay (the age of ana) plus 1.\n',
     'set x to 5.\nsay x defaulting to 3.\n',
     'a circle has a radius.\na square has a side.\na shape is either a circle or a square.\nset s to a new shape.\n',
