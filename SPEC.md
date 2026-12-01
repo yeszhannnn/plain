@@ -1047,7 +1047,6 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 ## 14. What is not there yet
 
 - macOS is not tested by CI yet: the job is there, but runs only where macOS runners are available (the repository variable `PLAIN_MACOS`);
-
 - a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
