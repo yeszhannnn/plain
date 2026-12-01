@@ -1018,6 +1018,7 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 | `engc.py debug FILE [ARGS…]` | runs the program in the interpreter sentence by sentence: `step`, `next` (over commands and functions), `continue`, `break N`, `delete N`, `show NAME`, `names`, `where` (the commands and functions running), `explain` (how this sentence was read), `quit`. After an uncaught error it stops there so the names can be looked at. Its own messages go to stderr |
 | `engc.py mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
 | `engc.py lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
+| `tools/playground.py` | the language's site with a playground: the server checks and compiles to WebAssembly, the program runs in the browser in a worker with no network and no files (`site/README.md`) |
 | `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
 `check --json`, `explain`, `fmt`, `get` and the lock file are the same for both compilers. The guide for AI agents is `AGENTS.md`; the tests check every example in it.

@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plain: a programming language for the age of AI</title>
+<meta name="description" content="Programs written as plain English sentences. The compiler never guesses: a sentence that can be read two ways is an error that shows both readings.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="name" href="/">Plain</a>
+  <nav><a href="/playground">Playground</a><a href="/guide">Guide</a><a href="/spec">Reference</a>
+    <a href="https://github.com/yeszhannnn/plain">Source</a></nav>
+</header>
+<main class="text">
+  <h1>Programs a person can read, written by a model that can't make them mean two things.</h1>
+  <p class="lead">A Plain program is a list of English sentences. The compiler never guesses: if a sentence can be
+    read in two ways, it is an error that shows both readings. A program that compiles means exactly one thing, and
+    it compiles through LLVM to a native binary.</p>
+  <p><a class="button main" href="/playground">Open the playground</a>
+     <a class="button" href="/guide">Read the guide</a></p>
+
+  <div class="code"><pre>a book has a title, an author, a year and a rating.
+
+set books to an empty list.
+add a new book with title "Dune", author "Frank Herbert", year 1965 and rating 4.5 to books.
+add a new book with title "Emma", author "Jane Austen", year 1815 and rating 4.0 to books.
+
+sort books by year.
+for every book in books, say the title of book and then "(" and then the year of book and then ")".
+say "Best rated:" and then the title of (the book in books with the highest rating).</pre>
+    <button class="try">Try it</button></div>
+
+  <h2>Why a language for AI</h2>
+  <p>Models now write much of the code, and people review it. Review is reading, and the easiest thing to read is a
+    sentence. But English is ambiguous, and a compiler that guesses what a sentence meant will one day guess wrong
+    without anyone noticing. Plain keeps the sentences and removes the guessing.</p>
+  <div class="code"><pre>program.eng, line 2:
+This sentence can mean 2 different things:
+  1) say 1 plus (2 times 3)
+  2) say (1 plus 2) times 3
+Please add brackets or rewrite it so that only one reading is possible.</pre></div>
+
+  <div class="cards">
+    <div><h3>Every reading is found</h3><p>The parser returns all parses of a sentence; more than one meaning is an
+      error that lists them.</p></div>
+    <div><h3>You see how it was read</h3><p><code>plain explain</code> prints every sentence back with brackets that
+      show what goes with what.</p></div>
+    <div><h3>Mistakes caught before running</h3><p>Types are inferred and checked across the whole program. Money must
+      be rounded; values that may be nothing must be handled; every kind of a one-of kind must be covered.</p></div>
+    <div><h3>Messages in plain English</h3><p>…and they usually say how to write it instead. Every problem in a
+      program is reported at once.</p></div>
+    <div><h3>Native and fast</h3><p>Compiled through LLVM: on numbers and function calls as fast as C. Also
+      WebAssembly and Windows.</p></div>
+    <div><h3>Words frozen by edition</h3><p>The vocabulary belongs to an edition (2026). A program that compiles today
+      means the same in five years.</p></div>
+  </div>
+
+  <h2>For agents</h2>
+  <p><code>plain check program.eng --json</code> answers in one line of JSON. <code>python3 engc.py mcp</code> is a
+    Model Context Protocol server with <code>plain_check</code>, <code>plain_explain</code>, <code>plain_run</code>
+    and <code>plain_guide</code>. The <a href="/guide">guide</a> teaches a model to write Plain, and every example in it
+    is compiled and run by the tests.</p>
+
+  <h2>What it has</h2>
+  <p>Kinds of things and kinds of kinds, one-of kinds, values that may be nothing, functions as values, exact money
+    and exact numbers, patterns, dates and time zones, JSON into your kinds or by paths, files, HTTP, sites with
+    forms, accounts and SQLite, work at the same time and in the background, calls into C and Python, packages with a
+    lock file, a debugger, a formatter and a language server.</p>
+</main>
+<footer>Plain is licensed under MIT or Apache 2.0. The playground compiles your program on the server and runs it in
+  your browser.</footer>
+<script>
+  for (const button of document.querySelectorAll(".code .try")) {
+    button.addEventListener("click", () => {
+      const code = button.parentElement.querySelector("pre").textContent;
+      location.href = "/playground#code=" + encodeURIComponent(code);
+    });
+  }
+</script>
+</body>
+</html>

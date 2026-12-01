@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -1265,6 +1266,81 @@ class JsonByPath(unittest.TestCase):
                          "9223372036854775807", "there is 9223372036854775808, which is not a whole number",
                          "The text is not valid JSON.", "The JSON is nested more than 500 deep."]:
             self.assertTrue(expected in out, expected)
+
+
+@unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
+                     "the playground needs wasi-libc and node")
+class Playground(unittest.TestCase):
+    """The site's playground: the server compiles, site/runner.js runs the program as a browser worker would."""
+
+    HARNESS = """
+import { readFileSync } from "node:fs";
+let out = "";
+globalThis.postMessage = (m) => { if (m.out) out += m.out; if (m.err) out += m.err;
+  if ("done" in m) process.stdout.write(out + "[exit " + m.done + "]"); };
+globalThis.XMLHttpRequest = class { open() {} send() { this.status = 404; } };
+(0, eval)(readFileSync(process.argv[2], "utf8"));
+const wasm = Buffer.from(readFileSync(0, "utf8"), "base64");
+globalThis.onmessage({ data: { wasm: wasm.buffer.slice(wasm.byteOffset, wasm.byteOffset + wasm.length), input: process.argv[3] } });
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        from http.server import ThreadingHTTPServer
+        spec = importlib.util.spec_from_file_location("playground", os.path.join(ROOT, "tools", "playground.py"))
+        cls.pg = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.pg)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), cls.pg.Handler)
+        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        cls.base = f"http://127.0.0.1:{cls.server.server_address[1]}"
+        cls.harness = os.path.join(tempfile.mkdtemp(), "harness.mjs")
+        with open(cls.harness, "w") as f:
+            f.write(cls.HARNESS)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+
+    def ask(self, source, action):
+        import urllib.request
+        req = urllib.request.Request(self.base + "/api/compile", json.dumps({"source": source, "action": action}).encode(),
+                                     {"Content-Type": "application/json"})
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read())
+
+    def run_in_worker(self, source, given=""):
+        answer = self.ask(source, "build")
+        self.assertTrue(answer["ok"], answer)
+        done = subprocess.run(["node", self.harness, os.path.join(ROOT, "site", "runner.js"), given],
+                              input=answer["wasm"], capture_output=True, text=True, timeout=60)
+        return done.stdout
+
+    def test_programs_run_in_the_worker(self):
+        self.assertEqual(self.run_in_worker('say "Hello" and then 1 + 2.\n'), "Hello 3\n[exit 0]")
+        quiz = src("quiz.eng")
+        with open(os.path.join(EX, "quiz.input")) as f:
+            given = f.read()
+        with open(os.path.join(EX, "quiz.expected")) as f:
+            self.assertEqual(self.run_in_worker(quiz, given), f.read() + "[exit 0]")
+        self.assertIn("[exit 1]", self.run_in_worker("say item 5 of (1 and 2).\n"))
+
+    def test_check_explain_and_limits(self):
+        answer = self.ask("say 1 plus 2 times 3.\nprnit 4.\n", "check")
+        self.assertEqual([e["line"] for e in answer["errors"]], [1, 2])
+        self.assertIn("say (price times 3) and then 1", self.ask("set price to 2.\nsay price times 3 and then 1.\n", "explain")["explain"])
+        self.assertIn("can't use other files", self.ask('use "secret.eng".\n', "build")["message"])
+        self.assertIn("can't", self.ask('fetch "http://example.com" into page.\nsay page.\n', "build")["message"])
+
+    def test_pages(self):
+        import urllib.request, urllib.error
+        for path in ["/", "/playground", "/guide", "/spec", "/runner.js", "/api/examples", "/zoneinfo/Europe/Berlin"]:
+            with urllib.request.urlopen(self.base + path) as r:
+                self.assertEqual(r.status, 200, path)
+        for path in ["/page.html", "/zoneinfo/../passwd", "/nothing"]:
+            with self.assertRaises(urllib.error.HTTPError, msg=path):
+                urllib.request.urlopen(self.base + path)
 
 
 class LargePrograms(unittest.TestCase):

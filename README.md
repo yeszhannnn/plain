@@ -119,6 +119,15 @@ plain build hello.eng -o hello      # build an executable
 ./hello
 ```
 
+## Try it in a browser
+
+```bash
+python3 tools/playground.py --port 8000     # then open http://localhost:8000/playground
+```
+
+The site has a playground: write a program and run it, see every problem at once, or see how each sentence was
+read. The server only compiles; the program runs in your browser as WebAssembly. See [site/README.md](site/README.md).
+
 ## Commands
 
 ```bash
