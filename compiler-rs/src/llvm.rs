@@ -14,7 +14,7 @@ use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 18] = [
+pub const RUNTIME: [(&str, &str); 19] = [
     ("python.c", include_str!("../../runtime/python.c")),
     ("crypto.c", include_str!("../../runtime/crypto.c")),
     ("wasm/sjlj.c", include_str!("../../runtime/wasm/sjlj.c")),
@@ -25,6 +25,7 @@ pub const RUNTIME: [(&str, &str); 18] = [
     ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
     ("text.c", include_str!("../../runtime/text.c")),
+    ("pattern.c", include_str!("../../runtime/pattern.c")),
     ("list.c", include_str!("../../runtime/list.c")),
     ("map.c", include_str!("../../runtime/map.c")),
     ("files.c", include_str!("../../runtime/files.c")),
@@ -34,7 +35,7 @@ pub const RUNTIME: [(&str, &str); 18] = [
     ("json.h", include_str!("../../runtime/json.h")),
     ("plain_rt.h", include_str!("../../runtime/plain_rt.h")),
 ];
-const CORE_SOURCES: [&str; 7] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"];
+const CORE_SOURCES: [&str; 8] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c"];
 
 fn llt(t: &Ty) -> &'static str {
     let n = t.name();
@@ -763,6 +764,9 @@ impl<'a> Gen<'a> {
         if op == "password" {
             return Ok(self.truthy("pl_password_check", &format!("ptr {}, ptr {}", a, b)));
         }
+        if op == "pattern" || op == "pattern_in" {
+            return Ok(self.truthy("pl_pattern_match", &format!("ptr {}, ptr {}, i32 {}", a, b, (op == "pattern") as i32)));
+        }
         if op == "contains" {
             if kind == "text" {
                 return Ok(self.truthy("pl_contains", &format!("ptr {}, ptr {}", a, b)));
@@ -1036,6 +1040,11 @@ impl<'a> Gen<'a> {
                 self.call("ptr", "pl_ui_part", &format!("i32 {}, ptr {}, ptr {}", kind, a, second))
             }
             "upper" | "lower" | "trim" | "words" | "lines" | "letters" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
+            "pattern_all" => self.call("ptr", "pl_pattern_all", &format!("ptr {}, ptr {}", a, vs[1])),
+            "pattern_replace" => {
+                let s = vs.iter().map(|v| format!("ptr {}", v)).collect::<Vec<_>>().join(", ");
+                self.call("ptr", "pl_pattern_replace", &s)
+            }
             "split" | "replace" => {
                 let s = vs.iter().map(|v| format!("ptr {}", v)).collect::<Vec<_>>().join(", ");
                 self.call("ptr", &format!("pl_{}", n), &s)
@@ -2318,7 +2327,7 @@ const PLATFORM_LIMITS: [(&str, &str); 9] = [
     ("call ptr @pl_run_output(", "run other programs"),
     ("; plain-link: ", "call C libraries"),
 ];
-const WASM_SOURCES: [&str; 8] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "wasm/sjlj.c"];
+const WASM_SOURCES: [&str; 9] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "wasm/sjlj.c"];
 
 /// The LLVM IR made for Linux, adjusted for another platform, or an error if the program can't run there.
 fn platform_ir(ir: &str, target: &str) -> Res<String> {
@@ -2355,7 +2364,7 @@ fn platform_ir(ir: &str, target: &str) -> Res<String> {
         .replace("define i32 @main(i32 %argc, ptr %argv)", "define i32 @__main_argc_argv(i32 %argc, ptr %argv)"))
 }
 
-const WINDOWS_SOURCES: [&str; 7] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"];
+const WINDOWS_SOURCES: [&str; 8] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c"];
 
 /// A Windows program, cross-compiled with MinGW-w64 and the Boehm GC built for it (PLAIN_WINDOWS_GC).
 fn build_windows(ir: &str, output: &Path) -> Res<()> {

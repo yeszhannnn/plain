@@ -1397,6 +1397,16 @@ impl Checker {
         self.eq(res, &ratio_t(), m(""))
     }
 
+    /// A pattern written in the program is checked when compiling.
+    fn check_pattern(&self, p: &E, whole: bool) -> Res<()> {
+        if let Ex::Text(s) = &p.k {
+            if let Some(why) = crate::pattern::pattern_problem(s, whole) {
+                return self.fail(format!("The pattern \"{}\" is not understood: {}.", s, why));
+            }
+        }
+        Ok(())
+    }
+
     fn compare(&mut self, e: &E) -> Res<()> {
         let (op, left, right, kind) = match &e.k {
             Ex::Cmp { op, left, right, .. } => (op.clone(), left.clone(), right.clone(), ()),
@@ -1414,6 +1424,12 @@ impl Checker {
             self.eq(&l, &text_t(), Rc::new(move |_| format!("Only text can match a password hash, in \"{}\".", en(&e2))))?;
             self.eq(&r, &text_t(), bad)?;
             return Ok(());
+        }
+        if op == "pattern" || op == "pattern_in" {
+            let (e2, e3) = (e.clone(), e.clone());
+            self.eq(&l, &text_t(), Rc::new(move |_| format!("Only text can be matched with a pattern, in \"{}\".", en(&e2))))?;
+            self.eq(&r, &text_t(), Rc::new(move |_| format!("A pattern is text, in \"{}\".", en(&e3))))?;
+            return self.check_pattern(&right, op == "pattern");
         }
         if op == "starts" || op == "~=" {
             let e2 = e.clone();
@@ -1828,6 +1844,14 @@ impl Checker {
                 self.eq(&a0, &list_t(v), Rc::new(move |c| format!("Only lists can be joined, and \"{}\" is {}.", sub3, c.words(&a03, false))))?;
                 self.eq(&ts[1], &text_t(), m("What goes between the items must be text."))?;
                 Ok(text_t())
+            }
+            "pattern_all" | "pattern_replace" => {
+                for t in &ts {
+                    let e3 = e.clone();
+                    self.eq(t, &text_t(), Rc::new(move |_| format!("\"{}\" works with texts only.", en(&e3))))?;
+                }
+                self.check_pattern(&args[if n == "pattern_all" { 0 } else { 1 }], false)?;
+                Ok(if n == "pattern_all" { list_t(text_t()) } else { text_t() })
             }
             "replace" | "position" => {
                 for t in &ts {

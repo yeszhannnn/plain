@@ -23,7 +23,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
+from .values import (PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
                      app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
                      form_fields, path_match, content_type)
@@ -199,6 +199,12 @@ class Interpreter:
 
     def fail_as(self, kind, msg):
         raise EngError(msg, self.line, self.file, kind)
+
+    def pattern(self, work, source):
+        try:
+            return work()
+        except PatternError as why:
+            self.fail_as("pattern", f'The pattern "{source}" is not understood: {why}.')
 
     def T(self, e):
         return self.types.of(e)
@@ -485,6 +491,8 @@ class Interpreter:
             return b in a
         if e.op == "starts":
             return lower(a).startswith(lower(b))
+        if e.op in ("pattern", "pattern_in"):
+            return self.pattern(lambda: pattern_matches(a, b, e.op == "pattern"), b)
         if e.op == "password":
             m = re.fullmatch(r"pbkdf2-sha256\$([1-9][0-9]*)\$([0-9a-f]{32})\$([0-9a-f]{64})", b)
             if not m or int(m.group(1)) > 10000000:
@@ -587,6 +595,10 @@ class Interpreter:
         if n == "join":
             el = self.T(e.args[0]).args[0]
             return args[1].join(fmt(x, el) for x in a)
+        if n == "pattern_all":
+            return self.pattern(lambda: [args[1][s:t] for s, t in pattern_spans(args[1], a)], a)
+        if n == "pattern_replace":
+            return self.pattern(lambda: pattern_replace(a, args[1], args[2]), args[1])
         if n == "replace":
             if not args[1]:
                 return a

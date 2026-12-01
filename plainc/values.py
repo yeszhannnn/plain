@@ -432,3 +432,267 @@ def app_icon(name):
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" '
             'fill="#2a5bd7"/><text x="50" y="68" font-size="56" text-anchor="middle" fill="#fff" '
             f'font-family="sans-serif">{letter}</text></svg>')
+
+
+# ───────────── patterns (regular expressions) ─────────────
+# The same grammar and the same messages as runtime/pattern.c: this is a copy of its compiler that counts the
+# instructions it would make (so "too long" is decided the same way) and writes a Python regular expression with
+# the same meaning, which does the matching.
+
+PATTERN_MAX_CODE = 100000
+PATTERN_MAX_COUNT = 1000
+
+
+class PatternError(Exception):
+    pass
+
+
+def _alnum(c):
+    return c is not None and (48 <= c <= 57 or 65 <= c <= 90 or 97 <= c <= 122)
+
+
+_SHORT = {"d": [(48, 57)], "w": [(48, 57), (65, 90), (97, 122), (95, 95)], "s": [(32, 32), (9, 13)]}
+
+
+def _escaped(e):
+    return 10 if e == ord("n") else 9 if e == ord("t") else e
+
+
+def _class_rx(neg, ranges):
+    body = "".join(f"\\U{lo:08x}" + (f"-\\U{hi:08x}" if hi != lo else "") for lo, hi in ranges)
+    return "[" + ("^" if neg else "") + body + "]"
+
+
+class _PatternCompiler:
+    def __init__(self, source):
+        self.p = [ord(c) for c in source]
+        self.i = 0
+        self.len = 0
+
+    def emit(self, k=1):
+        if self.len + k > PATTERN_MAX_CODE:
+            raise PatternError("the pattern is too long")
+        self.len += k
+
+    def peek(self):
+        return self.p[self.i] if self.i < len(self.p) else None
+
+    def cls(self):
+        neg = False
+        ranges = []
+        if self.peek() == ord("^"):
+            neg = True
+            self.i += 1
+        first = True
+        while True:
+            ch = self.peek()
+            if ch is None:
+                raise PatternError("a [ is not closed")
+            if ch == ord("]") and not first:
+                break
+            first = False
+            self.i += 1
+            lo = ch
+            if ch == ord("\\"):
+                e = self.peek()
+                if e is None:
+                    raise PatternError("it ends with \\")
+                self.i += 1
+                if chr(e) in _SHORT:
+                    ranges += _SHORT[chr(e)]
+                    continue
+                if chr(e) in "DWS":
+                    raise PatternError("\\D, \\W and \\S can't be inside [ ]")
+                if _alnum(e) and chr(e) not in "nt":
+                    raise PatternError("it has an escape it does not know")
+                lo = _escaped(e)
+            hi = lo
+            if self.peek() == ord("-") and self.i + 1 < len(self.p) and self.p[self.i + 1] != ord("]"):
+                self.i += 1
+                hi = self.peek()
+                self.i += 1
+                if hi == ord("\\"):
+                    e = self.peek()
+                    if e is None:
+                        raise PatternError("it ends with \\")
+                    self.i += 1
+                    if _alnum(e) and chr(e) not in "nt":
+                        raise PatternError("it has an escape it does not know")
+                    hi = _escaped(e)
+                if hi < lo:
+                    raise PatternError("a range in [ ] is the wrong way round")
+            ranges.append((lo, hi))
+        self.i += 1
+        self.emit()
+        return _class_rx(neg, ranges)
+
+    def atom(self):
+        """The Python form of one atom, or None if there is none here."""
+        ch = self.peek()
+        if ch is None or ch in (ord("|"), ord(")")):
+            return None
+        self.i += 1
+        c = chr(ch)
+        if c == "(":
+            if self.peek() == ord("?"):
+                if self.i + 1 < len(self.p) and self.p[self.i + 1] == ord(":"):
+                    self.i += 2
+                else:
+                    raise PatternError("(? is only allowed as (?:")
+            inner = self.alt()
+            if self.peek() != ord(")"):
+                raise PatternError("a ( is not closed")
+            self.i += 1
+            return "(?:" + inner + ")"
+        if c == "[":
+            return self.cls()
+        if c in ".^$":
+            self.emit()
+            return {".": ".", "^": "^", "$": "\\Z"}[c]
+        if c in "*+?{":
+            raise PatternError("*, +, ? or { } has nothing to repeat")
+        if c == "\\":
+            e = self.peek()
+            if e is None:
+                raise PatternError("it ends with \\")
+            self.i += 1
+            if chr(e) in "dwsDWS":
+                self.emit()
+                return _class_rx(chr(e) in "DWS", _SHORT[chr(e).lower()])
+            if _alnum(e) and chr(e) not in "nt":
+                raise PatternError("it has an escape it does not know")
+            self.emit()
+            return re.escape(chr(_escaped(e)))
+        self.emit()
+        return re.escape(c)
+
+    def number(self):
+        v, any_ = 0, False
+        while self.peek() is not None and 48 <= self.peek() <= 57:
+            if v < 100000:
+                v = v * 10 + self.peek() - 48
+            self.i += 1
+            any_ = True
+        return v if any_ else None
+
+    def seq(self):
+        out = []
+        while True:
+            start = self.len
+            a = self.atom()
+            if a is None:
+                return "".join(out)
+            q = self.peek()
+            if q == ord("*"):
+                lo, hi, qs = 0, -1, "*"
+            elif q == ord("+"):
+                lo, hi, qs = 1, -1, "+"
+            elif q == ord("?"):
+                lo, hi, qs = 0, 1, "?"
+            elif q == ord("{"):
+                self.i += 1
+                lo = self.number()
+                if lo is None:
+                    raise PatternError("{ } is not a count")
+                hi = lo
+                if self.peek() == ord(","):
+                    self.i += 1
+                    hi = self.number()
+                    if hi is None:
+                        hi = -1
+                if self.peek() != ord("}"):
+                    raise PatternError("{ } is not a count")
+                if lo > PATTERN_MAX_COUNT or hi > PATTERN_MAX_COUNT:
+                    raise PatternError("a count is too large")
+                if hi != -1 and hi < lo:
+                    raise PatternError("the counts in { } are the wrong way round")
+                qs = "{%d}" % lo if hi == lo else "{%d,}" % lo if hi == -1 else "{%d,%d}" % (lo, hi)
+            else:
+                out.append(a)
+                continue
+            self.i += 1
+            lazy = ""
+            if self.peek() == ord("?"):
+                lazy = "?"
+                self.i += 1
+            if self.peek() is not None and chr(self.peek()) in "*+?{":
+                raise PatternError("*, +, ? or { } has nothing to repeat")
+            blen = self.len - start
+            self.len = start
+            for _ in range(lo):
+                self.emit(blen)
+            if hi == -1:
+                self.emit(2)
+                self.emit(blen)
+                self.emit(2)
+            else:
+                for _ in range(hi - lo):
+                    self.emit(1)
+                    self.emit(blen)
+            out.append("(?:" + a + ")" + qs + lazy)
+
+    def alt(self):
+        start = self.len
+        a = self.seq()
+        if self.peek() != ord("|"):
+            return a
+        alen = self.len - start
+        self.len = start
+        self.emit(1)
+        self.emit(alen)
+        self.emit(1)
+        self.i += 1
+        return a + "|" + self.alt()
+
+
+_PATTERNS = {}
+
+
+def pattern_problem(source, whole=False):
+    """Why the pattern can't be used, or None."""
+    try:
+        compile_pattern(source, whole)
+    except PatternError as e:
+        return str(e)
+    return None
+
+
+def compile_pattern(source, whole=False):
+    key = (source, whole)
+    if key not in _PATTERNS:
+        c = _PatternCompiler(source)
+        rx = c.alt()
+        if c.peek() == ord(")"):
+            raise PatternError("a ) has no (")
+        c.emit(2 if whole else 1)
+        _PATTERNS[key] = re.compile(rx, re.ASCII)
+    return _PATTERNS[key]
+
+
+def pattern_matches(text, source, whole):
+    rx = compile_pattern(source, whole)
+    return (rx.fullmatch(text) if whole else rx.search(text)) is not None
+
+
+def pattern_spans(text, source):
+    """Where every match is, left to right; a match of no letters is skipped."""
+    rx = compile_pattern(source)
+    out, pos = [], 0
+    while pos <= len(text):
+        m = rx.search(text, pos)
+        if not m:
+            break
+        if m.end() == m.start():
+            pos = m.start() + 1
+            continue
+        out.append(m.span())
+        pos = m.end()
+    return out
+
+
+def pattern_replace(text, source, by):
+    pieces, at = [], 0
+    for s, e in pattern_spans(text, source):
+        pieces += [text[at:s], by]
+        at = e
+    return "".join(pieces) + text[at:]

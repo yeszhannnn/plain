@@ -166,6 +166,20 @@ say every n in (1, 2, 3 and 4) where n is even.
   type is generic: each use gets its own copy.
 - The first word of a definition must be your own word (`to show …` is not allowed: `show` prints).
 
+## Patterns
+
+```plain
+set line to "Order 12 has 3 items, sent 2026-12-01.".
+say every match of the pattern "[0-9]+" in line.
+say line with every match of the pattern "[0-9]" replaced by "#".
+if "2026-12-01" matches the pattern "\\d{4}-\\d{2}-\\d{2}", say "a date".
+if line contains a match for the pattern "items?", say "has items".
+```
+
+`matches the pattern` needs the whole text; `contains a match for the pattern` needs a part. Patterns have
+`. [a-z] [^…] \d \w \s ^ $ * + ? {m,n} ( ) (?: ) |` (lazy with `?` after a repeat). Inside quotes `\` is
+written `\\`. A pattern written in the program is checked when compiling.
+
 ## Kinds of things
 
 ```plain

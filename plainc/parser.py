@@ -22,7 +22,8 @@ from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, sho
 BINOPS = {"PLUS": ("+", 1), "MINUS": ("-", 1), "MUL": ("*", 2), "TIMES": ("*", 2), "DIV": ("/", 2),
           "MOD": ("%", 2), "POW": ("^", 3)}
 CMPOPS = {"GT": ">", "LT": "<", "GE": ">=", "LE": "<=", "NE": "!=", "IS": "==",
-          "CONTAINS": "contains", "STARTS": "starts", "PWMATCH": "password"}
+          "CONTAINS": "contains", "STARTS": "starts", "PWMATCH": "password", "PATMATCH": "pattern",
+          "PATFIND": "pattern_in"}
 PREFIX_BUILTINS = {"LENGTH": "length", "SUM": "sum", "AVERAGE": "average", "LARGEST": "largest",
                    "SMALLEST": "smallest", "SQRT": "sqrt", "ABS": "abs", "WORDSOF": "words", "LINESOF": "lines",
                    "LETTERSOF": "letters", "CONTENTS": None, "SIN": "sin", "COS": "cos", "TAN": "tan",
@@ -717,6 +718,12 @@ class Parser:
             if not res:
                 self.err("Write it like: a random decimal from 0 to 1.")
             return res
+        if k == "PATALL":           # every match of the pattern "[0-9]+" in line
+            res = []
+            for x, j in self.exprs(toks, i + 1):
+                if is_word(toks[j] if j < len(toks) else None, "in"):
+                    res += [(Builtin("pattern_all", [x, t_]), m) for t_, m in self.tight(toks, j + 1)]
+            return res
         if k == "POSITION":
             res = []
             for x, j in self.exprs(toks, i + 1):
@@ -1083,7 +1090,11 @@ class Parser:
             count = self.arity.get((a.scope, a.func, a.name)) if isinstance(a, Var) else None
             return [(Apply(a, args), m) for args, m in self.apply_args(toks, j + 1, count)]
         res = []
-        if is_word(t, "with"):
+        if is_word(t, "with") and j + 1 < len(toks) and toks[j + 1].kind == "PATALL":
+            for x, m in self.exprs(toks, j + 2):     # line with every match of the pattern "x" replaced by "y"
+                if m < len(toks) and toks[m].kind == "REPLACED":
+                    res += [(Builtin("pattern_replace", [a, x, y]), p) for y, p in self.primaries(toks, m + 1)]
+        elif is_word(t, "with"):
             for x, m in self.exprs(toks, j + 1):
                 if m < len(toks) and toks[m].kind == "REPLACED":
                     res += [(Builtin("replace", [a, x, y]), p) for y, p in self.primaries(toks, m + 1)]

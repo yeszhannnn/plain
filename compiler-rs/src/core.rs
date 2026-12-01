@@ -519,12 +519,14 @@ pub fn cmp_words(op: &str) -> &'static str {
         "==" | "~=" => "is",
         "contains" => "contains",
         "password" => "matches the password hash",
+        "pattern" => "matches the pattern",
+        "pattern_in" => "contains a match for the pattern",
         _ => "starts with",
     }
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 68] = [
+const BUILTIN_FORMS: [(&str, &str); 70] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -584,6 +586,8 @@ const BUILTIN_FORMS: [(&str, &str); 68] = [
     ("kind_name", "the kind name of {0}"),
     ("to_exact", "{0} exactly"),
     ("password_hash", "{0} hashed as a password"),
+    ("pattern_all", "every match of the pattern {0} in {1}"),
+    ("pattern_replace", "{0} with every match of the pattern {1} replaced by {2}"),
     ("ui_page", "a page titled {0} with {1}"),
     ("ui_heading", "a heading saying {0}"),
     ("ui_paragraph", "a paragraph saying {0}"),

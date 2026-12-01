@@ -197,6 +197,29 @@ an item has a cost (exact number).
 
 Parts of text are glued with `and then` or `followed by` (section 5.1), also in the value of a name: `set greeting to "Hi" and then name and then "!"`. `add "!" to greeting` glues text onto a name without a space.
 
+### 3.6.1 Patterns
+
+A pattern (a regular expression) describes a shape of text:
+
+| Written | Result |
+|---|---|
+| `x matches the pattern "[0-9]+"` | yes if the **whole** text has the shape |
+| `x contains a match for the pattern "[0-9]+"` (also `has a match for`) | yes if some part of the text has it |
+| `every match of the pattern "[0-9]+" in x` (also `each match`) | a list of the matching parts, left to right |
+| `x with every match of the pattern "[0-9]+" replaced by "#"` | every matching part replaced by the text (taken as it is) |
+
+The patterns are the same everywhere (the interpreter, native programs, WebAssembly, Windows):
+
+- letters stand for themselves; `.` is any letter except a line break; `\n` and `\t` are a line break and a tab; `\` before a sign that is not a letter or digit makes it plain (`\.`, `\(`, `\\`);
+- `[abc]`, `[a-z]`, `[^0-9]` are one letter from a set (or not from it); `]` right after `[` or `[^` is itself; `\d` (digit), `\w` (Latin letter, digit or `_`) and `\s` (space, tab, line break) can be used inside, and `\D`, `\W`, `\S` (their opposites) outside;
+- `^` is the start of the text and `$` its end (not of each line);
+- `*` (0 or more), `+` (1 or more), `?` (0 or 1), `{3}`, `{2,}`, `{2,5}` repeat what is before them as many times as they can; with `?` after them (`*?`, `{2,5}?`) as few times as they can;
+- `( )` and `(?: )` group, `|` gives choices; the first choice that leads to a match is taken (`a|ab` finds `a` in `ab`).
+
+Letters are counted as letters (not bytes), so `.` is one `é`. Matches are found from left to right; a match of no letters is not counted in `every match of` and is not replaced. Inside quotes in a program `\` is written `\\` (section 1.2): `"\\d+"`.
+
+A pattern written in the program is checked when compiling: `x matches the pattern "(ab"` gives `The pattern "(ab" is not understood: a ( is not closed.` A pattern that is only known when running gives the same message as an error of kind `pattern`. Matching that takes more than 100 million steps in a native program stops with `The pattern "…" takes too long on this text.`
+
 ### 3.7 `it`
 
 `it` means the last name that was set or changed above in the text. What `it` means is decided when compiling, from the order of the sentences.
@@ -642,6 +665,7 @@ use the package "colours".
 | contains | `contains`, `contain`, `includes` (text, a list, a table by key) |
 | starts with | `starts with`, `begins with` |
 | password | `matches the password hash` (section 9.7.1) |
+| pattern | `matches the pattern`, `contains a match for the pattern` (section 3.6.1) |
 
 - Whole, decimal and exact numbers can be compared with each other, except decimal with exact. Texts are compared by letter codes.
 - `is` for text is exact and minds the case. `contains` and `starts with` for text don't mind the case.
@@ -828,7 +852,7 @@ fail with "Age must be positive".
 - `try to <action>` catches the error of one action; `, and if that fails, <action>` adds what to do in the same sentence. Without it the error is simply skipped.
 - `the error` (also `what went wrong`) is the text of the last caught error.
 - `fail with "…"` stops the program with your own error. Inside `try` it is caught like any other. `fail with "Card declined" as "payment"` gives it a kind.
-- `the error kind` (also `the kind of error`) is the kind of the last caught error: `math` (division by zero, roots, logarithms, exact numbers too large), `list`, `table`, `text`, `number` (text that is not a number), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` did not fit), `function`, `money`, `python`, `database`, `library`, a kind given in `fail with … as …`, or `failure` for the rest.
+- `the error kind` (also `the kind of error`) is the kind of the last caught error: `math` (division by zero, roots, logarithms, exact numbers too large), `list`, `table`, `text`, `number` (text that is not a number), `file`, `network`, `json`, `input`, `nothing`, `kind` (`as a dog` did not fit), `function`, `pattern`, `money`, `python`, `database`, `library`, a kind given in `fail with … as …`, or `failure` for the rest.
 - Every runtime error is caught: an item outside a list, a missing file, division by zero, network and JSON errors, `fail with`.
 - `stop the loop` and `give back` inside `try` work as usual.
 

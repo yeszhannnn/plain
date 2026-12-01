@@ -534,6 +534,20 @@
       "matches password hash",
       "matches hash"
     ],
+    "PATMATCH": [
+      "matches pattern",
+      "match pattern"
+    ],
+    "PATFIND": [
+      "contains match for pattern",
+      "contain match for pattern",
+      "has match for pattern",
+      "have match for pattern"
+    ],
+    "PATALL": [
+      "every match of pattern",
+      "each match of pattern"
+    ],
     "EXACTLY": [
       "exactly",
       "as exact number"

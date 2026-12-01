@@ -1194,6 +1194,32 @@ class ExactNumbers(unittest.TestCase):
         self.assertEqual(native(text)[0], expected)
 
 
+class Patterns(unittest.TestCase):
+    CASES = [("a|ab", "abab"), ("(?:ab)+?", "ababab"), ("a*", "baaac"), ("^a", "aa"), ("a$", "aa"), ("[^\\d ]+", "x1 yz2"),
+             ("\\w+@\\w+", "me@here, you@there"), ("[a-]+", "a-b--a"), ("é+", "ééaé"), ("x{2,3}", "xxxxxxx"),
+             ("(a|b)*c", "ababcabc"), ("\\s", "a b\tc"), ("", "ab"), (".", "a\nb"), ("[]a]+", "]a]b")]
+
+    def test_interpreter_and_native_agree(self):
+        q = lambda s: '"' + s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t") + '"'
+        text = "".join(f"set p to {q(p)}.\nset t to {q(t)}.\n"
+                       "say (every match of the pattern p in t) joined with \"/\".\n"
+                       "say t with every match of the pattern p replaced by \"_\".\n"
+                       "if t matches the pattern p, say \"whole\".\n"
+                       "if t contains a match for the pattern p, say \"part\".\n" for p, t in self.CASES)
+        out = run_text(text)
+        self.assertEqual(native(text)[0], out)
+        self.assertEqual(out.split("\n")[:3], ["a/a", "_b_b", "part"])
+
+    def test_bad_patterns(self):
+        for p, why in [("(a", "a ( is not closed"), ("a)", "a ) has no ("), ("[b-a]", "a range in [ ] is the wrong way round"),
+                       ("a**", "*, +, ? or { } has nothing to repeat"), ("(?=a)", "(? is only allowed as (?:"),
+                       ("a{1001}", "a count is too large"), ("\\q", "it has an escape it does not know")]:
+            text = f'set p to "{p.replace(chr(92), chr(92) * 2)}".\ntry to say every match of the pattern p in "a", and if that fails, say the error.\n'
+            expected = f'The pattern "{p}" is not understood: {why}.\n'
+            self.assertEqual(run_text(text), expected)
+            self.assertEqual(native(text)[0], expected)
+
+
 class CommandWordsAsNames(unittest.TestCase):
     def test_command_words_can_be_names(self):
         text = ("set output to 5.\nset double to output times 2.\nsay output and then double.\ndouble double.\n"
@@ -1207,7 +1233,7 @@ class CommandWordsAsNames(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
                      "WebAssembly needs wasi-libc and node")
 class WebAssembly(unittest.TestCase):
-    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money"]
+    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns"]
 
     def test_examples_run_the_same(self):
         tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
@@ -1318,6 +1344,9 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
+    'if "x" matches the pattern "(a", say 1.\n',
+    'say every match of the pattern "a{3,1}" in "aaa".\n',
+    'if 5 contains a match for the pattern "5", say 1.\n',
     'set x to 1, "two" and 3.\n',
     "stop the loop.\n",
     'a book has a title.\nset b to a new book with title "x".\nset the title of b to 5.\n',

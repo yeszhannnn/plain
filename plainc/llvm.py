@@ -23,7 +23,7 @@ from .types import BOOL, FLOAT, INT, RATIO, TEXT, desc
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(HERE, "runtime")
-CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"]
+CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c"]
 NET_SOURCES = ["net.c"]
 BOT_SOURCES = ["telegram.c"]
 WEB_SOURCES = ["telegram.c", "web.c"]     # visitors keep "their ..." the same way bot users do
@@ -498,6 +498,8 @@ class Gen:
             return self.truthy("pl_starts", f"ptr {a}, ptr {b}")
         if e.op == "password":
             return self.truthy("pl_password_check", f"ptr {a}, ptr {b}")
+        if e.op in ("pattern", "pattern_in"):
+            return self.truthy("pl_pattern_match", f"ptr {a}, ptr {b}, i32 {int(e.op == 'pattern')}")
         if e.op == "contains":
             if e.kind == "text":
                 return self.truthy("pl_contains", f"ptr {a}, ptr {b}")
@@ -663,6 +665,10 @@ class Gen:
             return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
+        if n == "pattern_all":
+            return self.call("ptr", "pl_pattern_all", f"ptr {a}, ptr {vs[1]}")
+        if n == "pattern_replace":
+            return self.call("ptr", "pl_pattern_replace", ", ".join(f"ptr {v}" for v in vs))
         if n in ("split", "replace"):
             return self.call("ptr", f"pl_{n}", ", ".join(f"ptr {v}" for v in vs))
         if n == "join":
@@ -1486,7 +1492,7 @@ PLATFORM_LIMITS = [("call ptr @pl_fetch(", "fetch pages from the network"), ("ca
                    ("call ptr @pl_db_query(", "use a database"), ("call i64 @pl_py_call(", "call Python"),
                    ("call i64 @pl_run(", "run other programs"), ("call ptr @pl_run_output(", "run other programs"),
                    ("; plain-link: ", "call C libraries")]
-WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "wasm/sjlj.c"]
+WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "wasm/sjlj.c"]
 WASM_FLAGS = ["--target=wasm32-wasi", "-nostdlibinc", "-isystem", "/usr/include/wasm32-wasi",
               "-mllvm", "-wasm-enable-sjlj", "-mexception-handling"]
 
@@ -1507,7 +1513,7 @@ def platform_ir(ir, target):
     return ir
 
 
-WINDOWS_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c"]
+WINDOWS_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c"]
 
 
 def windows_flags():

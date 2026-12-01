@@ -14,7 +14,7 @@ GROUPS = {
                               "PARALLEL", "BACKGROUND", "WAIT"],
     "keyword.operator.word.plain": ["IS", "AND", "OR", "NOT", "PLUS", "MINUS", "TIMES", "MUL", "DIV", "MOD", "POW",
                                     "GT", "LT", "GE", "LE", "NE", "CONTAINS", "STARTS", "CONCAT", "APPLY",
-                                    "PWMATCH", "WHERE"],
+                                    "PWMATCH", "PATMATCH", "PATFIND", "WHERE"],
     "support.function.plain": None,     # every other phrase of the language
 }
 

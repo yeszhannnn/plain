@@ -70,6 +70,7 @@ guessing:
 | values | whole numbers, decimals, exact numbers (`0.1 exactly + 0.2 exactly is 0.3 exactly`), text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
 | your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind |
 | functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`); command words can be names (`set output to 5`) |
+| text | Unicode-aware case, splitting, joining; patterns (`x matches the pattern "\\d+"`, `every match of the pattern … in x`), checked when compiling |
 | control | `if` / `otherwise`, loops over lists, ranges and conditions, `try` with kinds of errors |
 | lists | sorting by any key, `every x in xs where …`, `… for every x in xs`, `the x in xs with the largest …` |
 | parallel | `… for every x in xs, at the same time` runs in threads; `set job to …, in the background` and `the result of job`; both checked to be safe |
@@ -159,6 +160,7 @@ numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](be
 | `examples/functions.eng` | functions as values, closures, higher-order functions |
 | `examples/parallel.eng` | work done at the same time |
 | `examples/money.eng` | exact money and explicit rounding |
+| `examples/patterns.eng` | patterns: finding, checking and replacing parts of text |
 | `examples/words.eng` | your own adjectives, names of several words, kinds of errors |
 | `examples/web/notes.eng` | a site with forms, a database and a template |
 | `examples/bridge.eng` | calling C and Python |

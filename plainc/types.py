@@ -18,6 +18,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
                    lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
+from .values import pattern_problem
 
 
 class TVar:
@@ -767,6 +768,13 @@ class Checker:
         e.money = "rational"
         self.eq(res, RATIO, "")
 
+    def check_pattern(self, p, whole):
+        """A pattern written in the program is checked when compiling."""
+        if isinstance(p, Text):
+            why = pattern_problem(p.value, whole)
+            if why:
+                self.fail(f'The pattern "{p.value}" is not understood: {why}.')
+
     def compare(self, e):
         l, r = self.expr(e.left), self.expr(e.right)
         op = e.op
@@ -774,6 +782,11 @@ class Checker:
         if op == "password":
             self.eq(l, TEXT, f'Only text can match a password hash, in "{english(e)}".')
             self.eq(r, TEXT, bad)
+            return
+        if op in ("pattern", "pattern_in"):
+            self.eq(l, TEXT, f'Only text can be matched with a pattern, in "{english(e)}".')
+            self.eq(r, TEXT, f'A pattern is text, in "{english(e)}".')
+            self.check_pattern(e.right, op == "pattern")
             return
         if op in ("starts", "~="):
             self.eq(l, TEXT, f'Only text can start with something, in "{english(e)}".')
@@ -979,6 +992,11 @@ class Checker:
             self.eq(a0, ListT(self.new()), lambda: f'Only lists can be joined, and "{sub}" is {words(a0)}.')
             self.eq(ts[1], TEXT, "What goes between the items must be text.")
             return TEXT
+        if n in ("pattern_all", "pattern_replace"):
+            for t in ts:
+                self.eq(t, TEXT, lambda: f'"{english(e)}" works with texts only.')
+            self.check_pattern(e.args[0 if n == "pattern_all" else 1], False)
+            return ListT(TEXT) if n == "pattern_all" else TEXT
         if n == "replace":
             for t in ts:
                 self.eq(t, TEXT, lambda: f'"{english(e)}" works with texts only.')

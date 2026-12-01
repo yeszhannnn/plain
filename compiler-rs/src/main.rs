@@ -6,6 +6,7 @@ mod fmt;
 mod llvm;
 mod packages;
 mod parser;
+mod pattern;
 mod pyfmt;
 mod syntax;
 mod types;
