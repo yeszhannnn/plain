@@ -1030,6 +1030,8 @@ class Tools(unittest.TestCase):
                  "params": {"textDocument": {"uri": uri}, "contentChanges": [{"text": "set x to 5.\nsay x plus (1 times 2).\n"}]}},
                 {"jsonrpc": "2.0", "id": 2, "method": "textDocument/hover",
                  "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 0}}},
+                {"jsonrpc": "2.0", "id": 4, "method": "textDocument/completion",
+                 "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 0}}},
                 {"jsonrpc": "2.0", "id": 3, "method": "shutdown"}, {"jsonrpc": "2.0", "method": "exit"}]
         p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "lsp"],
                            input=b"".join(frame(m) for m in msgs), capture_output=True, timeout=120)
@@ -1046,6 +1048,22 @@ class Tools(unittest.TestCase):
         self.assertEqual(diags[1], [])
         hover = next(m for m in got if m.get("id") == 2)["result"]["contents"]["value"]
         self.assertIn("say x plus (1 times 2).", hover)
+        items = next(m for m in got if m.get("id") == 4)["result"]["items"]
+        self.assertEqual(items[0], {"label": "x", "kind": 6, "detail": "a name"})
+        self.assertIn("for every", [i["label"] for i in items])
+
+    def test_editor_grammar_is_made_from_the_vocabulary(self):
+        import json
+        import re
+        sys.path.insert(0, os.path.join(ROOT, "tools"))
+        import make_grammar
+        path = os.path.join(ROOT, "editors", "vscode", "syntaxes", "plain.tmLanguage.json")
+        with open(path, encoding="utf-8") as f:
+            self.assertEqual(f.read(), make_grammar.text(), "run python3 tools/make_grammar.py")
+        for p in json.loads(make_grammar.text())["patterns"]:
+            for k in ("match", "begin", "end"):
+                if k in p:
+                    re.compile(p[k])
 
 
 class Packages(unittest.TestCase):

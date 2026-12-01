@@ -889,6 +889,7 @@ set counts to page as a table of numbers.
 | `engc.py debug FILE [ARGS…]` | runs the program in the interpreter sentence by sentence: `step`, `next` (over commands and functions), `continue`, `break N`, `delete N`, `show NAME`, `names`, `where` (the commands and functions running), `explain` (how this sentence was read), `quit`. After an uncaught error it stops there so the names can be looked at. Its own messages go to stderr |
 | `engc.py mcp` | сервер Model Context Protocol (stdio) для ИИ-агентов: инструменты `plain_check`, `plain_explain`, `plain_run` (с вводом, аргументами и ограничением времени) и `plain_guide` |
 | `engc.py lsp` | сервер Language Server Protocol для редакторов: ошибки при наборе, при наведении — как прочитано предложение |
+| `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
 `check --json`, `explain` и `fmt` у обоих компиляторов дают одинаковый результат.
 

@@ -10,6 +10,17 @@ from urllib.parse import unquote, urlparse
 
 from .errors import EngError
 
+# completion kinds of the Language Server Protocol
+FUNCTION, CLASS, VARIABLE, KEYWORD = 3, 7, 6, 14
+
+
+def phrases():
+    """Every phrase of the language, once (lexicon.json)."""
+    from .syntax import HERE
+    with open(os.path.join(HERE, "lexicon.json"), encoding="utf-8") as f:
+        words = json.load(f)["words"]
+    return sorted({p for forms in words.values() for p in forms})
+
 
 def read_message(inp):
     length = None
@@ -82,6 +93,36 @@ class Server:
             return None
         return {"contents": {"kind": "markdown", "value": "Read as:\n```\n" + "\n".join(rows) + "\n```"}}
 
+    def complete(self, uri):
+        """Names of this program first (its own words), then the language's phrases."""
+        import re
+        items, seen = [], set()
+
+        def add(label, kind, detail):
+            if label and label not in seen:
+                seen.add(label)
+                items.append({"label": label, "kind": kind, "detail": detail})
+        try:
+            program = self.compile(uri)
+            for name, _, t in program.types.variables("global"):
+                if not name.startswith("their."):
+                    add(name.replace(".", "'s "), VARIABLE, "a name")
+            for name, _, t in program.types.variables("user"):
+                add("their " + name[len("their."):], VARIABLE, "memory of each visitor")
+            for s in program.funcs.sigs if hasattr(program.funcs, "sigs") else []:
+                add(s.display, FUNCTION, "your command or function")
+            for k in (program.types.kinds.by_name.values() if program.types.kinds else []):
+                if k.line:
+                    add(k.name, CLASS, "your kind")
+        except EngError:
+            for m in re.finditer(r"(?im)^\s*(?:set|let)\s+(?:the\s+)?([a-z][\w' ]*?)\s+(?:to|be)\b", self.docs[uri]):
+                add(m.group(1), VARIABLE, "a name")
+            for m in re.finditer(r"(?im)^\s*to\s+(.+?)\s*[,:]?\s*$", self.docs[uri]):
+                add(m.group(1).split(",")[0], FUNCTION, "your command or function")
+        for p in phrases():
+            add(p, KEYWORD, "Plain")
+        return items
+
     def notify(self, method, params):
         write_message(self.out, {"jsonrpc": "2.0", "method": method, "params": params})
 
@@ -89,7 +130,7 @@ class Server:
         method, params, mid = msg.get("method"), msg.get("params") or {}, msg.get("id")
         result = None
         if method == "initialize":
-            result = {"capabilities": {"textDocumentSync": 1, "hoverProvider": True},
+            result = {"capabilities": {"textDocumentSync": 1, "hoverProvider": True, "completionProvider": {}},
                       "serverInfo": {"name": "plain"}}
         elif method in ("textDocument/didOpen", "textDocument/didChange"):
             doc = params["textDocument"]
@@ -100,6 +141,10 @@ class Server:
             uri = params["textDocument"]["uri"]
             self.docs.pop(uri, None)
             self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": []})
+        elif method == "textDocument/completion":
+            uri = params["textDocument"]["uri"]
+            if uri in self.docs:
+                result = {"isIncomplete": False, "items": self.complete(uri)}
         elif method == "textDocument/hover":
             uri = params["textDocument"]["uri"]
             if uri in self.docs:

@@ -1,0 +1,28 @@
+{
+  "name": "plain-language",
+  "displayName": "Plain",
+  "description": "Plain, a programming language for the age of AI written as plain English: highlighting, problems as you type, completion, and how each sentence was read.",
+  "version": "0.1.0",
+  "publisher": "plain",
+  "license": "MIT OR Apache-2.0",
+  "repository": {"type": "git", "url": "https://github.com/yeszhannnn/plain"},
+  "engines": {"vscode": "^1.85.0"},
+  "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:plain"],
+  "contributes": {
+    "languages": [{"id": "plain", "aliases": ["Plain"], "extensions": [".eng"], "configuration": "./language-configuration.json"}],
+    "grammars": [{"language": "plain", "scopeName": "source.plain", "path": "./syntaxes/plain.tmLanguage.json"}],
+    "configuration": {
+      "title": "Plain",
+      "properties": {
+        "plain.server": {
+          "type": "array",
+          "default": ["python3", "engc.py", "lsp"],
+          "description": "The command that starts the Plain language server (engc.py lsp). Give the full path to engc.py if it is not in the open folder."
+        }
+      }
+    }
+  },
+  "dependencies": {"vscode-languageclient": "^9.0.1"}
+}

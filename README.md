@@ -61,8 +61,9 @@ guessing:
   tools `plain_check`, `plain_explain`, `plain_run` and `plain_guide`.
 - `plain check program.eng --json` gives one line of JSON:
   `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
-- `python3 engc.py lsp` is a language server: problems as you type, and hovering over a sentence shows
-  how it was read.
+- `python3 engc.py lsp` is a language server: problems as you type, completion, and hovering over a
+  sentence shows how it was read. `editors/vscode` is the VS Code extension (highlighting included).
+- `python3 engc.py debug program.eng` steps through a program: breakpoints, names, the call stack.
 
 ## What the language has
 
