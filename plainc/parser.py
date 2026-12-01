@@ -42,6 +42,8 @@ VALUE_MARKERS = {"find", "calculate", "compute", "get"}
 PARAM_INTRO = {"a", "an", "some"}
 PARAM_SELF = {"someone", "somebody"}
 PLACEHOLDER = "zzparam"
+UI_ONE = {"UI_HEADING": "ui_heading", "UI_PARAGRAPH": "ui_paragraph", "UI_BUTTON": "ui_button",
+          "UI_FIELD": "ui_field", "UI_PASSWORD": "ui_password", "UI_LIST": "ui_list"}
 # Words of the language that may also be names: commands that start a sentence. Once "set output to 5"
 # makes "output" a name, "output" is read both ways, and a sentence that fits both is an error.
 NAMEABLE = {"PRINT", "REPEAT", "ADD", "INC", "SUB", "DEC", "DOUBLE", "HALVE", "KEEP", "REPLY", "EXIT", "RETURN",
@@ -725,6 +727,19 @@ class Parser:
             return self.function_value(toks, i)
         if k in ("CFUNC", "PYFUNC"):
             return self.foreign(toks, i)
+        if k in UI_ONE:              # a heading saying "Notes"
+            return [(Builtin(UI_ONE[k], [x]), j) for x, j in self.tight(toks, i + 1)]
+        if k == "UI_LINK":           # a link saying "Home" to "/"
+            return [(Builtin("ui_link", [x, u]), m) for x, j in self.tight(toks, i + 1)
+                    if j < len(toks) and toks[j].kind == "TO" for u, m in self.tight(toks, j + 1)]
+        if k in ("UI_PAGE", "UI_FORM"):   # a page titled "Notes" with ...: the rest of the sentence or brackets
+            res = []
+            for x, j in self.tight(toks, i + 1):
+                if is_word(toks[j] if j < len(toks) else None, "with") and j + 1 < len(toks):
+                    rest = toks[j + 1:]
+                    res += [(Builtin("ui_page" if k == "UI_PAGE" else "ui_form", [x, b]), len(toks))
+                            for b in unique(self.glued_full(rest))]
+            return res
         if k == "LISTOF":
             items, j = self.item_list(toks, i + 1)
             return [(ListLit(items), j)] if items else []

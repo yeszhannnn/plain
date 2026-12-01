@@ -15,7 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "plain_rt.h"
+#include "json.h"
 
 void pl_users_setup(int n, const char **names, const char **descs);
 void pl_use_user(long long id);
@@ -42,6 +42,44 @@ static int nfields;
 static Buf page;
 static int replies, status;
 static char *location, *cookie;
+
+char *pl_html(const char *s);
+static const char *app = "site", *forced_type;
+
+void pl_web_name(const char *name) { app = pl_strdup(name); }
+
+/* what makes the site installable on a phone's home screen (values.py: app_manifest, app_icon) */
+static void app_files(void) {
+    if (!strcmp(path, "/manifest.webmanifest")) {
+        buf_puts(&page, "{\"name\": ");
+        json_text(&page, app);
+        buf_puts(&page, ", \"short_name\": ");
+        json_text(&page, app);
+        buf_puts(&page, ", \"start_url\": \"/\", \"display\": \"standalone\", \"background_color\": \"#ffffff\", "
+                        "\"theme_color\": \"#2a5bd7\", \"icons\": [{\"src\": \"/icon.svg\", \"sizes\": \"any\", "
+                        "\"type\": \"image/svg+xml\"}]}");
+        forced_type = "application/manifest+json";
+    } else if (!strcmp(path, "/icon.svg")) {
+        char first[8] = "P";
+        size_t n = 1;
+        if (*app) {
+            n = 1;
+            while (((unsigned char)app[n] & 0xC0) == 0x80) n++;   /* one whole letter */
+            memcpy(first, app, n);
+            first[n] = 0;
+            if (n == 1 && first[0] >= 'a' && first[0] <= 'z') first[0] = (char)(first[0] - 32);
+        }
+        buf_puts(&page, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><rect width=\"100\" "
+                        "height=\"100\" rx=\"22\" fill=\"#2a5bd7\"/><text x=\"50\" y=\"68\" font-size=\"56\" "
+                        "text-anchor=\"middle\" fill=\"#fff\" font-family=\"sans-serif\">");
+        buf_puts(&page, pl_html(first));
+        buf_puts(&page, "</text></svg>");
+        forced_type = "image/svg+xml";
+    } else {
+        status = 404;
+        buf_puts(&page, "Not found");
+    }
+}
 
 static void add_field(const char *k, const char *v) {
     char **k2 = GC_MALLOC((nfields + 1) * sizeof *k2), **v2 = GC_MALLOC((nfields + 1) * sizeof *v2);
@@ -226,7 +264,7 @@ static void respond(void) {
         buf_puts(&h, "\r\n");
     } else {
         buf_puts(&h, "Content-Type: ");
-        buf_puts(&h, status == 200 ? content_type(body) : "text/plain; charset=utf-8");
+        buf_puts(&h, forced_type ? forced_type : status == 200 ? content_type(body) : "text/plain; charset=utf-8");
         buf_puts(&h, "\r\n");
     }
     snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", status == 303 ? 0 : strlen(body));
@@ -248,9 +286,9 @@ static void respond(void) {
 int pl_web_next(void) {
     if (client >= 0) {
         if (!handled) {
-            status = 404;
             page.n = 0;
-            buf_puts(&page, "Not found");
+            if (page.p) page.p[0] = 0;
+            app_files();
         }
         respond();
         if (left && --left == 0) {
@@ -318,7 +356,7 @@ int pl_web_next(void) {
         pl_use_user(id);
         page.n = 0;
         if (page.p) page.p[0] = 0;
-        replies = 0, status = 200, handled = 0, location = NULL;
+        replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
         return 1;
     }
 }

@@ -310,3 +310,71 @@ char *pl_join(List *l, const char *desc, const char *sep) {
     }
     return buf_take(&out);
 }
+
+
+/* ── pages: "a page titled ... with ...", built from parts; every text in them is escaped (values.py) ── */
+
+static const char *page_style = ":root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--soft:#f2f2f5;--accent:#2a5bd7}@media(prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--soft:#25252b;--accent:#7aa2ff}}*{box-sizing:border-box}body{margin:0 auto;max-width:42rem;padding:1.25rem;font:1.05rem/1.55 system-ui,-apple-system,sans-serif;color:var(--fg);background:var(--bg)}h1{font-size:1.6rem;line-height:1.25;margin:.5rem 0 1rem}a{color:var(--accent)}form{display:grid;gap:.75rem;margin:1rem 0}label{display:grid;gap:.25rem;font-weight:600}input{font:inherit;padding:.6rem .7rem;border:1px solid #8888;border-radius:.5rem;background:var(--soft);color:inherit}button{font:inherit;font-weight:600;padding:.65rem 1rem;border:0;border-radius:.5rem;background:var(--accent);color:#fff;cursor:pointer}ul{padding-left:1.2rem}li{margin:.3rem 0}";
+
+char *pl_html(const char *s);
+
+char *pl_ui_page(const char *title, const char *body) {
+    Buf b = {0};
+    buf_puts(&b, "<!doctype html><html><head><meta charset=\"utf-8\">"
+                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
+    buf_puts(&b, pl_html(title));
+    buf_puts(&b, "</title><link rel=\"manifest\" href=\"/manifest.webmanifest\">"
+                 "<link rel=\"icon\" href=\"/icon.svg\"><meta name=\"theme-color\" content=\"#2a5bd7\"><style>");
+    buf_puts(&b, page_style);
+    buf_puts(&b, "</style></head><body>");
+    buf_puts(&b, nz(body));
+    buf_puts(&b, "</body></html>");
+    return buf_take(&b);
+}
+
+/* kind: 0 heading, 1 paragraph, 2 button, 3 text field, 4 password field, 5 link (b: where it goes) */
+char *pl_ui_part(int32_t kind, const char *a, const char *b) {
+    static const char *open[] = {"<h1>", "<p>", "<button type=\"submit\">", "<label>", "<label>", "<a href=\""};
+    Buf o = {0};
+    char *x = pl_html(a);
+    buf_puts(&o, open[kind]);
+    if (kind == 5) {
+        buf_puts(&o, pl_html(b));
+        buf_puts(&o, "\">");
+    }
+    buf_puts(&o, x);
+    if (kind == 3 || kind == 4) {
+        buf_puts(&o, "<input name=\"");
+        buf_puts(&o, x);
+        buf_puts(&o, kind == 3 ? "\" type=\"text\"></label>" : "\" type=\"password\"></label>");
+    } else {
+        static const char *close[] = {"</h1>", "</p>", "</button>", "", "", "</a>"};
+        buf_puts(&o, close[kind]);
+    }
+    return buf_take(&o);
+}
+
+char *pl_ui_list(List *l, const char *desc) {
+    Buf o = {0};
+    buf_puts(&o, "<ul>");
+    for (int64_t i = 0; l && i < l->len; i++) {
+        Buf item = {0};
+        buf_puts(&item, "");
+        pl_format(&item, l->items[i], desc);
+        buf_puts(&o, "<li>");
+        buf_puts(&o, pl_html(item.p));
+        buf_puts(&o, "</li>");
+    }
+    buf_puts(&o, "</ul>");
+    return buf_take(&o);
+}
+
+char *pl_ui_form(const char *where, const char *body) {
+    Buf o = {0};
+    buf_puts(&o, "<form method=\"post\" action=\"");
+    buf_puts(&o, pl_html(where));
+    buf_puts(&o, "\">");
+    buf_puts(&o, nz(body));
+    buf_puts(&o, "</form>");
+    return buf_take(&o);
+}

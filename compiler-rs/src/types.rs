@@ -1782,6 +1782,27 @@ impl Checker {
                 self.when_known(a0, move |c, k| d1(c, k), Some(default), false)?;
                 Ok(res)
             }
+            "ui_list" => {
+                let (e3, sub3, a03) = (e.clone(), sub.clone(), a0.clone());
+                let el = self.new();
+                self.eq(
+                    &a0,
+                    &list_t(el),
+                    Rc::new(move |c| format!("\"{}\" needs a list, but \"{}\" is {}.", en(&e3), sub3, c.words(&a03, false))),
+                )?;
+                Ok(text_t())
+            }
+            "ui_page" | "ui_form" | "ui_heading" | "ui_paragraph" | "ui_button" | "ui_field" | "ui_password" | "ui_link" => {
+                for t in &ts {
+                    let (e3, sub3, a03) = (e.clone(), sub.clone(), a0.clone());
+                    self.eq(
+                        t,
+                        &text_t(),
+                        Rc::new(move |c| format!("\"{}\" needs text, but \"{}\" is {}.", en(&e3), sub3, c.words(&a03, false))),
+                    )?;
+                }
+                Ok(text_t())
+            }
             "password_hash" => {
                 let (sub3, a03) = (sub.clone(), a0.clone());
                 self.eq(

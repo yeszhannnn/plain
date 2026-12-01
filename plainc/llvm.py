@@ -653,6 +653,13 @@ class Gen:
                              f"double {a}")
         if n == "password_hash":
             return self.call("ptr", "pl_password_hash", f"ptr {a}")
+        if n in ("ui_page", "ui_form"):
+            return self.call("ptr", f"pl_{n}", f"ptr {a}, ptr {vs[1]}")
+        if n == "ui_list":
+            return self.call("ptr", "pl_ui_list", f"ptr {a}, ptr {self.desc(at.args[0])}")
+        if n.startswith("ui_"):
+            kind = ["ui_heading", "ui_paragraph", "ui_button", "ui_field", "ui_password", "ui_link"].index(n)
+            return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
         if n in ("split", "replace"):
@@ -1343,6 +1350,8 @@ class Gen:
             path = self.expr(persist.path)
             f.emit(f"call void @pl_persist(ptr {path}, ptr @pl.persist, i32 {len(rows)})")
         if web:
+            app = os.path.splitext(os.path.basename(handlers[0].file or self.file or "site"))[0]
+            f.emit(f"call void @pl_web_name(ptr {self.string(app)})")
             return self.web_loop(handlers)
         poll, stop = f.label("bot.poll"), f.label("bot.stop")
         f.start(poll)

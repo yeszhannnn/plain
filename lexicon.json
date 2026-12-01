@@ -498,6 +498,34 @@
     "ASTEXT": [
       "as text"
     ],
+    "UI_PAGE": [
+      "page titled"
+    ],
+    "UI_HEADING": [
+      "heading saying"
+    ],
+    "UI_PARAGRAPH": [
+      "paragraph saying"
+    ],
+    "UI_BUTTON": [
+      "button saying"
+    ],
+    "UI_LINK": [
+      "link saying"
+    ],
+    "UI_FORM": [
+      "form sending to",
+      "form posting to"
+    ],
+    "UI_FIELD": [
+      "text field named"
+    ],
+    "UI_PASSWORD": [
+      "password field named"
+    ],
+    "UI_LIST": [
+      "list showing"
+    ],
     "HASHED_PW": [
       "hashed as password",
       "as password hash"

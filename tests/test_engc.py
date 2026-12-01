@@ -506,6 +506,45 @@ class Sites(unittest.TestCase):
             if os.path.exists(db):
                 os.remove(db)
 
+    TODO_STEPS = [("GET", "/", {}), ("POST", "/add", {"task": "milk"}), ("POST", "/add", {"task": "<b>tea</b>"}),
+                  ("GET", "/", {}), ("GET", "/manifest.webmanifest", {}), ("GET", "/icon.svg", {}),
+                  ("GET", "/clear", {}), ("GET", "/", {})]
+
+    def test_installable_app_built_from_sentences(self):
+        import json
+        program = os.path.join(EX, "web", "todo.eng")
+        folder = os.path.join(EX, "web")
+        db = os.path.join(folder, "todo.db")
+        exe = os.path.join(BUILD, "todo-app")
+        engc.build(engc.compile_file(program), exe)
+        commands = [[sys.executable, os.path.join(ROOT, "engc.py"), "run", program], [exe]]
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            commands.append([exe + "-rs"])
+        try:
+            results = []
+            for command in commands:
+                if os.path.exists(db):
+                    os.remove(db)
+                results.append(browse(command, self.TODO_STEPS, folder))
+            got = results[0]
+            for other in results[1:]:
+                self.assertEqual(other, got)
+            self.assertEqual(got[0][1], "text/html; charset=utf-8")
+            self.assertIn('<meta name="viewport"', got[0][2])
+            self.assertIn('<link rel="manifest" href="/manifest.webmanifest">', got[0][2])
+            self.assertIn("<ul><li>milk</li><li>&lt;b&gt;tea&lt;/b&gt;</li></ul>", got[3][2])
+            self.assertIn('<form method="post" action="/add"><label>task<input name="task" type="text"></label> '
+                          '<button type="submit">Add</button></form>', got[3][2])
+            self.assertEqual(got[4][1], "application/manifest+json")
+            self.assertEqual(json.loads(got[4][2])["name"], "todo")
+            self.assertEqual(got[5][1], "image/svg+xml")
+            self.assertIn(">T</text>", got[5][2])
+            self.assertIn("<ul></ul>", got[7][2])
+        finally:
+            if os.path.exists(db):
+                os.remove(db)
+
     def test_a_stalled_visitor_holds_up_no_one(self):
         import socket
         import urllib.request

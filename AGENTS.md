@@ -311,6 +311,10 @@ when someone posts to "/add"
 that's all.
 ```
 
+Pages: `reply a page titled "Notes" with a heading saying "Notes" and then a list showing notes and then
+(a form sending to "/add" with a text field named "text" and then a button saying "Add").` Every text is
+escaped; what follows `with` runs to the end of the sentence or bracket. Sites are installable on phones.
+
 Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
 `if the form field "password" matches the password hash stored, set their user to name.`
 (see `examples/web/accounts.eng`). Never store or print the password itself.

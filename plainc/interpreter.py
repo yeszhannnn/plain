@@ -23,7 +23,8 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts, json_text, lines_of, lower,
+from .values import (DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
+                     app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
                      form_fields, path_match, content_type)
 from fractions import Fraction
@@ -554,6 +555,13 @@ class Interpreter:
             return a if isinstance(a, int) else math.ceil(a)
         if n == "round_down":
             return a if isinstance(a, int) else math.floor(a)
+        if n == "ui_page":
+            return ui_page(a, args[1])
+        if n == "ui_list":
+            el = self.T(e.args[0]).args[0]
+            return ui_part(n, [fmt(x, el) for x in a])
+        if n.startswith("ui_"):
+            return ui_part(n, args)
         if n == "password_hash":
             salt = os.urandom(16)
             key = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), salt, 600000)
@@ -1099,6 +1107,11 @@ class Interpreter:
                     self.run_block(h.body)
                     break
             else:
+                app = os.path.splitext(os.path.basename(self.handlers_[0].file or "site"))[0]
+                if path == "/manifest.webmanifest":      # what makes the site installable on a phone
+                    return 200, headers + [("Content-Type", "application/manifest+json")], app_manifest(app)
+                if path == "/icon.svg":
+                    return 200, headers + [("Content-Type", "image/svg+xml")], app_icon(app)
                 return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
         except EngError as err:
             print(err.report(), file=sys.stderr, flush=True)

@@ -524,7 +524,7 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 59] = [
+const BUILTIN_FORMS: [(&str, &str); 68] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -584,6 +584,15 @@ const BUILTIN_FORMS: [(&str, &str); 59] = [
     ("kind_name", "the kind name of {0}"),
     ("to_exact", "{0} exactly"),
     ("password_hash", "{0} hashed as a password"),
+    ("ui_page", "a page titled {0} with {1}"),
+    ("ui_heading", "a heading saying {0}"),
+    ("ui_paragraph", "a paragraph saying {0}"),
+    ("ui_button", "a button saying {0}"),
+    ("ui_field", "a text field named {0}"),
+    ("ui_password", "a password field named {0}"),
+    ("ui_list", "a list showing {0}"),
+    ("ui_link", "a link saying {0} to {1}"),
+    ("ui_form", "a form sending to {0} with {1}"),
 ];
 
 pub fn english(e: &Expr, top: bool) -> String {

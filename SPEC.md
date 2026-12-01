@@ -724,6 +724,31 @@ that's all.
 - Many requests are received and answered at the same time, each in its own thread, so a slow or stalled visitor holds up no one (a visitor gets 15 seconds to send a request). The rules run one after another on requests that have fully arrived, so a rule never sees another rule's half-done changes. Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
 - Порт берётся из переменной окружения `PORT`, по умолчанию 8080. Нельзя совмещать в одной программе правила сайта и бота.
 
+### 9.7.2 Pages built from sentences
+
+```text
+reply a page titled "To do" with a heading saying "To do"
+  and then a list showing texts
+  and then (a form sending to "/add" with a text field named "task" and then a button saying "Add")
+  and then a link saying "Clear the list" to "/clear".
+```
+
+| Sentence | HTML |
+|---|---|
+| `a page titled T with …` | a whole page: `<title>`, a style that reads well on phones and desktops (light and dark), the viewport for phones and a link to the app manifest |
+| `a heading saying T` | `<h1>T</h1>` |
+| `a paragraph saying T` | `<p>T</p>` |
+| `a list showing L` | `<ul>` with one `<li>` per item, printed as `say` prints it |
+| `a link saying T to U` | `<a href="U">T</a>` |
+| `a form sending to U with …` (also `posting to`) | `<form method="post" action="U">…</form>` |
+| `a text field named N`, `a password field named N` | a labelled input; its value arrives as `the form field "N"` |
+| `a button saying T` | a button that sends the form |
+
+- Every text and address put into these parts is escaped for HTML, so a visitor's text can't change the page. The parts are text and are glued with `and then`.
+- What comes after `with` runs to the end of the sentence or the closing bracket, like the body of a function value: put a form in brackets when something follows it.
+- A site serves `/manifest.webmanifest` and `/icon.svg` itself (unless a rule answers them), so on a phone "Add to Home Screen" opens it like an app, named after the program's file. Native mobile apps are not made.
+- `examples/web/todo.eng` is a to-do app built this way.
+
 ### 9.7.1 Accounts and passwords
 
 ```text
@@ -882,5 +907,6 @@ set counts to page as a table of numbers.
 - реестра пакетов с поиском и версиями: пакет — это адрес файла, версия — это адрес (например, тег в пути) плюс хэш в `plain.lock`;
 - отладчика;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
+- native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
 - HTTPS прямо в программе: сайт работает по HTTP, HTTPS даёт обратный прокси (nginx, Caddy);
 - rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7).

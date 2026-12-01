@@ -618,6 +618,15 @@ BUILTIN_FORMS = {
     "kind_name": "the kind name of {0}",
     "to_exact": "{0} exactly",
     "password_hash": "{0} hashed as a password",
+    "ui_page": "a page titled {0} with {1}",
+    "ui_heading": "a heading saying {0}",
+    "ui_paragraph": "a paragraph saying {0}",
+    "ui_button": "a button saying {0}",
+    "ui_field": "a text field named {0}",
+    "ui_password": "a password field named {0}",
+    "ui_list": "a list showing {0}",
+    "ui_link": "a link saying {0} to {1}",
+    "ui_form": "a form sending to {0} with {1}",
 }
 
 

@@ -1021,6 +1021,16 @@ impl<'a> Gen<'a> {
                 self.call("i64", func, &format!("double {}", a))
             }
             "password_hash" => self.call("ptr", "pl_password_hash", &format!("ptr {}", a)),
+            "ui_page" | "ui_form" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}, ptr {}", a, vs[1])),
+            "ui_list" => {
+                let d = self.desc(at.as_ref().unwrap().arg(0));
+                self.call("ptr", "pl_ui_list", &format!("ptr {}, ptr {}", a, d))
+            }
+            "ui_heading" | "ui_paragraph" | "ui_button" | "ui_field" | "ui_password" | "ui_link" => {
+                let kind = ["ui_heading", "ui_paragraph", "ui_button", "ui_field", "ui_password", "ui_link"].iter().position(|x| *x == n).unwrap();
+                let second = if vs.len() > 1 { vs[1].clone() } else { "null".into() };
+                self.call("ptr", "pl_ui_part", &format!("i32 {}, ptr {}, ptr {}", kind, a, second))
+            }
             "upper" | "lower" | "trim" | "words" | "lines" | "letters" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
             "split" | "replace" => {
                 let s = vs.iter().map(|v| format!("ptr {}", v)).collect::<Vec<_>>().join(", ");
@@ -2021,6 +2031,15 @@ impl<'a> Gen<'a> {
             self.emit(format!("call void @pl_persist(ptr {}, ptr @pl.persist, i32 {})", path, rows.len()));
         }
         if web {
+            let f = if handlers[0].file.is_empty() { self.file.clone() } else { handlers[0].file.clone() };
+            let f = if f.is_empty() { "site".to_string() } else { f };
+            let b = basename(&f);
+            let app = match b.rfind('.') {
+                Some(i) if i > 0 => b[..i].to_string(),
+                _ => b,
+            };
+            let s = self.string(&app);
+            self.emit(format!("call void @pl_web_name(ptr {})", s));
             return self.web_loop(handlers);
         }
         let (poll, stop) = (self.label("bot.poll"), self.label("bot.stop"));

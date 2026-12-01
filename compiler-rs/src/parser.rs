@@ -1170,6 +1170,44 @@ impl<'a> Parser<'a> {
         if k == "CFUNC" || k == "PYFUNC" {
             return self.foreign(toks, i);
         }
+        let ui_one = match k {
+            "UI_HEADING" => Some("ui_heading"),
+            "UI_PARAGRAPH" => Some("ui_paragraph"),
+            "UI_BUTTON" => Some("ui_button"),
+            "UI_FIELD" => Some("ui_field"),
+            "UI_PASSWORD" => Some("ui_password"),
+            "UI_LIST" => Some("ui_list"),
+            _ => None,
+        };
+        if let Some(name) = ui_one {
+            // a heading saying "Notes"
+            return Ok(self.tight(toks, i + 1)?.into_iter().map(|(x, j)| (builtin(name, vec![x]), j)).collect());
+        }
+        if k == "UI_LINK" {
+            // a link saying "Home" to "/"
+            let mut res = Vec::new();
+            for (x, j) in self.tight(toks, i + 1)? {
+                if j < toks.len() && toks[j].kind == "TO" {
+                    for (u, m) in self.tight(toks, j + 1)? {
+                        res.push((builtin("ui_link", vec![x.clone(), u]), m));
+                    }
+                }
+            }
+            return Ok(res);
+        }
+        if k == "UI_PAGE" || k == "UI_FORM" {
+            // a page titled "Notes" with ...: the rest of the sentence or brackets
+            let name = if k == "UI_PAGE" { "ui_page" } else { "ui_form" };
+            let mut res = Vec::new();
+            for (x, j) in self.tight(toks, i + 1)? {
+                if is_word(toks.get(j), &["with"]) && j + 1 < toks.len() {
+                    for b in ustr(self.glued_full(&toks[j + 1..])?) {
+                        res.push((builtin(name, vec![x.clone(), b]), toks.len()));
+                    }
+                }
+            }
+            return Ok(res);
+        }
         if k == "LISTOF" {
             let (items, j) = self.item_list(toks, i + 1)?;
             return Ok(if items.is_empty() { vec![] } else { vec![(ex(Ex::ListLit(items)), j)] });

@@ -366,3 +366,69 @@ def content_type(body):
     if s.startswith(("{", "[")):
         return "application/json"
     return "text/plain; charset=utf-8"
+
+
+# ── pages: "a page titled ... with ...", built from parts; every text in them is escaped ──
+
+PAGE_STYLE = (
+    ":root{color-scheme:light dark;--fg:#1d1d1f;--bg:#fff;--soft:#f2f2f5;--accent:#2a5bd7}"
+    "@media(prefers-color-scheme:dark){:root{--fg:#ececf0;--bg:#16161a;--soft:#25252b;--accent:#7aa2ff}}"
+    "*{box-sizing:border-box}"
+    "body{margin:0 auto;max-width:42rem;padding:1.25rem;font:1.05rem/1.55 system-ui,-apple-system,sans-serif;"
+    "color:var(--fg);background:var(--bg)}"
+    "h1{font-size:1.6rem;line-height:1.25;margin:.5rem 0 1rem}"
+    "a{color:var(--accent)}"
+    "form{display:grid;gap:.75rem;margin:1rem 0}"
+    "label{display:grid;gap:.25rem;font-weight:600}"
+    "input{font:inherit;padding:.6rem .7rem;border:1px solid #8888;border-radius:.5rem;background:var(--soft);"
+    "color:inherit}"
+    "button{font:inherit;font-weight:600;padding:.65rem 1rem;border:0;border-radius:.5rem;background:var(--accent);"
+    "color:#fff;cursor:pointer}"
+    "ul{padding-left:1.2rem}li{margin:.3rem 0}"
+)
+
+
+def ui_page(title, body):
+    t = html_escape(title)
+    return ('<!doctype html><html><head><meta charset="utf-8">'
+            '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            f'<title>{t}</title><link rel="manifest" href="/manifest.webmanifest">'
+            '<link rel="icon" href="/icon.svg"><meta name="theme-color" content="#2a5bd7">'
+            f'<style>{PAGE_STYLE}</style></head><body>{body}</body></html>')
+
+
+def ui_part(name, args):
+    """The HTML of one part of a page (runtime: pl_ui_part)."""
+    a = [html_escape(x) for x in args]
+    if name == "ui_heading":
+        return f"<h1>{a[0]}</h1>"
+    if name == "ui_paragraph":
+        return f"<p>{a[0]}</p>"
+    if name == "ui_button":
+        return f'<button type="submit">{a[0]}</button>'
+    if name == "ui_field":
+        return f'<label>{a[0]}<input name="{a[0]}" type="text"></label>'
+    if name == "ui_password":
+        return f'<label>{a[0]}<input name="{a[0]}" type="password"></label>'
+    if name == "ui_link":
+        return f'<a href="{a[1]}">{a[0]}</a>'
+    if name == "ui_form":
+        return f'<form method="post" action="{a[0]}">{args[1]}</form>'
+    if name == "ui_list":
+        return "<ul>" + "".join(f"<li>{x}</li>" for x in a) + "</ul>"
+    raise ValueError(name)
+
+
+def app_manifest(name):
+    """What makes a site installable on a phone's home screen (runtime: web.c)."""
+    return json.dumps({"name": name, "short_name": name, "start_url": "/", "display": "standalone",
+                       "background_color": "#ffffff", "theme_color": "#2a5bd7",
+                       "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml"}]}, ensure_ascii=False)
+
+
+def app_icon(name):
+    first = name[:1] or "P"
+    letter = html_escape(first.upper() if first.isascii() else first)
+    return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="22" '
+            'fill="#2a5bd7"/><text x="50" y="68" font-size="56" text-anchor="middle" fill="#fff" '
+            f'font-family="sans-serif">{letter}</text></svg>')
