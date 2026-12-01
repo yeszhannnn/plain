@@ -721,6 +721,7 @@ that's all.
 - `their …` — память для каждого посетителя: при первом заходе он получает cookie `plain_id`. `remember everything in "site.json"` сохраняет память на диск, как у ботов.
 - Ошибка выполнения в правиле не останавливает сайт: посетитель получает 500 `Something went wrong: …`, сообщение с номером строки пишется в stderr.
 - `x as html` (также `escaped for html`) заменяет `& < > " '` на HTML-сущности. `text filled with values` подставляет вместо `{{name}}` значение `name` из таблицы, уже экранированное для HTML; неизвестные имена остаются как есть.
+- Many requests are received and answered at the same time, each in its own thread, so a slow or stalled visitor holds up no one (a visitor gets 15 seconds to send a request). The rules run one after another on requests that have fully arrived, so a rule never sees another rule's half-done changes. Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
 - Порт берётся из переменной окружения `PORT`, по умолчанию 8080. Нельзя совмещать в одной программе правила сайта и бота.
 
 ### 9.7.1 Accounts and passwords
@@ -882,4 +883,4 @@ set counts to page as a table of numbers.
 - отладчика;
 - inline-кнопок под сообщением и рассылки всем пользователям бота;
 - HTTPS прямо в программе: сайт работает по HTTP, HTTPS даёт обратный прокси (nginx, Caddy);
-- нескольких запросов к сайту одновременно: они обрабатываются по одному.
+- rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7).

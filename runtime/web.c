@@ -1,8 +1,12 @@
 /* A small web server for sites written in Plain: "when someone opens "/notes"".
- * One request at a time; every visitor gets a cookie, and "their ..." is memory per visitor. */
+ * Requests are received and answered in their own threads, so a slow visitor holds up no one; the rules
+ * run one after another on requests that have fully arrived, so they never see each other's half-done
+ * changes. Every visitor gets a cookie, and "their ..." is memory per visitor. */
 #define GC_THREADS
 #include <arpa/inet.h>
 #include <gc.h>
+#include <pthread.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,6 +24,18 @@ extern void (*pl_reply_hook)(const char *text);
 char *pl_error_text(void);
 
 static int server = -1, client = -1, left, handled;
+
+/* requests that have fully arrived, oldest first; answers still being sent */
+typedef struct Arrived {
+    int fd;
+    Buf req;
+    struct Arrived *next;
+} Arrived;
+static Arrived *first_arrived, *last_arrived;
+static int sending;
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER, sent_cv = PTHREAD_COND_INITIALIZER;
+static Buf req;                  /* the request the rules are working on */
 static char *method, *path;
 static char **keys, **vals;      /* form fields, from the query, the body and the path */
 static int nfields;
@@ -72,6 +88,8 @@ static void add_form(const char *s) {
     }
 }
 
+static void *accept_loop(void *unused);
+
 static void on_reply(const char *text) {
     if (replies++) buf_putc(&page, '\n');
     buf_puts(&page, text);
@@ -96,15 +114,88 @@ void pl_web_start(int n, const char **names, const char **descs) {
     socklen_t len = sizeof a;
     getsockname(server, (struct sockaddr *)&a, &len);
     fprintf(stderr, "The site is running at http://localhost:%d\n", ntohs(a.sin_port));
-    srand((unsigned)time(NULL) ^ (unsigned)getpid());
+    pthread_t t;
+    pthread_create(&t, NULL, accept_loop, NULL);
+    pthread_detach(t);
 }
 
-static void send_all(const char *s, size_t n) {
+static void send_all(int fd, const char *s, size_t n) {
     while (n) {
-        ssize_t w = send(client, s, n, MSG_NOSIGNAL);
+        ssize_t w = send(fd, s, n, MSG_NOSIGNAL);
         if (w <= 0) return;
         s += w, n -= (size_t)w;
     }
+}
+
+/* a whole request: the head, and as much body as Content-Length says (a visitor gets 15 seconds) */
+static void *read_request(void *arg) {
+    Arrived *a = arg;
+    struct timeval limit = {15, 0};
+    setsockopt(a->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
+    setsockopt(a->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    char chunk[8192];
+    char *end = NULL;
+    while (!end) {
+        ssize_t got = recv(a->fd, chunk, sizeof chunk, 0);
+        if (got <= 0) break;
+        buf_put(&a->req, chunk, (size_t)got);
+        end = strstr(a->req.p, "\r\n\r\n");
+    }
+    if (!end) {
+        close(a->fd);
+        return NULL;
+    }
+    size_t head = (size_t)(end - a->req.p) + 4, want = 0;
+    for (char *p = a->req.p; p < end; p = strstr(p, "\r\n") + 2) {
+        if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
+        if (!strstr(p, "\r\n")) break;
+    }
+    while (a->req.n < head + want) {
+        ssize_t got = recv(a->fd, chunk, sizeof chunk, 0);
+        if (got <= 0) break;
+        buf_put(&a->req, chunk, (size_t)got);
+    }
+    pthread_mutex_lock(&mu);
+    if (last_arrived) last_arrived->next = a;
+    else first_arrived = a;
+    last_arrived = a;
+    pthread_cond_signal(&arrived_cv);
+    pthread_mutex_unlock(&mu);
+    return NULL;
+}
+
+static void *accept_loop(void *unused) {
+    (void)unused;
+    for (;;) {
+        int fd = accept(server, NULL, NULL);
+        if (fd < 0) continue;
+        Arrived *a = GC_MALLOC_UNCOLLECTABLE(sizeof *a);
+        a->fd = fd;
+        pthread_t t;
+        if (pthread_create(&t, NULL, read_request, a) == 0) pthread_detach(t);
+        else close(fd);
+    }
+    return NULL;
+}
+
+typedef struct {
+    int fd;
+    Buf head;
+    char *body;
+    size_t n;
+} Answer;
+
+static void *send_answer(void *arg) {
+    Answer *w = arg;
+    send_all(w->fd, w->head.p, w->head.n);
+    send_all(w->fd, w->body, w->n);
+    close(w->fd);
+    GC_FREE(w);
+    pthread_mutex_lock(&mu);
+    sending--;
+    pthread_cond_broadcast(&sent_cv);
+    pthread_mutex_unlock(&mu);
+    return NULL;
 }
 
 static const char *content_type(const char *body) {
@@ -118,6 +209,8 @@ static void respond(void) {
     if (client < 0) return;
     const char *body = page.p ? page.p : "";
     const char *reason = status == 200 ? "OK" : status == 303 ? "See Other" : status == 404 ? "Not Found" : "Internal Server Error";
+    Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
+    w->fd = client;
     Buf h = {0};
     char line[160];
     snprintf(line, sizeof line, "HTTP/1.1 %d %s\r\n", status, reason);
@@ -138,9 +231,15 @@ static void respond(void) {
     }
     snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", status == 303 ? 0 : strlen(body));
     buf_puts(&h, line);
-    send_all(h.p, h.n);
-    if (status != 303) send_all(body, strlen(body));
-    close(client);
+    w->head = h;
+    w->body = status == 303 ? pl_strdup("") : pl_strdup(body);
+    w->n = strlen(w->body);
+    pthread_mutex_lock(&mu);
+    sending++;
+    pthread_mutex_unlock(&mu);
+    pthread_t t;
+    if (pthread_create(&t, NULL, send_answer, w) == 0) pthread_detach(t);
+    else send_answer(w);
     client = -1;
     pl_memory_save();
 }
@@ -154,34 +253,28 @@ int pl_web_next(void) {
             buf_puts(&page, "Not found");
         }
         respond();
-        if (left && --left == 0) return 0;
+        if (left && --left == 0) {
+            pthread_mutex_lock(&mu);        /* let the last answers reach their visitors */
+            while (sending) pthread_cond_wait(&sent_cv, &mu);
+            pthread_mutex_unlock(&mu);
+            return 0;
+        }
     }
     for (;;) {
-        client = accept(server, NULL, NULL);
-        if (client < 0) continue;
-        Buf req = {0};
-        char chunk[8192];
-        char *end = NULL;
-        while (!end) {
-            ssize_t got = recv(client, chunk, sizeof chunk, 0);
-            if (got <= 0) break;
-            buf_put(&req, chunk, (size_t)got);
-            end = strstr(req.p, "\r\n\r\n");
-        }
-        if (!end) {
-            close(client);
-            client = -1;
-            continue;
-        }
+        pthread_mutex_lock(&mu);
+        while (!first_arrived) pthread_cond_wait(&arrived_cv, &mu);
+        Arrived *a = first_arrived;
+        first_arrived = a->next;
+        if (!first_arrived) last_arrived = NULL;
+        pthread_mutex_unlock(&mu);
+        client = a->fd;
+        req = a->req;
+        GC_FREE(a);
+        char *end = strstr(req.p, "\r\n\r\n");
         size_t head = (size_t)(end - req.p) + 4, want = 0;
         for (char *p = req.p; p < end; p = strstr(p, "\r\n") + 2) {
             if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
             if (!strstr(p, "\r\n")) break;
-        }
-        while (req.n < head + want) {
-            ssize_t got = recv(client, chunk, sizeof chunk, 0);
-            if (got <= 0) break;
-            buf_put(&req, chunk, (size_t)got);
         }
         /* request line */
         char *sp = strchr(req.p, ' '), *sp2 = sp ? strchr(sp + 1, ' ') : NULL;

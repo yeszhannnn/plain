@@ -506,6 +506,31 @@ class Sites(unittest.TestCase):
             if os.path.exists(db):
                 os.remove(db)
 
+    def test_a_stalled_visitor_holds_up_no_one(self):
+        import socket
+        import urllib.request
+        path = os.path.join(BUILD, "quick.eng")
+        with open(path, "w") as f:
+            f.write('when someone opens "/", reply "quick".\n')
+        exe = os.path.join(BUILD, "quick")
+        engc.build(engc.compile_file(path), exe)
+        commands = [[sys.executable, os.path.join(ROOT, "engc.py"), "run", path], [exe]]
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", path, "-o", exe + "-rs"], check=True, capture_output=True)
+            commands.append([exe + "-rs"])
+        for command in commands:
+            with self.subTest(command=command[-1]):
+                env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="1", NO_PROXY="127.0.0.1", no_proxy="127.0.0.1")
+                p = subprocess.Popen(command, cwd=BUILD, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     text=True)
+                port = int(p.stderr.readline().strip().rsplit(":", 1)[-1])
+                stalled = socket.create_connection(("127.0.0.1", port))
+                stalled.sendall(b"GET / HTTP/1.1\r\nHost: x\r\n")       # and never finishes
+                opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+                self.assertEqual(opener.open(f"http://127.0.0.1:{port}/", timeout=5).read(), b"quick")
+                stalled.close()
+                p.wait(timeout=10)
+
     def test_templates_and_html(self):
         text = ('set page to "<p>{{name}} ({{age}}) {{missing}}</p>".\nset v to an empty table.\n'
                 'set the v of "name" to "<Ann & Bob>".\nset the v of "age" to "7".\nsay page filled with v.\n'

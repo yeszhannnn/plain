@@ -1020,8 +1020,13 @@ class Interpreter:
         return json.dumps(rows, ensure_ascii=False, separators=(", ", ": "))
 
     def serve_web(self, handlers):
-        """A site: every request runs the first rule that matches it. "their ..." belongs to the visitor."""
-        from http.server import BaseHTTPRequestHandler, HTTPServer
+        """A site: every request runs the first rule that matches it. "their ..." belongs to the visitor.
+        Requests are received and answered in their own threads; the rules run one at a time."""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        rules = threading.Lock()
+        done = threading.Event()
+        answered = [0]
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)
         path = self.ev(persist.path) if persist else None
         if path:
@@ -1030,6 +1035,8 @@ class Interpreter:
         left = int(os.environ.get("PLAIN_WEB_EXIT_AFTER", "0") or 0)
 
         class Site(BaseHTTPRequestHandler):
+            timeout = 15          # a visitor that sends nothing is let go
+
             def log_message(self, *a):
                 pass
 
@@ -1042,7 +1049,10 @@ class Interpreter:
             def answer(self, method):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
-                status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
+                with rules:
+                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
+                    if path:
+                        interp.save(path)
                 data = text.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers:
@@ -1051,18 +1061,20 @@ class Interpreter:
                 self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(data)
-                if path:
-                    interp.save(path)
+                with rules:
+                    answered[0] += 1
+                    if left and answered[0] >= left:
+                        done.set()
 
-        server = HTTPServer(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
+        class Server(ThreadingHTTPServer):
+            daemon_threads = False        # the last answers are sent before the program ends
+
+        server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
         print(f"The site is running at http://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
+        server.timeout = 0.2
         try:
-            while True:
+            while not done.is_set():
                 server.handle_request()
-                if left:
-                    left -= 1
-                    if not left:
-                        return
         finally:
             server.server_close()
 
