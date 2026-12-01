@@ -23,7 +23,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
+from .values import (JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
                      PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
                      app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
@@ -602,6 +602,11 @@ class Interpreter:
         if n == "join":
             el = self.T(e.args[0]).args[0]
             return args[1].join(fmt(x, el) for x in a)
+        if n.startswith("json_") and n[5:] in JSON_WANTS:
+            try:
+                return json_at(args[1], a, n[5:])
+            except JsonPathError as why:
+                self.fail_as("json", str(why))
         if n in DATE_WORK:
             try:
                 return DATE_WORK[n](args)

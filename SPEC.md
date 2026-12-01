@@ -898,6 +898,26 @@ set counts to page as a table of numbers.
 - `text as <type>` reads JSON straight into a type: `a book`, `a list of books`, `a table of numbers`, `a number`, `a decimal`, `text`, `a list of texts`. When reading, a field's key fits with an underscore or with a space.
 - A missing key or a value of another type gives the zero of its type, not an error. Text that is not JSON is the runtime error `The text is not valid JSON.`
 
+#### 11.2.1 JSON of a shape nobody declared
+
+When the shape of the JSON is not known in advance, or only a few values are needed, they are read by a path, without a kind:
+
+| Written | Result |
+|---|---|
+| `the text at the path "user.name" in data` | text (a JSON string) |
+| `the number at the path "user.age" in data` | a whole number |
+| `the decimal at the path "user.score" in data` | a decimal (any JSON number) |
+| `the yes or no at the path "user.admin" in data` | yes/no |
+| `the json at the path "orders.2" in data` | the part of the JSON, exactly as it is written there |
+| `the items at the path "orders" in data` | a list of the items of a JSON list, each as JSON text (to read further) |
+| `the texts at the path …`, `the numbers at the path …`, `the decimals at the path …` | a list of texts, whole numbers or decimals |
+| `the keys at the path "user" in data` | the keys of a JSON object, in their order |
+| `the shape at the path "user.email" in data` | `"object"`, `"list"`, `"text"`, `"number"`, `"yes/no"`, `"nothing"` or `"missing"` |
+
+- A path is keys and item numbers joined with dots; items count from 1 (`"orders.2.total"`); `""` is the whole JSON. If an object has the same key twice, the first is found.
+- The whole text must be valid JSON (RFC 8259), nested at most 500 deep. Errors are of kind `json`: `There is nothing at "user.email" in this JSON.`, `At "user.age" there is text, not a whole number.`, `At "price" there is 4.5, which is not a whole number.`, `At item 2 of "tags" there is a number, not text.` `the shape at the path` never fails on a missing path, so it can be checked first.
+- A whole number must be written without a point or an exponent and fit in 64 bits. In a JSON string a lone half of a `\u` pair becomes `U+FFFD`.
+
 ### 11.3 Time
 
 | Written | Result |

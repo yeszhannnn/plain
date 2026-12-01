@@ -75,7 +75,7 @@ guessing:
 | lists | sorting by any key, `every x in xs where …`, `… for every x in xs`, `the x in xs with the largest …` |
 | parallel | `… for every x in xs, at the same time` runs in threads; `set job to …, in the background` and `the result of job`; both checked to be safe |
 | dates and times | ISO 8601 text: `3 days after d`, `the days between a and b`, `d in the time zone "Asia/Almaty"`, formats; the time zone database is read the same way everywhere |
-| outside world | files, JSON straight into your types, HTTP, the time, environment variables, shell commands |
+| outside world | files, JSON straight into your types or read by paths (`the number at the path "days.2.max" in reply`), HTTP, the time, environment variables, shell commands |
 | sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, pages built from sentences (`a page titled … with a heading saying …`) that install on phones, HTML templates, accounts with password hashes, SQLite with `?` parameters only; requests are received and answered in parallel |
 | other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
 | modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "geometry" version "1.2"` from a registry; `plain get` and a SHA-256 lock file |
@@ -162,6 +162,7 @@ numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](be
 | `examples/parallel.eng` | work done at the same time |
 | `examples/money.eng` | exact money and explicit rounding |
 | `examples/patterns.eng` | patterns: finding, checking and replacing parts of text |
+| `examples/anyjson.eng` | JSON of an unknown shape, read by paths |
 | `examples/dates.eng` | dates, time zones, formats |
 | `examples/words.eng` | your own adjectives, names of several words, kinds of errors |
 | `examples/web/notes.eng` | a site with forms, a database and a template |

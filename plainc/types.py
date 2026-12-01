@@ -18,7 +18,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    FromJson, Eval, spec_words, Lambda, Apply, IsKind, Parallel, stmt_exprs, walk_expr,
                    lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
-from .values import TIME_UNITS, _parse_moment, pattern_problem
+from .values import JSON_WANTS, TIME_UNITS, _parse_moment, pattern_problem
 
 
 class TVar:
@@ -996,6 +996,12 @@ class Checker:
             self.eq(a0, ListT(self.new()), lambda: f'Only lists can be joined, and "{sub}" is {words(a0)}.')
             self.eq(ts[1], TEXT, "What goes between the items must be text.")
             return TEXT
+        if n.startswith("json_") and n[5:] in JSON_WANTS:
+            for t in ts:
+                self.eq(t, TEXT, lambda: f'"{english(e)}" needs a path and JSON, both text.')
+            return {"text": TEXT, "int": INT, "float": FLOAT, "bool": BOOL, "json": TEXT, "items": ListT(TEXT),
+                    "keys": ListT(TEXT), "shape": TEXT, "texts": ListT(TEXT), "ints": ListT(INT),
+                    "floats": ListT(FLOAT)}[n[5:]]
         if n in DATE_BUILTINS:
             for t, want in zip(ts, DATE_BUILTINS[n]):
                 self.eq(t, want, lambda want=want: f'"{english(e)}" needs a date (text like "2026-12-01") and a whole number.'

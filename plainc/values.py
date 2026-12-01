@@ -1174,3 +1174,264 @@ def date_read(text, fmt_):
     if not t.valid():
         raise bad
     return t.text()
+
+
+# ───────────── JSON of a shape nobody declared ─────────────
+# "the text at the path "user.name" in data". The same scanner as runtime/jsonpath.c: the JSON is read where it
+# lies, a part is given back exactly as written, the first of two equal keys is found, items count from 1.
+
+class JsonPathError(Exception):
+    pass
+
+
+JSON_MAX_DEPTH = 500
+JSON_WANTS = ["text", "int", "float", "bool", "json", "items", "keys", "shape", "texts", "ints", "floats"]
+
+
+def _jws(s, i):
+    while i < len(s) and s[i] in " \t\n\r":
+        i += 1
+    return i
+
+
+def _jch(s, i):
+    return s[i] if i < len(s) else ""
+
+
+def _jdigit(c):
+    return c != "" and "0" <= c <= "9"
+
+
+def _jstring_end(s, i):
+    i += 1
+    while True:
+        c = _jch(s, i)
+        if c == '"':
+            return i + 1
+        if c == "" or ord(c) < 0x20:
+            return 0
+        if c == "\\":
+            i += 1
+            e = _jch(s, i)
+            if e == "u":
+                if not all(_jch(s, i + k) != "" and _jch(s, i + k) in "0123456789abcdefABCDEF" for k in range(1, 5)):
+                    return 0
+                i += 4
+            elif e == "" or e not in '"\\/bfnrt':
+                return 0
+        i += 1
+
+
+def _jnumber_end(s, i):
+    if _jch(s, i) == "-":
+        i += 1
+    if _jch(s, i) == "0":
+        i += 1
+    elif _jch(s, i) != "" and "1" <= _jch(s, i) <= "9":
+        while _jdigit(_jch(s, i)):
+            i += 1
+    else:
+        return 0
+    if _jch(s, i) == ".":
+        i += 1
+        if not _jdigit(_jch(s, i)):
+            return 0
+        while _jdigit(_jch(s, i)):
+            i += 1
+    if _jch(s, i) in ("e", "E"):
+        i += 1
+        if _jch(s, i) in ("+", "-"):
+            i += 1
+        if not _jdigit(_jch(s, i)):
+            return 0
+        while _jdigit(_jch(s, i)):
+            i += 1
+    return i
+
+
+class _Deep(Exception):
+    pass
+
+
+def _jscan(s, i, depth):
+    c = _jch(s, i)
+    if c == '"':
+        return _jstring_end(s, i)
+    if c == "-" or _jdigit(c):
+        return _jnumber_end(s, i)
+    for word in ("true", "false", "null"):
+        if s.startswith(word, i):
+            return i + len(word)
+    if c not in ("[", "{"):
+        return 0
+    if depth >= JSON_MAX_DEPTH:
+        raise _Deep()
+    close = "]" if c == "[" else "}"
+    i = _jws(s, i + 1)
+    if _jch(s, i) == close:
+        return i + 1
+    while True:
+        if c == "{":
+            if _jch(s, i) != '"':
+                return 0
+            i = _jstring_end(s, i)
+            if not i:
+                return 0
+            i = _jws(s, i)
+            if _jch(s, i) != ":":
+                return 0
+            i = _jws(s, i + 1)
+        i = _jscan(s, i, depth + 1)
+        if not i:
+            return 0
+        i = _jws(s, i)
+        if _jch(s, i) == close:
+            return i + 1
+        if _jch(s, i) != ",":
+            return 0
+        i = _jws(s, i + 1)
+
+
+def _jdecode(s, i):
+    out = []
+    i += 1
+    while s[i] != '"':
+        if s[i] != "\\":
+            out.append(s[i])
+            i += 1
+            continue
+        i += 1
+        e = s[i]
+        if e != "u":
+            out.append({"b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}.get(e, e))
+            i += 1
+            continue
+        c = int(s[i + 1:i + 5], 16)
+        i += 4
+        if 0xD800 <= c <= 0xDBFF and s[i + 1:i + 3] == "\\u":
+            lo = int(s[i + 3:i + 7], 16)
+            if 0xDC00 <= lo <= 0xDFFF:
+                c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00)
+                i += 6
+        if 0xD800 <= c <= 0xDFFF:
+            c = 0xFFFD
+        out.append(chr(c))
+        i += 1
+    return "".join(out)
+
+
+def _jshape(s, i):
+    return {"{": "object", "[": "list", '"': "text", "t": "yes/no", "f": "yes/no", "n": "nothing"}.get(s[i], "number")
+
+
+def _jshape_words(shape):
+    return {"object": "an object", "list": "a list", "number": "a number"}.get(shape, shape)
+
+
+def _jfind(s, path):
+    i = _jws(s, 0)
+    if path == "":
+        return i
+    for seg in path.split("."):
+        if s[i] == "{":
+            i = _jws(s, i + 1)
+            found = -1
+            while s[i] != "}":
+                key = i
+                i = _jws(s, _jstring_end(s, i))
+                i = _jws(s, i + 1)
+                if _jdecode(s, key) == seg:
+                    found = i
+                    break
+                i = _jws(s, _jscan(s, i, 0))
+                if s[i] == ",":
+                    i = _jws(s, i + 1)
+            if found < 0:
+                return -1
+            i = found
+        elif s[i] == "[" and seg != "" and all("0" <= c <= "9" for c in seg) and len(seg) <= 9:
+            want, k = int(seg), 1
+            i = _jws(s, i + 1)
+            if s[i] == "]" or want < 1:
+                return -1
+            while k < want:
+                i = _jws(s, _jscan(s, i, 0))
+                if s[i] == "]":
+                    return -1
+                i, k = _jws(s, i + 1), k + 1
+        else:
+            return -1
+    return i
+
+
+def _jwhole(raw):
+    digits = raw[1:] if raw.startswith("-") else raw
+    if not digits or len(digits) > 19 or not all("0" <= c <= "9" for c in digits):
+        return None
+    v = int(raw)
+    return v if -2 ** 63 <= v < 2 ** 63 else None
+
+
+def _jone(s, i, want, path, item):
+    end = _jscan(s, i, 0)
+    shape = _jshape(s, i)
+    where = f"item {item} of " if item else ""
+    if want == "int" and shape == "number":
+        v = _jwhole(s[i:end])
+        if v is None:
+            raise JsonPathError(f'At {where}"{path}" there is {s[i:end]}, which is not a whole number.')
+        return v
+    need = {"text": "text", "int": "a whole number", "float": "a number", "bool": "yes/no"}[want]
+    if shape != {"text": "text", "bool": "yes/no"}.get(want, "number"):
+        raise JsonPathError(f'At {where}"{path}" there is {_jshape_words(shape)}, not {need}.')
+    if want == "text":
+        return _jdecode(s, i)
+    if want == "bool":
+        return s[i] == "t"
+    return float(s[i:end])
+
+
+def json_at(data, path, want):
+    s = data
+    start = _jws(s, 0)
+    try:
+        end = _jscan(s, start, 0)
+    except _Deep:
+        raise JsonPathError(f"The JSON is nested more than {JSON_MAX_DEPTH} deep.")
+    if not end or _jws(s, end) != len(s):
+        raise JsonPathError("The text is not valid JSON.")
+    at = _jfind(s, path)
+    if want == "shape":
+        return "missing" if at < 0 else _jshape(s, at)
+    if at < 0:
+        raise JsonPathError(f'There is nothing at "{path}" in this JSON.')
+    i = at
+    if want == "json":
+        return s[i:_jscan(s, i, 0)]
+    if want in ("text", "int", "float", "bool"):
+        return _jone(s, i, want, path, 0)
+    if want == "keys":
+        if s[i] != "{":
+            raise JsonPathError(f'At "{path}" there is {_jshape_words(_jshape(s, i))}, not an object.')
+        out = []
+        i = _jws(s, i + 1)
+        while s[i] != "}":
+            out.append(_jdecode(s, i))
+            i = _jws(s, _jws(s, _jstring_end(s, i)) + 1)
+            i = _jws(s, _jscan(s, i, 0))
+            if s[i] == ",":
+                i = _jws(s, i + 1)
+        return out
+    if s[i] != "[":
+        raise JsonPathError(f'At "{path}" there is {_jshape_words(_jshape(s, i))}, not a list.')
+    each = {"texts": "text", "ints": "int", "floats": "float"}.get(want, "json")
+    out, k = [], 1
+    i = _jws(s, i + 1)
+    while s[i] != "]":
+        e = _jscan(s, i, 0)
+        out.append(s[i:e] if each == "json" else _jone(s, i, each, path, k))
+        i = _jws(s, e)
+        if s[i] == ",":
+            i = _jws(s, i + 1)
+        k += 1
+    return out

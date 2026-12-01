@@ -322,6 +322,18 @@ say the title of copy.
 
 `fetch "https://…" into page.` reads a page; `send x to "https://…"` posts JSON.
 
+JSON of an unknown shape is read by paths, without declaring a kind (items count from 1):
+
+```plain
+set reply to "{\"city\": \"Almaty\", \"days\": [{\"max\": 4}, {\"max\": -2}]}".
+say the text at the path "city" in reply.
+say the number at the path "days.2.max" in reply.
+for every day in the items at the path "days" in reply, say the number at the path "max" in day.
+if the shape at the path "alerts" in reply is "missing", say "no alerts".
+```
+
+Also `the decimal / yes or no / json / keys / texts / numbers / decimals at the path …`.
+
 ## Other files and packages
 
 `use "helpers.eng".` brings in another file next to this one. `use "https://example.com/lib/geometry.eng".`

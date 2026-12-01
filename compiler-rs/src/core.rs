@@ -526,7 +526,7 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 95] = [
+const BUILTIN_FORMS: [(&str, &str); 106] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -611,6 +611,17 @@ const BUILTIN_FORMS: [(&str, &str); 95] = [
     ("in_zone", "{0} in the time zone {1}"),
     ("date_format", "{0} written in the format {1}"),
     ("date_read", "{0} read in the format {1}"),
+    ("json_text", "the text at the path {0} in {1}"),
+    ("json_int", "the number at the path {0} in {1}"),
+    ("json_float", "the decimal at the path {0} in {1}"),
+    ("json_bool", "the yes or no at the path {0} in {1}"),
+    ("json_json", "the json at the path {0} in {1}"),
+    ("json_items", "the items at the path {0} in {1}"),
+    ("json_keys", "the keys at the path {0} in {1}"),
+    ("json_shape", "the shape at the path {0} in {1}"),
+    ("json_texts", "the texts at the path {0} in {1}"),
+    ("json_ints", "the numbers at the path {0} in {1}"),
+    ("json_floats", "the decimals at the path {0} in {1}"),
     ("pattern_all", "every match of the pattern {0} in {1}"),
     ("pattern_replace", "{0} with every match of the pattern {1} replaced by {2}"),
     ("ui_page", "a page titled {0} with {1}"),

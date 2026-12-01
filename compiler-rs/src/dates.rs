@@ -1,5 +1,8 @@
 //! Dates written in a program are checked when compiling, by the same rules as runtime/time.c and plainc/values.py.
 
+/// What "the ... at the path" gives, in the order runtime/jsonpath.c numbers them.
+pub const JSON_WANTS: [&str; 11] = ["text", "int", "float", "bool", "json", "items", "keys", "shape", "texts", "ints", "floats"];
+
 pub const TIME_UNITS: [&str; 7] = ["second", "minute", "hour", "day", "week", "month", "year"];
 
 fn digits(s: &[u8], i: usize, n: usize) -> Option<i64> {

@@ -1248,6 +1248,24 @@ class Dates(unittest.TestCase):
         self.assertIn("The date is outside the years 1 to 9999.", out)
 
 
+class JsonByPath(unittest.TestCase):
+    def test_interpreter_and_native_agree(self):
+        docs = ['{"a": {"b": [1, 2.5, "x", true, null]}, "a": 0}', '[{"k": "\\ud83d\\ude00 \\ud800"}]',
+                '{"n": 9223372036854775807, "m": 9223372036854775808, "e": 1e2}', '{"a": tru}', '[' * 501 + ']' * 501]
+        paths = ["", "a", "a.b", "a.b.2", "a.b.6", "1.k", "n", "m", "e", "a.b.0"]
+        wants = ["text", "number", "decimal", "yes or no", "json", "items", "keys", "shape", "texts", "numbers", "decimals"]
+        q = lambda s: '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+        text = "".join(f"set doc to {q(d)}.\nset place to {q(p)}.\n" + "".join(
+            f"try to say the {w} at the path place in doc, and if that fails, say the error.\n" for w in wants)
+            for d in docs for p in paths)
+        out = run_text(text)
+        self.assertEqual(native(text)[0], out)
+        for expected in ['1, 2.5, "x", true and null', "There is nothing at \"a.b.6\" in this JSON.", "\U0001F600 \uFFFD",
+                         "9223372036854775807", "there is 9223372036854775808, which is not a whole number",
+                         "The text is not valid JSON.", "The JSON is nested more than 500 deep."]:
+            self.assertTrue(expected in out, expected)
+
+
 class CommandWordsAsNames(unittest.TestCase):
     def test_command_words_can_be_names(self):
         text = ("set output to 5.\nset double to output times 2.\nsay output and then double.\ndouble double.\n"
@@ -1261,7 +1279,7 @@ class CommandWordsAsNames(unittest.TestCase):
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
                      "WebAssembly needs wasi-libc and node")
 class WebAssembly(unittest.TestCase):
-    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns", "dates"]
+    NAMES = ["exact", "kinds", "functions", "errors", "parallel", "background", "quiz", "wordcount", "money", "patterns", "dates", "anyjson"]
 
     def test_examples_run_the_same(self):
         tools = [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
@@ -1372,6 +1390,7 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 BAD_PROGRAMS = [
+    'say the number at the path 5 in "{}".\n',
     'say 3 days after "2026-02-30".\n',
     'say "x" days after "2026-02-01".\n',
     'if "x" matches the pattern "(a", say 1.\n',

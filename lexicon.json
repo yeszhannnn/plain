@@ -588,6 +588,43 @@
     "DATE_READ": [
       "read in format"
     ],
+    "JSON_TEXT": [
+      "text at path"
+    ],
+    "JSON_INT": [
+      "number at path",
+      "whole number at path"
+    ],
+    "JSON_FLOAT": [
+      "decimal at path",
+      "decimal number at path"
+    ],
+    "JSON_BOOL": [
+      "yes or no at path"
+    ],
+    "JSON_JSON": [
+      "json at path"
+    ],
+    "JSON_ITEMS": [
+      "items at path",
+      "list at path"
+    ],
+    "JSON_KEYS": [
+      "keys at path"
+    ],
+    "JSON_SHAPE": [
+      "shape at path"
+    ],
+    "JSON_TEXTS": [
+      "texts at path"
+    ],
+    "JSON_INTS": [
+      "numbers at path",
+      "whole numbers at path"
+    ],
+    "JSON_FLOATS": [
+      "decimals at path"
+    ],
     "PATMATCH": [
       "matches pattern",
       "match pattern"

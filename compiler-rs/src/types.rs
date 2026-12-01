@@ -1845,6 +1845,21 @@ impl Checker {
                 self.eq(&ts[1], &text_t(), m("What goes between the items must be text."))?;
                 Ok(text_t())
             }
+            _ if n.strip_prefix("json_").map_or(false, |w| crate::dates::JSON_WANTS.contains(&w)) => {
+                for t in &ts {
+                    let e3 = e.clone();
+                    self.eq(t, &text_t(), Rc::new(move |_| format!("\"{}\" needs a path and JSON, both text.", en(&e3))))?;
+                }
+                Ok(match &n[5..] {
+                    "int" => int(),
+                    "float" => float(),
+                    "bool" => boolean(),
+                    "items" | "keys" | "texts" => list_t(text_t()),
+                    "ints" => list_t(int()),
+                    "floats" => list_t(float()),
+                    _ => text_t(),
+                })
+            }
             _ if n == "moment_now" || ["in_zone", "date_format", "date_read"].contains(&n) || date_unit(n).is_some() => {
                 let count = n.ends_with("_after") || n.ends_with("_before");
                 for (k, t) in ts.iter().enumerate() {

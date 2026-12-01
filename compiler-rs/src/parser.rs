@@ -1156,6 +1156,19 @@ impl<'a> Parser<'a> {
             }
             return Ok(res);
         }
+        if let Some(want) = k.strip_prefix("JSON_").map(|w| w.to_lowercase()).filter(|w| crate::dates::JSON_WANTS.contains(&w.as_str())) {
+            // the text at the path "user.name" in data
+            let name = format!("json_{}", want);
+            let mut res = Vec::new();
+            for (x, j) in self.exprs(toks, i + 1)? {
+                if is_word(toks.get(j), &["in"]) {
+                    for (d, m) in self.tight(toks, j + 1)? {
+                        res.push((builtin(&name, vec![x.clone(), d]), m));
+                    }
+                }
+            }
+            return Ok(res);
+        }
         if k == "TIME_BETWEEN" {
             // the days between "2026-01-01" and "2026-12-01"
             let name = format!("{}_between", toks[i].value.split(' ').next().unwrap());

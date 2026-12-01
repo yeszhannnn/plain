@@ -20,11 +20,11 @@ from fractions import Fraction
 from decimal import Decimal
 from .errors import EngError
 from .types import BOOL, FLOAT, INT, RATIO, TEXT, desc
-from .values import TIME_UNITS
+from .values import JSON_WANTS, TIME_UNITS
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(HERE, "runtime")
-CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c"]
+CORE_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c"]
 NET_SOURCES = ["net.c"]
 BOT_SOURCES = ["telegram.c"]
 WEB_SOURCES = ["telegram.c", "web.c"]     # visitors keep "their ..." the same way bot users do
@@ -666,6 +666,15 @@ class Gen:
             return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
+        if n.startswith("json_") and n[5:] in JSON_WANTS:
+            want = n[5:]
+            if want == "int":
+                return self.call("i64", "pl_json_at_int", f"ptr {vs[1]}, ptr {a}")
+            if want == "float":
+                return self.call("double", "pl_json_at_float", f"ptr {vs[1]}, ptr {a}")
+            if want == "bool":
+                return self.truthy("pl_json_at_bool", f"ptr {vs[1]}, ptr {a}")
+            return self.call("ptr", "pl_json_at_ptr", f"ptr {vs[1]}, ptr {a}, i32 {JSON_WANTS.index(want)}")
         if n == "moment_now":
             return self.call("ptr", "pl_moment_now")
         if n.endswith(("s_after", "s_before")) and n.split("s_")[0] in TIME_UNITS:
@@ -1502,7 +1511,7 @@ PLATFORM_LIMITS = [("call ptr @pl_fetch(", "fetch pages from the network"), ("ca
                    ("call ptr @pl_db_query(", "use a database"), ("call i64 @pl_py_call(", "call Python"),
                    ("call i64 @pl_run(", "run other programs"), ("call ptr @pl_run_output(", "run other programs"),
                    ("; plain-link: ", "call C libraries")]
-WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "wasm/sjlj.c"]
+WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c", "wasm/sjlj.c"]
 WASM_FLAGS = ["--target=wasm32-wasi", "-nostdlibinc", "-isystem", "/usr/include/wasm32-wasi",
               "-mllvm", "-wasm-enable-sjlj", "-mexception-handling"]
 
@@ -1523,7 +1532,7 @@ def platform_ir(ir, target):
     return ir
 
 
-WINDOWS_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c"]
+WINDOWS_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c"]
 
 
 def windows_flags():

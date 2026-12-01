@@ -17,6 +17,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
                    ToMoney, Foreign, Background, Await)
 from .errors import AmbiguityError, EngError
+from .values import JSON_WANTS
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
 
 BINOPS = {"PLUS": ("+", 1), "MINUS": ("-", 1), "MUL": ("*", 2), "TIMES": ("*", 2), "DIV": ("/", 2),
@@ -718,6 +719,12 @@ class Parser:
                         res += [(Builtin("random_float", [lo, hi]), m) for hi, m in self.tight(toks, j + 1)]
             if not res:
                 self.err("Write it like: a random decimal from 0 to 1.")
+            return res
+        if k.startswith("JSON_") and k[5:].lower() in JSON_WANTS:    # the text at the path "user.name" in data
+            res = []
+            for x, j in self.exprs(toks, i + 1):
+                if is_word(toks[j] if j < len(toks) else None, "in"):
+                    res += [(Builtin("json_" + k[5:].lower(), [x, d]), m) for d, m in self.tight(toks, j + 1)]
             return res
         if k == "TIME_BETWEEN":     # the days between "2026-01-01" and "2026-12-01"
             res = []
