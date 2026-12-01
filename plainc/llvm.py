@@ -1557,7 +1557,9 @@ def windows_flags():
     if not gc or not os.path.exists(os.path.join(gc, "lib", "libgc.a")):
         raise EngError("To build for Windows I need the Boehm GC built for MinGW-w64: set PLAIN_WINDOWS_GC to the folder "
                        "that has include/gc.h and lib/libgc.a (see SPEC section 12).")
-    return ["--target=x86_64-w64-mingw32", "-D__USE_MINGW_ANSI_STDIO=1", "-I", os.path.join(gc, "include")], gc
+    # thread-local memory is emulated, as GCC does on MinGW: clang's own kind, linked by GNU ld, crashes on Windows
+    return ["--target=x86_64-w64-mingw32", "-femulated-tls", "-D__USE_MINGW_ANSI_STDIO=1", "-I",
+            os.path.join(gc, "include")], gc
 
 
 def build_for(ir, target, output):
@@ -1591,7 +1593,7 @@ def build_for(ir, target, output):
 
 def build_windows(ir, output):
     flags, gc = windows_flags()
-    h = hashlib.sha256(gc.encode())
+    h = hashlib.sha256((gc + " ".join(flags)).encode())     # the objects are built with these flags
     for name in WINDOWS_SOURCES + ["plain_rt.h", "json.h"]:
         with open(os.path.join(RUNTIME_DIR, name), "rb") as f:
             h.update(name.encode() + f.read())

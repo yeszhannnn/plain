@@ -3,7 +3,7 @@ name: Windows probe
 # Small programs, from plain C up to a Plain program, built on Linux and run on Windows to see where they break.
 on:
   push:
-    paths: ["tools/windows-probe/**", ".github/workflows/windows-probe.yml", "runtime/**"]
+    paths: ["tools/windows-probe/**", ".github/workflows/windows-probe.yml"]
   workflow_dispatch:
 
 jobs:

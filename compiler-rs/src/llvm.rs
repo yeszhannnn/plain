@@ -2421,7 +2421,8 @@ fn build_windows(ir: &str, output: &Path) -> Res<()> {
             "",
         ));
     }
-    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).chain([gc.as_str()]).collect();
+    // the objects are built with -femulated-tls (see below), so a cache made without it is not used
+    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).chain([gc.as_str(), "-femulated-tls"]).collect();
     let cache = std::env::temp_dir().join(format!("plain-runtime-rs-windows-{}", hash(&parts)));
     for (name, src) in RUNTIME {
         let p = cache.join(name);
@@ -2433,7 +2434,8 @@ fn build_windows(ir: &str, output: &Path) -> Res<()> {
         }
     }
     let inc = format!("{}/include", gc);
-    let flags = ["--target=x86_64-w64-mingw32", "-D__USE_MINGW_ANSI_STDIO=1", "-I", inc.as_str(), "-O2"];
+    // thread-local memory is emulated, as GCC does on MinGW: clang's own kind, linked by GNU ld, crashes on Windows
+    let flags = ["--target=x86_64-w64-mingw32", "-femulated-tls", "-D__USE_MINGW_ANSI_STDIO=1", "-I", inc.as_str(), "-O2"];
     let mut objs = Vec::new();
     for name in WINDOWS_SOURCES {
         let obj = cache.join(format!("{}.o", &name[..name.len() - 2]));
