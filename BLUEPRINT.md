@@ -395,8 +395,10 @@ went.
 | M8 | functions as values, kinds of kinds, work at the same time and in the background, exact money and exact numbers, own adjectives, kinds of errors, command words as names | done |
 | M9 | sites (parallel connections, pages from sentences, installable on phones, accounts), SQLite, calling C and Python | done |
 | M10 | tools: `explain`, `fmt`, `check --json`, debugger, MCP server, LSP with completion, VS Code extension, `AGENTS.md`, packages by address and a registry with versions, a frozen edition | done |
-| M11 | WebAssembly (tested) and Windows (built and linked, not yet run on Windows) | done, with limits |
-| M12 | sites, network, databases and Python on WebAssembly and Windows; a debugger for native programs; a hosted registry | planned |
+| M11 | WebAssembly and Windows programs (both tested; Windows programs run on Windows in CI) | done, with limits |
+| M12 | apps written as the product description; `plain mcp` and `plain lsp`; macOS; one-command install with its own C compiler (Zig) and GC, release archives tested before they are published | done |
+| M13 | sites, network, databases and Python on WebAssembly and Windows; a debugger for native programs; a hosted registry | planned |
+| M14 | installing without a terminal: `plain` itself on Windows; a Download button that picks the system and gives a signed installer (`.pkg`, `.msi`, AppImage); a desktop app with an editor that shows an app's screens beside its description, and installs the `plain` command from there; pressing Ctrl three times opens it from anywhere; the compiler in the browser as WebAssembly, the site installable as an app. Until then `install.sh` stays the way to install | planned, after the language |
 
 What is missing now is listed in section 14 of [SPEC.md](SPEC.md). Plain will not replace the ecosystems
 of Python or Java with their hundreds of thousands of libraries: that takes years of a community. The
