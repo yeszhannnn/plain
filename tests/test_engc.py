@@ -472,6 +472,66 @@ class ServedFiles(unittest.TestCase):
             self.assertIn('"Serve the files in the folder" works in a site', p.stderr)
 
 
+class Apps(unittest.TestCase):
+    """An app is written as what it is: screens, their parts and what a tap does. It runs as a site."""
+    STEPS = [("GET", "/", {}), ("GET", "/dashboard", {}), ("GET", "/add-workout", {}),
+             ("POST", "/tap/save-workout", {"_back": "/add-workout", "f-entry": "", "f-category": "Cardio",
+                                            "f-minutes": "20", "f-burn": "150"}),
+             ("GET", "/add-workout", {}),
+             ("POST", "/tap/save-workout", {"_back": "/add-workout", "f-entry": "Swim", "f-category": "Cardio",
+                                            "f-minutes": "40", "f-burn": "350"}),
+             ("GET", "/dashboard", {}), ("GET", "/analytics", {})]
+    FOLDER = os.path.join(EX, "apps")
+
+    @staticmethod
+    def masked(got):
+        import re
+        return [(a, b, re.sub(r"\d\d:\d\d", "hh:mm", c)) for a, b, c in got]
+
+    def test_fitness_in_every_mode(self):
+        program = os.path.join(self.FOLDER, "fitness.eng")
+        got = self.masked(browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], self.STEPS,
+                                 self.FOLDER))
+        self.assertEqual(got[0][:2], (303, "/dashboard"))
+        dashboard = got[1][2]
+        self.assertIn("<h1>Welcome back, Alex</h1>", dashboard)
+        self.assertIn("kcal burned today", dashboard)
+        self.assertIn("Morning Run", dashboard)
+        self.assertIn('<a href="/dashboard" class="here">Dashboard</a>', dashboard)
+        self.assertIn('name="f-category"', got[2][2])
+        self.assertEqual(got[3][:2], (303, "/add-workout"))
+        self.assertIn("Please name the workout.", got[4][2])
+        self.assertIn('value="150"', got[4][2])          # what was typed is kept
+        self.assertEqual(got[5][:2], (303, "/dashboard"))
+        self.assertIn("Workout saved successfully", got[6][2])
+        self.assertIn("Swim", got[6][2])
+        self.assertNotIn("Workout saved successfully", got[7][2])     # a popup is shown once
+        self.assertIn("<span>Cardio</span><b>650 kcal</b>", got[7][2])     # 300 + 350
+        self.assertIn("<b>115 min</b>", got[7][2])      # 30 + 45 + 40
+        exe = os.path.join(BUILD, "fitness")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(self.masked(browse([exe], self.STEPS, self.FOLDER)), got)
+        if os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "fitness-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(self.masked(browse([exe2], self.STEPS, self.FOLDER)), got)
+
+    def test_tools_read_it(self):
+        program = os.path.join(self.FOLDER, "fitness.eng")
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "fmt", program, "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "explain", program],
+                           capture_output=True, text=True)
+        self.assertIn('when someone posts to "/tap/save-workout":', p.stdout)
+
+    def test_mistakes(self):
+        for text, message in APP_ERRORS:
+            with self.subTest(program=text), self.assertRaises(EngError) as e:
+                engc.compile_source(text)
+            self.assertIn(message, e.exception.message)
+
+
 class Sites(unittest.TestCase):
     STEPS = [("GET", "/", {}), ("POST", "/add", {"text": "<b>milk</b>"}), ("POST", "/add", {"text": "tea"}),
              ("GET", "/", {}), ("GET", "/notes/2", {}), ("GET", "/notes/9", {}), ("GET", "/nowhere", {})]
@@ -1629,6 +1689,25 @@ class Bridge(unittest.TestCase):
 
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
+APP_ERRORS = [
+    ('on the "Home" screen\n  show a slider "x".\nthat\'s all.\n', "I don't know how to show a slider."),
+    ('on the "Home" screen\n  show a button "Go".\nthat\'s all.\n', 'The button "Go" does nothing'),
+    ('on the "Home" screen\n  show a heading "Hi".\nthat\'s all.\nwhen someone taps "Go", go to the "Home" screen.\n',
+     'There is no button "Go" on any screen.'),
+    ('on the "Home" screen\n  show a button "Go".\nthat\'s all.\nwhen someone taps "Go", go to the "Away" screen.\n',
+     'There is no "Away" screen. The screens are: Home.'),
+    ('the navigation bar has "Home" and "Away".\non the "Home" screen\n  show a heading "Hi".\nthat\'s all.\n',
+     'there is no "Away" screen'),
+    ('on the "Home" screen\n  show a heading "Hi".\nthat\'s all.\non the "home" screen\n  say 1.\nthat\'s all.\n',
+     "would have the same address /home"),
+    ('on the "Home" screen\n  show a popup "Hi".\nthat\'s all.\n', "A popup is shown after a tap"),
+    ('show a heading "Hi".\non the "Home" screen\n  say 1.\nthat\'s all.\n', "A heading is shown on a screen"),
+    ('go to the "Home" screen.\non the "Home" screen\n  say 1.\nthat\'s all.\n', "Going to a screen works after a tap"),
+    ('the app uses a dark theme with the accent color mauve.\non the "Home" screen\n  say 1.\nthat\'s all.\n',
+     'I don\'t know the color "mauve".'),
+]
+
+
 BAD_PROGRAMS = [
     'say "hi".\nprnit 5.\nif x is more than, say 1.\nwhile 1 is 1\n  pritn 3.\nthat\'s all.\nsay 1 plus 2 times 3.\n'
     'that\'s all.\nfor every n from 1 to 3\n  sya n.\nthat\'s all.\n',
@@ -1693,7 +1772,7 @@ BAD_PROGRAMS = [
     'when someone opens "/", reply "a".\nwhen someone sends "/start", reply "b".\n',
     'when someone opens "notes", reply "a".\n',
     'run the query "select 1".\n',
-] + BRIDGE_ERRORS
+] + BRIDGE_ERRORS + [text for text, _ in APP_ERRORS]
 
 
 @unittest.skipUnless(shutil.which("cargo"), "the Rust compiler needs cargo")

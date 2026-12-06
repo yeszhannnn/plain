@@ -764,6 +764,8 @@ class Gen:
         if n == "redirect":
             self.call("void", "pl_redirect", f"ptr {a}")
             return "0"
+        if n == "app_piece":
+            return self.call("ptr", "pl_app_piece", f"ptr {a}, ptr {vs[1]}")
         if n == "serve_files":
             self.call("void", "pl_serve_files", f"ptr {a}")
             return "0"

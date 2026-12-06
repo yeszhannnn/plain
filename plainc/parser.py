@@ -17,6 +17,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
                    ToMoney, Foreign, Background, Await)
+from .app import PIECE_LIST, app_sentence, is_screen_header, lower as lower_app, new_app
 from .errors import AmbiguityError, EngError
 from .values import JSON_WANTS
 from .syntax import USER, Lexicon, Tok, apply_lexicon, canonical, normalize, show, split_sentences, tokenize
@@ -673,6 +674,8 @@ class Parser:
         self.arity = {}         # name -> how many values the function value in it takes
         self.multi = []         # names of several words, in the order they appeared
         self.multi_first = {}   # first word -> those names, in the same order
+        self.app = None         # an app (it has screens): its name, theme and navigation bar
+        self.raw_text = ""      # the sentence as written (an app tells a text box from a number box by it)
         self.adjectives = {}    # "even" -> the functions that decide it
 
     def err(self, msg):
@@ -1560,6 +1563,18 @@ class Parser:
         k = toks[0].kind
         if k == "END" and len(toks) == 1:
             return End()
+        if self.app is not None:                 # an app: screens, taps, parts and the app as a whole
+            got = app_sentence(self, toks)
+            if got == "done":
+                return None
+            if got is not None:
+                return got
+            if k == "PRINT" and re.match(r"\s*show\s+(a|an)\s", self.raw_text, re.IGNORECASE) and \
+                    re.match(r"\s*show\b", self.raw_text, re.IGNORECASE):
+                what = re.match(r'\s*show\s+(a|an)\s+([^"]*?)\s*(?:"|\.?\s*$)', self.raw_text, re.IGNORECASE)
+                self.err(f"I don't know how to show {what.group(1).lower()} {what.group(2).lower()}. "
+                         f"The parts of a screen are: {PIECE_LIST}." if what and what.group(2) else
+                         f"I don't know how to show that. The parts of a screen are: {PIECE_LIST}.")
         if k in ("ON_OPEN", "ON_POST"):           # when someone opens "/notes"
             if len(toks) < 2 or toks[1].kind != "STR" or not toks[1].value.startswith("/") or \
                     (len(toks) > 2 and toks[2].kind != "COMMA"):
@@ -2033,7 +2048,9 @@ def opens_group(text):
     return "," not in outside and ":" not in outside
 
 
-def parse_program(src, file="", lx=None):
+def parse_program(src, file="", lx=None, as_written=False):
+    """The sentences read into a tree. as_written keeps an app's screens and taps as they are written (for fmt)
+    instead of turning them into the rules of a site."""
     lx = lx or Lexicon()
     sentences = load_sentences(src, file, {os.path.abspath(file)} if file else set(), lx)
     kinds = Kinds()
@@ -2056,6 +2073,8 @@ def parse_program(src, file="", lx=None):
             funcs.add(adjective_header(s, lx, len(funcs.sigs), kinds))
     make_families(funcs, kinds)
     p = Parser(lx, funcs, kinds)
+    if any(is_screen_header(s.text) for s in sentences):
+        p.app = new_app()
     for sig in funcs.sigs:
         if sig.adjective and not sig.member_of:
             p.adjectives.setdefault(sig.pattern[2][2], []).append(sig)
@@ -2125,9 +2144,13 @@ def parse_program(src, file="", lx=None):
             if toks and toks[0].kind in ("ON_MESSAGE", "ON_OPEN", "ON_POST"):
                 close_all()
             p.sentence_toks = toks
+            p.raw_text = item.text
             node = p.sentence(toks)
             if node is None:
                 continue
+            if isinstance(node, Handler) and isinstance(node.cond, Builtin) and \
+                    node.cond.name in ("app_screen", "app_tap", "app_start"):
+                close_all()
             if isinstance(node, End):
                 if not stack:
                     raise EngError('"That\'s all" closes a group, but no group is open here.', item.line, item.file)
@@ -2184,6 +2207,10 @@ def parse_program(src, file="", lx=None):
         raise first
 
     close_all()
+    if p.app is not None:
+        if as_written:
+            return root, p.funcs
+        root = lower_app(root, p)
     rules = [s for s in root if isinstance(s, Handler)]
     web = [s for s in rules if is_web_rule(s)]
     if web and len(web) != len(rules):

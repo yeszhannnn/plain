@@ -76,7 +76,7 @@ def format_program(src, program):
     from plainc.fmt import layout
     from plainc.syntax import HERE as LEXICON_DIR
     # the layout comes from the sentences as read, before checking (which leaves out generic functions never used)
-    parsed, _ = parse_program(src, program.file)
+    parsed, _ = parse_program(src, program.file, as_written=True)
     text = layout(src, parsed, program.file, os.path.join(LEXICON_DIR, "lexicon.json"))
     if dump_program(compile_source(text, program.file).prog) != dump_program(program.prog):
         raise EngError("fmt would change what the program means, so it changed nothing. Please report this.")

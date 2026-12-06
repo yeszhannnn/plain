@@ -1482,3 +1482,126 @@ def served_file(folder, path):
             return FILE_TYPES.get(ext, "application/octet-stream"), f.read()
     except OSError:
         return None
+
+
+# ───────────── apps: how the parts of a screen are drawn ─────────────
+# runtime/web.c: pl_app_piece draws them byte for byte the same.
+
+APP_CSS = (
+    "*{box-sizing:border-box}"
+    "body{margin:0;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;background:var(--bg);"
+    "color:var(--fg);-webkit-font-smoothing:antialiased}"
+    "body.dark{--bg:#0b0b0d;--fg:#f4f4f5;--muted:#a1a1aa;--card:#17171b;--line:#2a2a30}"
+    "body.light{--bg:#f5f6f8;--fg:#111827;--muted:#6b7280;--card:#ffffff;--line:#e5e7eb}"
+    "main{max-width:560px;margin:0 auto;padding:28px 18px 104px}"
+    "h1{font-size:28px;line-height:1.2;margin:4px 0 20px;letter-spacing:-.01em}"
+    "h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:28px 0 10px}"
+    "p{margin:0 0 12px}"
+    ".card,.stat,.ring{background:var(--card);border:1px solid var(--line);border-radius:18px}"
+    ".card{padding:14px 16px;margin:0 0 10px;display:flex;flex-wrap:wrap;gap:2px 14px;align-items:baseline}"
+    ".card strong{flex:1 1 100%;font-size:17px}"
+    ".card span{color:var(--muted);font-size:14px}"
+    ".card span:last-child:not(:nth-child(2)){margin-left:auto;color:var(--accent);font-weight:600}"
+    ".ring{display:flex;align-items:center;gap:22px;padding:18px 20px;margin:0 0 12px}"
+    ".ring svg{width:116px;height:116px;transform:rotate(-90deg);flex:none}"
+    ".ring circle{fill:none;stroke-width:12}"
+    ".ring .track{stroke:var(--line)}"
+    ".ring .done{stroke:var(--accent);stroke-linecap:round}"
+    ".ring b{display:block;font-size:32px;line-height:1.1}"
+    ".ring small{color:var(--muted);font-size:15px}"
+    ".ring span{display:block;color:var(--muted);font-size:14px;margin-top:6px}"
+    ".stat{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:14px 16px;margin:0 0 10px}"
+    ".stat span{color:var(--muted)}"
+    ".stat b{font-size:20px;text-align:right}"
+    "label{display:block;color:var(--muted);font-size:14px;margin:0 0 14px}"
+    "input,select{display:block;width:100%;margin-top:6px;padding:13px 14px;font:inherit;color:var(--fg);"
+    "background:var(--card);border:1px solid var(--line);border-radius:14px;outline:none;appearance:none}"
+    "input:focus,select:focus{border-color:var(--accent)}"
+    "button{display:block;width:100%;margin:10px 0 14px;padding:15px;font:inherit;font-weight:650;"
+    "color:var(--ink);background:var(--accent);border:0;border-radius:16px;cursor:pointer}"
+    "button:active{transform:scale(.99)}"
+    "img{max-width:100%;border-radius:18px;display:block;margin:0 0 12px}"
+    "a.link{display:inline-block;color:var(--accent);margin:0 0 12px}"
+    ".popup{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--accent);color:var(--ink);"
+    "padding:10px 18px;border-radius:999px;font-weight:600;box-shadow:0 8px 30px rgba(0,0,0,.25);"
+    "animation:popup 3.5s forwards;z-index:2;white-space:nowrap}"
+    "@keyframes popup{0%,85%{opacity:1}100%{opacity:0;visibility:hidden}}"
+    "nav.bar{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;"
+    "background:var(--card);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}"
+    "nav.bar a{flex:1;max-width:180px;text-align:center;padding:10px 4px;color:var(--muted);text-decoration:none;"
+    "font-size:14px;border-radius:12px}"
+    "nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}")
+
+RING_LENGTH = 32673       # the length of the ring's circle (r = 52), in hundredths
+
+
+def number_of(text):
+    """A number written in text, as the ring reads it (0 if it is none)."""
+    m = re.match(r"[ \t]*([+-]?[0-9]+(\.[0-9]+)?)", text)
+    return float(m.group(1)) if m else 0.0
+
+
+def app_piece(kind, parts):
+    e = html_escape
+    if kind == "page start":
+        name, screen, theme, accent, ink, here, popup, style = parts
+        return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                f"<title>{e(screen)} · {e(name)}</title>"
+                '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">'
+                f"<style>{APP_CSS}</style><style>:root{{--accent:{e(accent)};--ink:{e(ink)}}}</style>"
+                + (f'<link rel="stylesheet" href="{e(style)}">' if style else "")
+                + f'</head><body class="{e(theme)}"><main>'
+                + (f'<div class="popup" role="status">{e(popup)}</div>' if popup else "")
+                + f'<form method="post" action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
+    if kind == "page end":
+        here, n = parts[0], int(parts[1])
+        labels, paths = parts[2:2 + n], parts[2 + n:2 + 2 * n]
+        out = "</form></main>"
+        if n:
+            out += '<nav class="bar">' + "".join(
+                f'<a href="{e(p)}"{" class=\"here\"" if p == here else ""}>{e(l)}</a>' for l, p in zip(labels, paths)
+            ) + "</nav>"
+        return out + "</body></html>"
+    if kind == "heading":
+        return f"<h1>{e(parts[0])}</h1>"
+    if kind == "title":
+        return f"<h2>{e(parts[0])}</h2>"
+    if kind == "text":
+        return f"<p>{e(parts[0])}</p>"
+    if kind == "card":
+        if not parts:
+            return '<div class="card"></div>'
+        return ('<div class="card"><strong>' + e(parts[0]) + "</strong>"
+                + "".join(f"<span>{e(x)}</span>" for x in parts[1:]) + "</div>")
+    if kind == "ring":
+        value, total, label = parts
+        v, t = number_of(value), number_of(total)
+        done = 0 if t <= 0 else int(v / t * 1000)
+        done = max(0, min(done, 1000))
+        dash = done * RING_LENGTH // 1000
+        return ('<div class="ring"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/>'
+                f'<circle class="done" cx="60" cy="60" r="52" stroke-dasharray="{dash // 100}.{dash % 100:02d} 326.73"/>'
+                f"</svg><div><b>{e(value)}</b><small>/ {e(total)}</small>"
+                + (f"<span>{e(label)}</span>" if label else "") + "</div></div>")
+    if kind == "stat":
+        return f'<div class="stat"><span>{e(parts[0])}</span><b>{e(parts[1])}</b></div>'
+    if kind == "picture":
+        return f'<img src="{e(parts[0])}" alt="">'
+    if kind == "link":
+        return f'<a class="link" href="{e(parts[1])}">{e(parts[0])}</a>'
+    if kind == "button":
+        return f'<button type="submit" formaction="{e(parts[1])}">{e(parts[0])}</button>'
+    if kind in ("text box", "number box", "decimal box"):
+        label, name, value = parts
+        typ = {"text box": "", "number box": ' type="number" inputmode="numeric"',
+               "decimal box": ' type="number" inputmode="decimal" step="any"'}[kind]
+        if kind != "text box" and value in ("0", "0.0"):     # an empty box, not a zero to delete first
+            value = ""
+        return f'<label>{e(label)}<input name="{e(name)}"{typ} value="{e(value)}"></label>'
+    if kind == "choice":
+        label, name, value, opts = parts[0], parts[1], parts[2], parts[3:]
+        return (f'<label>{e(label)}<select name="{e(name)}">'
+                + "".join(f'<option{" selected" if o == value else ""}>{e(o)}</option>' for o in opts)
+                + "</select></label>")
+    return ""

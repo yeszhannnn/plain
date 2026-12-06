@@ -1101,6 +1101,8 @@ struct Parser<'a> {
     keep: Vec<Rc<Vec<Tok>>>,             // token lists of function bodies (memo keys point into them)
     multi: Vec<String>,                  // names of several words, in the order they appeared
     multi_first: HashMap<String, Vec<String>>, // first word -> those names, in the same order
+    app: Option<AppInfo>, // an app (it has screens): its name, theme and navigation bar
+    raw_text: String,     // the sentence as written (an app tells a text box from a number box by it)
     adjectives: IndexMap<String, Vec<Sig>>, // "even" -> the functions that decide it
 }
 
@@ -2601,6 +2603,19 @@ impl<'a> Parser<'a> {
         if k == "END" && n == 1 {
             return Ok(Node::End);
         }
+        if self.app.is_some() {
+            // an app: screens, taps, parts and the app as a whole
+            if let Some(node) = self.app_sentence(toks)? {
+                return Ok(node);
+            }
+            if k == "PRINT" && shows_a_part(&self.raw_text) {
+                return match shown_part(&self.raw_text) {
+                    Some((a, what)) => self.err(format!(
+                        "I don't know how to show {} {}. The parts of a screen are: {}.", a, what, PIECE_LIST)),
+                    None => self.err(format!("I don't know how to show that. The parts of a screen are: {}.", PIECE_LIST)),
+                };
+            }
+        }
         if k == "ON_OPEN" || k == "ON_POST" {
             // when someone opens "/notes"
             if n < 2 || toks[1].kind != "STR" || !toks[1].value.starts_with('/') || (n > 2 && toks[2].kind != "COMMA") {
@@ -3496,6 +3511,16 @@ fn opens_group(text: &str) -> bool {
 }
 
 pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Funcs)> {
+    read_program(src, file, lx, false)
+}
+
+/// The sentences read into a tree, with an app's screens and taps kept as they are written (for fmt) instead of
+/// turned into the rules of a site.
+pub fn parse_as_written(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Funcs)> {
+    read_program(src, file, lx, true)
+}
+
+fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Res<(Vec<S>, Funcs)> {
     let mut seen = HashSet::new();
     if !file.is_empty() {
         seen.insert(abspath(file));
@@ -3550,6 +3575,7 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
     }
     make_families(&mut funcs, &kinds)?;
     let root: RefCell<Vec<S>> = RefCell::new(Vec::new());
+    let kept_as_written;
     {
         let mut p = Parser {
             lx,
@@ -3573,6 +3599,8 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             keep: Vec::new(),
             multi: Vec::new(),
             multi_first: HashMap::new(),
+            app: if sentences.iter().any(|s| is_screen_header(&s.text)) { Some(new_app()) } else { None },
+            raw_text: String::new(),
             adjectives: IndexMap::new(),
         };
         for sig in &funcs.sigs {
@@ -3644,7 +3672,14 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
                     p.exit_function();
                 }
                 p.sentence_toks = toks.clone();
+                p.raw_text = item.text.clone();
                 let node = p.sentence(&toks)?;
+                if let Node::Stmt(s) = &node {
+                    if is_app_handler(s).is_some() {
+                        stack.clear();
+                        p.exit_function();
+                    }
+                }
                 let pop = |stack: &mut Vec<Frame>, p: &mut Parser| {
                     if let Some(f) = stack.pop() {
                         if f.kind == "function" {
@@ -3751,8 +3786,17 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             first.more = errors;
             return Err(first);
         }
+        kept_as_written = p.app.is_some() && as_written;
+        if p.app.is_some() && !as_written {
+            let r = root.take();
+            let lowered = p.lower_app(r)?;
+            *root.borrow_mut() = lowered;
+        }
     }
     let mut root = root.into_inner();
+    if kept_as_written {
+        return Ok((root, funcs));
+    }
     let rules: Vec<S> = root.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
     let web: Vec<S> = rules.iter().filter(|s| is_web_rule(s)).cloned().collect();
     if !web.is_empty() && web.len() != rules.len() {
@@ -3776,4 +3820,774 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
     funcs.kinds = kinds;
     funcs.currencies = lx.currencies.clone();
     Ok((root, funcs))
+}
+
+// ───────────── apps: the description of a product is its code (plainc/app.py does exactly the same) ─────────────
+
+/// The accent colors an app can name, and the color of text on them.
+const ACCENTS: [(&str, &str, &str); 15] = [
+    ("neon green", "#39ff14", "#000000"),
+    ("green", "#22c55e", "#000000"),
+    ("lime", "#84cc16", "#000000"),
+    ("teal", "#14b8a6", "#000000"),
+    ("cyan", "#06b6d4", "#000000"),
+    ("blue", "#3b82f6", "#ffffff"),
+    ("indigo", "#6366f1", "#ffffff"),
+    ("purple", "#a855f7", "#ffffff"),
+    ("pink", "#ec4899", "#ffffff"),
+    ("red", "#ef4444", "#ffffff"),
+    ("orange", "#f97316", "#000000"),
+    ("yellow", "#eab308", "#000000"),
+    ("gray", "#6b7280", "#ffffff"),
+    ("black", "#111111", "#ffffff"),
+    ("white", "#ffffff", "#000000"),
+];
+
+const PIECES: [&str; 11] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup"];
+const PIECE_LIST: &str = "heading, title, card, progress ring, stat, picture, link, button, text box, number box, decimal box, choice and popup; any other text is shown with show or say";
+
+pub struct AppInfo {
+    name: String,
+    theme: String,
+    accent: String,
+    ink: String,
+    style: String,
+    nav: Vec<String>,
+    line: u32,
+}
+
+fn new_app() -> AppInfo {
+    AppInfo {
+        name: String::new(),
+        theme: "light".into(),
+        accent: "#3b82f6".into(),
+        ink: "#ffffff".into(),
+        style: String::new(),
+        nav: vec![],
+        line: 0,
+    }
+}
+
+/// skip whitespace from i; the index after it
+fn skip_ws(c: &[char], mut i: usize) -> usize {
+    while i < c.len() && c[i].is_whitespace() {
+        i += 1;
+    }
+    i
+}
+
+/// the lowercase letters of a word at c[i..] (ASCII letters only), and where it ends
+fn word_at(c: &[char], i: usize, word: &str) -> Option<usize> {
+    let w: Vec<char> = word.chars().collect();
+    if i + w.len() > c.len() {
+        return None;
+    }
+    for k in 0..w.len() {
+        if c[i + k].to_lowercase().next() != Some(w[k]) {
+            return None;
+        }
+    }
+    let end = i + w.len();
+    if end < c.len() && (c[end].is_alphanumeric() || c[end] == '_') {
+        return None;
+    }
+    Some(end)
+}
+
+/// on the "Dashboard" screen
+pub fn is_screen_header(text: &str) -> bool {
+    let c: Vec<char> = text.chars().collect();
+    let mut i = skip_ws(&c, 0);
+    let Some(e) = word_at(&c, i, "on") else { return false };
+    let j = skip_ws(&c, e);
+    if j == e {
+        return false;
+    }
+    i = j;
+    if let Some(e2) = word_at(&c, i, "the") {
+        let j2 = skip_ws(&c, e2);
+        if j2 == e2 {
+            return false;
+        }
+        i = j2;
+    }
+    if i >= c.len() || c[i] != '"' {
+        return false;
+    }
+    let Some(close) = (i + 1..c.len()).find(|&k| c[k] == '"') else { return false };
+    let j = skip_ws(&c, close + 1);
+    if j == close + 1 {
+        return false;
+    }
+    word_at(&c, j, "screen").is_some()
+}
+
+/// "show a" or "show an" at the start of the sentence as written
+/// The words after "show a" up to the first quote, in lowercase: show a slider "x". -> ("a", "slider").
+fn shown_part(text: &str) -> Option<(String, String)> {
+    let c: Vec<char> = text.chars().collect();
+    let e = word_at(&c, skip_ws(&c, 0), "show")?;
+    let j = skip_ws(&c, e);
+    for a in ["an", "a"] {
+        if let Some(e2) = word_at(&c, j, a) {
+            let k = skip_ws(&c, e2);
+            if k == e2 {
+                continue;
+            }
+            let rest: String = c[k..].iter().collect();
+            let what = match rest.find('"') {
+                Some(q) => rest[..q].trim_end().to_string(),
+                None => {
+                    let t = rest.trim_end();
+                    t.strip_suffix('.').unwrap_or(t).trim_end().to_string()
+                }
+            };
+            return if what.is_empty() { None } else { Some((a.to_string(), what.to_lowercase())) };
+        }
+    }
+    None
+}
+
+fn shows_a_part(text: &str) -> bool {
+    let c: Vec<char> = text.chars().collect();
+    let i = skip_ws(&c, 0);
+    let Some(e) = word_at(&c, i, "show") else { return false };
+    let j = skip_ws(&c, e);
+    if j == e {
+        return false;
+    }
+    for a in ["a", "an"] {
+        if let Some(e2) = word_at(&c, j, a) {
+            if e2 < c.len() && c[e2].is_whitespace() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// text, number or decimal before "box", as written (the first such phrase)
+fn box_kind(text: &str) -> Option<String> {
+    let c: Vec<char> = text.chars().collect();
+    for i in 0..c.len() {
+        if i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_') {
+            continue;
+        }
+        for w in ["text", "number", "decimal"] {
+            if let Some(e) = word_at(&c, i, w) {
+                let j = skip_ws(&c, e);
+                if j > e && word_at(&c, j, "box").is_some() {
+                    return Some(w.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn app_slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            dash = false;
+            out.push(ch);
+        } else {
+            dash = true;
+        }
+    }
+    if out.is_empty() {
+        "screen".into()
+    } else {
+        out
+    }
+}
+
+fn ink_for(hex6: &str) -> &'static str {
+    let v = |a: usize| i64::from_str_radix(&hex6[a..a + 2], 16).unwrap_or(0);
+    if 299 * v(1) + 587 * v(3) + 114 * v(5) > 150000 {
+        "#000000"
+    } else {
+        "#ffffff"
+    }
+}
+
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
+    match &e.k {
+        Ex::Builtin(n, args) if n == name => Some(args),
+        _ => None,
+    }
+}
+
+fn is_app_handler(s: &S) -> Option<&'static str> {
+    if let St::Handler { cond, .. } = &s.k {
+        for m in ["app_screen", "app_tap", "app_start"] {
+            if app_marker(cond, m).is_some() {
+                return Some(m);
+            }
+        }
+    }
+    None
+}
+
+fn first_text(e: &E) -> String {
+    match &e.k {
+        Ex::Builtin(_, args) => match &args[0].k {
+            Ex::Text(s) => s.clone(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
+}
+
+impl<'a> Parser<'a> {
+    /// A sentence about the app as a whole, a screen, a tap or a part; None if it is not one.
+    fn app_sentence(&mut self, toks: &[Tok]) -> Res<Option<Node>> {
+        let n = toks.len();
+        let k: Vec<&str> = toks.iter().map(|t| t.kind.as_str()).collect();
+        let w = |i: usize, words: &[&str]| -> bool { i < n && toks[i].is_word(words) };
+        if n >= 3 && w(0, &["app"]) && k[1] == "IS" && w(2, &["called"]) {
+            if n != 4 || k[3] != "STR" {
+                return self.err("Write it like: the app is called \"Fit\".");
+            }
+            self.app.as_mut().unwrap().name = toks[3].value.clone();
+            return Ok(Some(Node::Empty));
+        }
+        if n >= 3 && w(0, &["app"]) && w(1, &["uses"]) {
+            let rest = &toks[2..];
+            if rest.len() == 2 && rest[0].is_word(&["style"]) && rest[1].kind == "STR" {
+                self.app.as_mut().unwrap().style = rest[1].value.clone();
+                return Ok(Some(Node::Empty));
+            }
+            if rest.len() >= 2 && rest[0].is_word(&["dark", "light"]) && rest[1].is_word(&["theme"]) {
+                self.app.as_mut().unwrap().theme = rest[0].value.clone();
+                let rest = &rest[2..];
+                if rest.is_empty() {
+                    return Ok(Some(Node::Empty));
+                }
+                if rest.len() >= 4 && rest[0].is_word(&["with"]) && rest[1].is_word(&["accent"]) && rest[2].is_word(&["color", "colour"]) {
+                    let color = &rest[3..];
+                    let names: Vec<&str> = ACCENTS.iter().map(|a| a.0).collect();
+                    if color.len() == 1 && color[0].kind == "STR" {
+                        if !is_hex_color(&color[0].value) {
+                            return self.err(format!(
+                                "\"{}\" is not a color: write it like \"#22c55e\", or name one: {}.",
+                                color[0].value,
+                                names.join(", ")
+                            ));
+                        }
+                        let accent = color[0].value.to_lowercase();
+                        let app = self.app.as_mut().unwrap();
+                        app.ink = ink_for(&accent).to_string();
+                        app.accent = accent;
+                        return Ok(Some(Node::Empty));
+                    }
+                    let words: Vec<String> = color.iter().filter(|t| t.kind == "WORD").map(|t| t.value.clone()).collect();
+                    let joined = words.join(" ");
+                    if words.len() == color.len() {
+                        if let Some(a) = ACCENTS.iter().find(|a| a.0 == joined) {
+                            let app = self.app.as_mut().unwrap();
+                            app.accent = a.1.to_string();
+                            app.ink = a.2.to_string();
+                            return Ok(Some(Node::Empty));
+                        }
+                    }
+                    let written: Vec<String> = color.iter().map(|t| t.text.clone()).collect();
+                    return self.err(format!(
+                        "I don't know the color \"{}\". The colors are: {}, or one written like \"#22c55e\".",
+                        written.join(" "),
+                        names.join(", ")
+                    ));
+                }
+            }
+            return self.err("Write it like: the app uses a dark theme with the accent color blue, or: the app uses the style \"style.css\".");
+        }
+        if n >= 3 && w(0, &["navigation"]) && w(1, &["bar"]) && w(2, &["has"]) {
+            let (mut names, mut j) = (Vec::new(), 3);
+            while j < n && toks[j].kind == "STR" {
+                names.push(toks[j].value.clone());
+                j += 1;
+                if j < n && (toks[j].kind == "COMMA" || toks[j].kind == "AND") {
+                    j += 1;
+                }
+            }
+            if names.is_empty() || j != n {
+                return self.err("Write it like: the navigation bar has \"Dashboard\", \"Add Workout\" and \"Analytics\".");
+            }
+            let line = self.line;
+            let app = self.app.as_mut().unwrap();
+            app.nav = names;
+            app.line = line;
+            return Ok(Some(Node::Empty));
+        }
+        let header = |p: &mut Parser, cond: E, rest: usize, bad: &str| -> Res<Option<Node>> {
+            if n == rest {
+                return Ok(Some(Node::Stmt(p.at(St::Handler { cond, body: RefCell::new(vec![]) }))));
+            }
+            if toks[rest].kind != "COMMA" {
+                return p.err(bad.to_string());
+            }
+            let inner = p.inline(strip_commas(&toks[rest + 1..]))?;
+            Ok(Some(Node::Stmt(p.at(St::Handler { cond, body: RefCell::new(vec![inner]) }))))
+        };
+        if k[0] == "ON_OPEN" && n >= 2 && w(1, &["app"]) {
+            // when someone opens the app
+            return header(self, builtin("app_start", vec![]), 2, "Write it like: when someone opens the app, set their goal to 2000.");
+        }
+        if w(0, &["on"]) && n >= 3 && k[1] == "STR" && w(2, &["screen"]) {
+            let cond = builtin("app_screen", vec![text(&toks[1].value)]);
+            return header(self, cond, 3, "Write it like: on the \"Dashboard\" screen, show a heading \"Hello\".");
+        }
+        if k[0] == "IF" && n >= 4 && w(1, &["someone"]) && w(2, &["taps", "presses", "clicks"]) {
+            if k[3] != "STR" {
+                return self.err("Write it like: when someone taps \"Save Workout\".");
+            }
+            let cond = builtin("app_tap", vec![text(&toks[3].value)]);
+            return header(self, cond, 4, "Write it like: when someone taps \"Save\", go to the \"Dashboard\" screen.");
+        }
+        if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
+        }
+        if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" && toks[1].kind == "WORD" && PIECES.contains(&toks[1].value.as_str()) {
+            return Ok(Some(Node::Stmt(self.app_piece(&toks[1..])?)));
+        }
+        Ok(None)
+    }
+
+    /// The parts of a text ("Welcome back," and then their nickname) as one Concat.
+    fn text_of(&mut self, toks: &[Tok], what: &str) -> Res<E> {
+        if toks.is_empty() {
+            return self.err(format!("Write what to show as {}.", what));
+        }
+        let mut cands: Vec<E> = self.print_args(toks, 0)?.into_iter().filter(|(_, j)| *j == toks.len()).map(|(p, _)| ex(Ex::Concat(p))).collect();
+        for w in self.whole_values(toks)? {
+            cands.push(ex(Ex::Concat(vec![w])));
+        }
+        self.choose_e(cands, what, toks)
+    }
+
+    fn their_var(&mut self, tok: Option<&Tok>, piece: &str) -> Res<E> {
+        match tok {
+            Some(t) if t.kind == "WORD" && t.value.starts_with(USER) => {
+                self.user_vars.entry(t.value.clone()).or_insert_with(|| t.text.clone());
+                Ok(self.make_var(&t.value))
+            }
+            _ => self.err(format!(
+                "A {} keeps what is typed in a value of the visitor, like: show a {} \"Name\" as their name.",
+                piece, piece
+            )),
+        }
+    }
+
+    /// show a heading ..., show a card with ..., show a text box "Name" as their name, ...
+    fn app_piece(&mut self, toks: &[Tok]) -> Res<S> {
+        let w = toks[0].value.clone();
+        let rest = &toks[1..];
+        let show = |p: &Parser, kind: &str, args: Vec<E>| -> S {
+            let mut all = vec![text(kind)];
+            all.extend(args);
+            p.at(St::Eval(builtin("app_show", all)))
+        };
+        match w.as_str() {
+            "heading" | "title" | "popup" => {
+                let t = self.text_of(rest, &format!("the {}", w))?;
+                Ok(show(self, &w, vec![t]))
+            }
+            "card" => {
+                if rest.is_empty() || !rest[0].is_word(&["with"]) {
+                    return self.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.");
+                }
+                let mut lines = Vec::new();
+                for part in split_top(&rest[1..], &["COMMA", "AND"]) {
+                    lines.push(self.text_of(part, "a line of the card")?);
+                }
+                Ok(show(self, "card", lines))
+            }
+            "progress" => {
+                let bad = "Write it like: show a progress ring of burned out of their goal with the label \"kcal\".";
+                if rest.len() < 2 || !rest[0].is_word(&["ring"]) || !rest[1].is_word(&["of"]) {
+                    return self.err(bad);
+                }
+                let b = &rest[2..];
+                let Some(out) = (0..b.len().saturating_sub(1)).find(|&i| b[i].is_word(&["out"]) && b[i + 1].is_word(&["of"])) else {
+                    return self.err(bad);
+                };
+                let lab = (out + 2..b.len().saturating_sub(1)).find(|&i| b[i].is_word(&["with"]) && b[i + 1].is_word(&["label"])).unwrap_or(b.len());
+                let value = self.text_of(&b[..out], "how much is done")?;
+                let total = self.text_of(&b[out + 2..lab], "how much there is to do")?;
+                let label = if lab < b.len() { self.text_of(&b[lab + 2..], "the label")? } else { ex(Ex::Concat(vec![text("")])) };
+                Ok(show(self, "ring", vec![value, total, label]))
+            }
+            "stat" => {
+                let cut = rest.iter().position(|t| t.is_word(&["with"]));
+                let Some(cut) = cut.filter(|&c| c > 0) else {
+                    return self.err("Write it like: show a stat \"Total time\" with the sum of minutes.");
+                };
+                let name = self.text_of(&rest[..cut], "the name of the stat")?;
+                let value = self.text_of(&rest[cut + 1..], "the stat")?;
+                Ok(show(self, "stat", vec![name, value]))
+            }
+            "picture" => {
+                if rest.len() != 1 || rest[0].kind != "STR" {
+                    return self.err("Write it like: show a picture \"logo.png\" (a file in the served folder, or an address).");
+                }
+                let mut src = rest[0].value.clone();
+                if !(src.starts_with('/') || src.starts_with("http://") || src.starts_with("https://")) {
+                    src = format!("/{}", src);
+                }
+                Ok(show(self, "picture", vec![text(&src)]))
+            }
+            "link" => {
+                let to = rest.iter().position(|t| t.kind == "TO");
+                let Some(to) = to.filter(|&c| c > 0) else {
+                    return self.err("Write it like: show a link \"Help\" to \"/help\".");
+                };
+                let words = self.text_of(&rest[..to], "the words of the link")?;
+                let address = self.text_of(&rest[to + 1..], "the address")?;
+                Ok(show(self, "link", vec![words, address]))
+            }
+            "button" => {
+                if rest.len() != 1 || rest[0].kind != "STR" {
+                    return self.err("Write it like: show a button \"Save Workout\".");
+                }
+                Ok(show(self, "button", vec![text(&rest[0].value)]))
+            }
+            "box" => {
+                let Some(kind) = box_kind(&self.raw_text) else {
+                    return self.err("Write it like: show a text box \"Name\" as their name, or: show a number box \"Age\" as their age.");
+                };
+                if rest.len() != 3 || rest[0].kind != "STR" || !rest[1].is_word(&["as"]) {
+                    return self.err(format!("Write it like: show a {} box \"Label\" as their value.", kind));
+                }
+                let kind = format!("{} box", kind);
+                let v = self.their_var(Some(&rest[2]), &kind)?;
+                Ok(show(self, &kind, vec![text(&rest[0].value), v]))
+            }
+            "choice" => {
+                let bad = "Write it like: show a choice \"Category\" of \"Cardio\", \"Strength\" and \"Yoga\" as their category.";
+                if rest.len() < 5 || rest[0].kind != "STR" || !rest[1].is_word(&["of"]) || !rest[rest.len() - 2].is_word(&["as"]) {
+                    return self.err(bad);
+                }
+                let opts: Vec<&Tok> = rest[2..rest.len() - 2].iter().filter(|t| !["COMMA", "AND", "OR"].contains(&t.kind.as_str())).collect();
+                if opts.is_empty() || opts.iter().any(|t| t.kind != "STR") {
+                    return self.err(bad);
+                }
+                let v = self.their_var(rest.last(), "choice")?;
+                let mut args = vec![text(&rest[0].value), v];
+                args.extend(opts.iter().map(|t| text(&t.value)));
+                Ok(show(self, "choice", args))
+            }
+            _ => self.err(format!("I don't know how to show that. The parts of a screen are: {}.", PIECE_LIST)),
+        }
+    }
+
+    fn app_var(&mut self, name: &str, display: &str) -> E {
+        let full = format!("{}{}", USER, name);
+        self.user_vars.entry(full.clone()).or_insert_with(|| display.to_string());
+        self.make_var(&full)
+    }
+
+    /// Replace screens, taps and the start of the app with the rules of a site.
+    fn lower_app(&mut self, root: Vec<S>) -> Res<Vec<S>> {
+        let screens: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_screen")).cloned().collect();
+        let taps: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_tap")).cloned().collect();
+        let starts: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_start")).cloned().collect();
+        let rest: Vec<S> = root.iter().filter(|s| is_app_handler(s).is_none()).cloned().collect();
+        let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
+        if screens.is_empty() {
+            if let Some(node) = taps.iter().chain(starts.iter()).next() {
+                return Err(fail("An app needs at least one screen: on the \"Home\" screen ... that's all.".into(), node));
+            }
+            return Ok(root);
+        }
+        if starts.len() > 1 {
+            return Err(fail("\"When someone opens the app\" is written twice: keep one.".into(), &starts[1]));
+        }
+        let cond_of = |s: &S| -> String {
+            match &s.k {
+                St::Handler { cond, .. } => first_text(cond),
+                _ => String::new(),
+            }
+        };
+        let mut paths: IndexMap<String, String> = IndexMap::new();
+        let mut names: IndexMap<String, String> = IndexMap::new();
+        for s in &screens {
+            let name = cond_of(s);
+            if names.contains_key(&name) {
+                return Err(fail(format!("The \"{}\" screen is written twice.", name), s));
+            }
+            let path = format!("/{}", app_slug(&name));
+            if let Some(other) = paths.get(&path) {
+                return Err(fail(format!("The screens \"{}\" and \"{}\" would have the same address {}: rename one.", other, name, path), s));
+            }
+            paths.insert(path.clone(), name.clone());
+            names.insert(name, path);
+        }
+        let (nav, nav_line) = {
+            let app = self.app.as_ref().unwrap();
+            (app.nav.clone(), app.line)
+        };
+        for item in &nav {
+            if !names.contains_key(item) {
+                self.line = nav_line;
+                return self.err(format!("The navigation bar has \"{}\", but there is no \"{}\" screen.", item, item));
+            }
+        }
+        let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
+        let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
+        let mut buttons: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut inputs: IndexMap<String, Vec<(String, E, String)>> = IndexMap::new();
+
+        struct Ctx<'n> {
+            names: &'n IndexMap<String, String>,
+        }
+        fn convert(
+            p: &mut Parser,
+            ctx: &Ctx,
+            stmts: Vec<S>,
+            place: &str,
+            screen: &str,
+            buttons: &mut IndexMap<String, Vec<String>>,
+            inputs: &mut IndexMap<String, Vec<(String, E, String)>>,
+        ) -> Res<Vec<S>> {
+            let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
+            let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
+            let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
+            let mut out = Vec::new();
+            for s in stmts {
+                if let St::Eval(e) = &s.k {
+                    if let Some(args) = app_marker(e, "app_show") {
+                        let kind = match &args[0].k {
+                            Ex::Text(t) => t.clone(),
+                            _ => String::new(),
+                        };
+                        let args = &args[1..];
+                        if kind == "popup" {
+                            if place == "screen" || place == "top" {
+                                return Err(fail("A popup is shown after a tap: put \"show a popup\" in when someone taps \"...\".".into(), &s));
+                            }
+                            let v = p.app_var("__popup", "their popup");
+                            out.push(at(St::Assign { target: v, expr: args[0].clone() }, &s));
+                            continue;
+                        }
+                        if place != "screen" {
+                            let shown = if kind == "ring" { "progress ring" } else { kind.as_str() };
+                            return Err(fail(format!("A {} is shown on a screen: put it in on the \"...\" screen.", shown), &s));
+                        }
+                        let parts: Vec<E> = if kind == "button" {
+                            let label = match &args[0].k {
+                                Ex::Text(t) => t.clone(),
+                                _ => String::new(),
+                            };
+                            let on = buttons.entry(label.clone()).or_default();
+                            if !on.contains(&screen.to_string()) {
+                                on.push(screen.to_string());
+                            }
+                            vec![text(&label), text(&format!("/tap/{}", app_slug(&label)))]
+                        } else if kind.ends_with(" box") || kind == "choice" {
+                            let v = args[1].clone();
+                            let vname = match &v.k {
+                                Ex::Var(r) => r.name[USER.len()..].to_string(),
+                                _ => String::new(),
+                            };
+                            let field = format!("f-{}", app_slug(&vname));
+                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone()));
+                            let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v]))];
+                            parts.extend(args[2..].iter().cloned());
+                            parts
+                        } else {
+                            args.to_vec()
+                        };
+                        out.push(at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s));
+                        continue;
+                    }
+                    if let Some(args) = app_marker(e, "app_goto") {
+                        let name = match &args[0].k {
+                            Ex::Text(t) => t.clone(),
+                            _ => String::new(),
+                        };
+                        let Some(path) = ctx.names.get(&name) else {
+                            let all: Vec<String> = ctx.names.keys().cloned().collect();
+                            return Err(fail(format!("There is no \"{}\" screen. The screens are: {}.", name, all.join(", ")), &s));
+                        };
+                        if place == "top" {
+                            return Err(fail(format!("Going to a screen works after a tap: put go to the \"{}\" screen in when someone taps \"...\".", name), &s));
+                        }
+                        out.push(at(St::Eval(builtin("redirect", vec![text(path)])), &s));
+                        continue;
+                    }
+                }
+                if let St::Print(parts) = &s.k {
+                    if place == "screen" {
+                        out.push(at(St::Reply { parts: vec![piece("text", vec![ex(Ex::Concat(parts.clone()))])], buttons: vec![] }, &s));
+                        continue;
+                    }
+                }
+                match &s.k {
+                    St::FuncDef(sig) => {
+                        // a part in a command of one's own has no screen to go on
+                        let b = sig.body.borrow().clone();
+                        let nb = convert(p, ctx, b, "top", "", buttons, inputs)?;
+                        *sig.body.borrow_mut() = nb;
+                    }
+                    St::Repeat { body, .. } | St::While { body, .. } | St::ForEach { body, .. } | St::ForRange { body, .. } | St::Handler { body, .. } => {
+                        let b = body.borrow().clone();
+                        let nb = convert(p, ctx, b, place, screen, buttons, inputs)?;
+                        *body.borrow_mut() = nb;
+                    }
+                    St::If { then, else_, .. } => {
+                        let t = then.borrow().clone();
+                        let nt = convert(p, ctx, t, place, screen, buttons, inputs)?;
+                        *then.borrow_mut() = nt;
+                        let e = else_.borrow().clone();
+                        if let Some(e) = e {
+                            let ne = convert(p, ctx, e, place, screen, buttons, inputs)?;
+                            *else_.borrow_mut() = Some(ne);
+                        }
+                    }
+                    St::Try { body, handler } => {
+                        let b = body.borrow().clone();
+                        let nb = convert(p, ctx, b, place, screen, buttons, inputs)?;
+                        *body.borrow_mut() = nb;
+                        let h = handler.borrow().clone();
+                        if let Some(h) = h {
+                            let nh = convert(p, ctx, h, place, screen, buttons, inputs)?;
+                            *handler.borrow_mut() = Some(nh);
+                        }
+                    }
+                    _ => {}
+                }
+                out.push(s);
+            }
+            Ok(out)
+        }
+
+        let ctx = Ctx { names: &names };
+        let body_of = |s: &S| -> Vec<S> {
+            match &s.k {
+                St::Handler { body, .. } => body.borrow().clone(),
+                _ => vec![],
+            }
+        };
+        let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
+        let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
+        let (app_name, theme, accent, ink, style) = {
+            let a = self.app.as_ref().unwrap();
+            (a.name.clone(), a.theme.clone(), a.accent.clone(), a.ink.clone(), a.style.clone())
+        };
+        let mut nav_parts: Vec<E> = nav.iter().map(|x| text(x)).collect();
+        nav_parts.extend(nav.iter().map(|x| text(&names[x])));
+        let mut made: Vec<S> = Vec::new();
+        for s in &screens {
+            let name = cond_of(s);
+            let path = names[&name].clone();
+            let b = convert(self, &ctx, body_of(s), "screen", &name, &mut buttons, &mut inputs)?;
+            let mut first: Vec<S> = Vec::new();
+            if let Some(st) = starts.first() {
+                let started = self.app_var("__started", "their start");
+                let started2 = self.app_var("__started", "their start");
+                let mut then = vec![at(St::Assign { target: started2, expr: num(1) }, st)];
+                then.extend(start_body.iter().cloned());
+                first.push(at(St::If { cond: cmp("==", started, num(0)), then: body(then), else_: RefCell::new(None) }, st));
+            }
+            let popup = self.app_var("__popup", "their popup");
+            let display = if app_name.is_empty() { name.clone() } else { app_name.clone() };
+            first.push(at(
+                St::Reply {
+                    parts: vec![piece(
+                        "page start",
+                        vec![text(&display), text(&name), text(&theme), text(&accent), text(&ink), text(&path), popup, text(&style)],
+                    )],
+                    buttons: vec![],
+                },
+                s,
+            ));
+            let popup2 = self.app_var("__popup", "their popup");
+            first.push(at(St::Assign { target: popup2, expr: text("") }, s));
+            let mut end_parts = vec![text(&path), text(&nav.len().to_string())];
+            end_parts.extend(nav_parts.iter().cloned());
+            let end = at(St::Reply { parts: vec![piece("page end", end_parts)], buttons: vec![] }, s);
+            let mut all = first;
+            all.extend(b);
+            all.push(end);
+            made.push(at(St::Handler { cond: builtin("web_is", vec![text("GET"), text(&path)]), body: RefCell::new(all) }, s));
+        }
+        for s in &taps {
+            let label = cond_of(s);
+            if !buttons.contains_key(&label) {
+                return Err(fail(format!("There is no button \"{}\" on any screen. Show one with: show a button \"{}\".", label, label), s));
+            }
+        }
+        let tapped: HashSet<String> = taps.iter().map(|s| cond_of(s)).collect();
+        for (label, wher) in &buttons {
+            if !tapped.contains(label) {
+                let mut src = &screens[0];
+                for sc in &screens {
+                    if cond_of(sc) == wher[0] {
+                        src = sc;
+                    }
+                }
+                return Err(fail(format!("The button \"{}\" does nothing: add when someone taps \"{}\".", label, label), src));
+            }
+        }
+        for s in &taps {
+            let label = cond_of(s);
+            let wher = buttons[&label].clone();
+            let mut first: Vec<S> = Vec::new();
+            if wher.len() > 1 {
+                first.push(at(St::Eval(builtin("redirect", vec![text(&names[&wher[0]])])), s));
+            }
+            for sc in &wher {
+                let mut fills = vec![at(St::Eval(builtin("redirect", vec![text(&names[sc])])), s)];
+                for (kind, v, field) in inputs.get(sc).cloned().unwrap_or_default() {
+                    let got = || builtin("form_value", vec![text(&field)]);
+                    if kind == "number box" || kind == "decimal box" {
+                        let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
+                        fills.push(at(
+                            St::If {
+                                cond: builtin("is_number", vec![got()]),
+                                then: body(vec![at(St::Assign { target: v.clone(), expr: builtin(conv, vec![got()]) }, s)]),
+                                else_: RefCell::new(Some(vec![at(St::Assign { target: v.clone(), expr: zero }, s)])),
+                            },
+                            s,
+                        ));
+                    } else {
+                        fills.push(at(St::Assign { target: v.clone(), expr: got() }, s));
+                    }
+                }
+                if wher.len() == 1 {
+                    first.extend(fills);
+                } else {
+                    first.push(at(
+                        St::If {
+                            cond: cmp("==", builtin("form_value", vec![text("_back")]), text(&names[sc])),
+                            then: body(fills),
+                            else_: RefCell::new(None),
+                        },
+                        s,
+                    ));
+                }
+            }
+            let b = convert(self, &ctx, body_of(s), "tap", "", &mut buttons, &mut inputs)?;
+            let mut all = first;
+            all.extend(b);
+            made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));
+        }
+        let start_path = names[&cond_of(&screens[0])].clone();
+        let home = at(
+            St::Handler { cond: builtin("web_is", vec![text("GET"), text("/")]), body: RefCell::new(vec![at(St::Eval(builtin("redirect", vec![text(&start_path)])), &screens[0])]) },
+            &screens[0],
+        );
+        let mut out = rest;
+        out.extend(made);
+        out.push(home);
+        Ok(out)
+    }
 }

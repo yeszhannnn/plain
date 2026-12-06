@@ -2096,6 +2096,11 @@ impl Checker {
             }
             "kind_name" | "error_kind" => Ok(text_t()),
             "web_is" => Ok(boolean()),
+            "app_piece" => {
+                // a part of an app's screen, drawn as HTML (app.rs makes these)
+                self.eq(&ts[1], &list_t(text_t()), Rc::new(|_| "internal: the parts of an app piece are texts".to_string()))?;
+                Ok(text_t())
+            }
             "serve_files" => {
                 let e3 = e.clone();
                 self.eq(&a0, &text_t(), Rc::new(move |_| format!("The folder in \"{}\" is text, like \"public\".", en(&e3))))?;

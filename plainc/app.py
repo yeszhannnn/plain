@@ -1,0 +1,382 @@
+"""Apps: the description of a product is its code.
+
+    the app is called "Fit".
+    the app uses a dark theme with the accent color neon green.
+    the navigation bar has "Dashboard" and "Add Workout".
+    on the "Dashboard" screen
+      show a heading "Welcome back," and then their nickname.
+    that's all.
+    when someone taps "Save Workout"
+      ...
+    that's all.
+
+The parser reads these sentences into markers (a Handler whose condition is app_screen / app_tap / app_start, an
+Eval of app_show / app_goto), and lower() turns them into the rules of a site: a screen is a page, a tap is a form
+sent to its own address. So an app runs the same way in the interpreter and in native programs, and the only new
+thing at run time is how the parts are drawn (values.app_piece, runtime/web.c: pl_app_piece).
+compiler-rs/src/app.rs does exactly the same."""
+
+import re
+
+from .core import (Assign, Builtin, Cmp, Concat, Dec, Eval, ForEach, ForRange, FuncDef, Handler, If, ListLit, Num, Print, Repeat,
+                   Reply, Text, Try, While)
+from .errors import EngError
+
+# The accent colors an app can name, and the color of text on them.
+ACCENTS = {"neon green": ("#39ff14", "#000000"), "green": ("#22c55e", "#000000"), "lime": ("#84cc16", "#000000"),
+           "teal": ("#14b8a6", "#000000"), "cyan": ("#06b6d4", "#000000"), "blue": ("#3b82f6", "#ffffff"),
+           "indigo": ("#6366f1", "#ffffff"), "purple": ("#a855f7", "#ffffff"), "pink": ("#ec4899", "#ffffff"),
+           "red": ("#ef4444", "#ffffff"), "orange": ("#f97316", "#000000"), "yellow": ("#eab308", "#000000"),
+           "gray": ("#6b7280", "#ffffff"), "black": ("#111111", "#ffffff"), "white": ("#ffffff", "#000000")}
+
+# The parts a screen can show: "show a ..." followed by one of these words.
+PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup")
+PIECE_LIST = ("heading, title, card, progress ring, stat, picture, link, button, text box, number box, "
+              "decimal box, choice and popup; any other text is shown with show or say")
+
+
+def is_screen_header(text):
+    """on the "Dashboard" screen"""
+    m = re.match(r'\s*on\s+(?:the\s+)?"[^"]*"\s+screen\b', text, re.IGNORECASE)
+    return m is not None
+
+
+def slug(name):
+    out = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return out or "screen"
+
+
+def ink_for(hex6):
+    """Black or white text, whichever reads better on the color."""
+    r, g, b = int(hex6[1:3], 16), int(hex6[3:5], 16), int(hex6[5:7], 16)
+    return "#000000" if 299 * r + 587 * g + 114 * b > 150000 else "#ffffff"
+
+
+def new_app():
+    return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0}
+
+
+def is_app_marker(e, name):
+    return isinstance(e, Builtin) and e.name == name
+
+
+# ── reading the sentences of an app (called from Parser.sentence) ──
+
+def app_sentence(p, toks):
+    """A sentence about the app as a whole, a screen, a tap or a part; None if it is not one. The settings return
+    the string "done" (they make no statement)."""
+    from .parser import is_word, strip_commas
+    app = p.app
+    k = [t.kind for t in toks]
+    if len(toks) >= 3 and is_word(toks[0], "app") and k[1] == "IS" and is_word(toks[2], "called"):
+        if len(toks) != 4 or k[3] != "STR":
+            p.err('Write it like: the app is called "Fit".')
+        app["name"] = toks[3].value
+        return "done"
+    if len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "uses"):
+        rest = toks[2:]
+        if len(rest) == 2 and is_word(rest[0], "style") and rest[1].kind == "STR":    # the app uses the style "x.css"
+            app["style"] = rest[1].value
+            return "done"
+        if len(rest) >= 2 and is_word(rest[0], "dark", "light") and is_word(rest[1], "theme"):
+            app["theme"] = rest[0].value
+            rest = rest[2:]
+            if not rest:
+                return "done"
+            if len(rest) >= 4 and is_word(rest[0], "with") and is_word(rest[1], "accent") and \
+                    is_word(rest[2], "color", "colour"):
+                color = rest[3:]
+                if len(color) == 1 and color[0].kind == "STR":
+                    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color[0].value):
+                        p.err(f'"{color[0].value}" is not a color: write it like "#22c55e", or name one: '
+                              f'{", ".join(ACCENTS)}.')
+                    app["accent"] = color[0].value.lower()
+                    app["ink"] = ink_for(app["accent"])
+                    return "done"
+                words = " ".join(t.value for t in color if t.kind == "WORD")
+                if len(words.split()) == len(color) and words in ACCENTS:
+                    app["accent"], app["ink"] = ACCENTS[words]
+                    return "done"
+                p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}". The colors are: '
+                      f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
+        p.err('Write it like: the app uses a dark theme with the accent color blue, or: the app uses the style '
+              '"style.css".')
+    if len(toks) >= 3 and is_word(toks[0], "navigation") and is_word(toks[1], "bar") and is_word(toks[2], "has"):
+        names, j = [], 3
+        while j < len(toks) and toks[j].kind == "STR":
+            names.append(toks[j].value)
+            j += 1
+            if j < len(toks) and toks[j].kind in ("COMMA", "AND"):
+                j += 1
+        if not names or j != len(toks):
+            p.err('Write it like: the navigation bar has "Dashboard", "Add Workout" and "Analytics".')
+        app["nav"] = names
+        app["line"] = p.line
+        return "done"
+    if k[0] == "ON_OPEN" and len(toks) >= 2 and is_word(toks[1], "app"):          # when someone opens the app
+        if len(toks) == 2:
+            return p.at(Handler(Builtin("app_start", [])))
+        if k[2] != "COMMA":
+            p.err("Write it like: when someone opens the app, set their goal to 2000.")
+        return p.at(Handler(Builtin("app_start", []), [p.sentence(strip_commas(toks[3:]))]))
+    if is_word(toks[0], "on") and len(toks) >= 3 and k[1] == "STR" and is_word(toks[2], "screen"):
+        cond = Builtin("app_screen", [Text(toks[1].value)])
+        if len(toks) == 3:
+            return p.at(Handler(cond))
+        if k[3] != "COMMA":
+            p.err('Write it like: on the "Dashboard" screen, show a heading "Hello".')
+        return p.at(Handler(cond, [p.sentence(strip_commas(toks[4:]))]))
+    if k[0] == "IF" and len(toks) >= 4 and is_word(toks[1], "someone") and is_word(toks[2], "taps", "presses", "clicks"):
+        if k[3] != "STR":
+            p.err('Write it like: when someone taps "Save Workout".')
+        cond = Builtin("app_tap", [Text(toks[3].value)])
+        if len(toks) == 4:
+            return p.at(Handler(cond))
+        if k[4] != "COMMA":
+            p.err('Write it like: when someone taps "Save", go to the "Dashboard" screen.')
+        return p.at(Handler(cond, [p.sentence(strip_commas(toks[5:]))]))
+    if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
+        return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
+    if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show" and toks[1].kind == "WORD" and \
+            toks[1].value in PIECES:
+        return app_piece(p, toks[1:])
+    return None
+
+
+def text_of(p, toks, what):
+    """The parts of a text ("Welcome back," and then their nickname) as one Concat."""
+    if not toks:
+        p.err(f"Write what to show as {what}.")
+    cands = [Concat(parts) for parts, j in p.print_args(toks, 0) if j == len(toks)]
+    cands += [Concat([w]) for w in p.whole_values(toks)]
+    return p.choose(cands, what, toks)
+
+
+def their_var(p, tok, piece):
+    from .parser import USER
+    if tok is None or tok.kind != "WORD" or not tok.value.startswith(USER):
+        p.err(f'A {piece} keeps what is typed in a value of the visitor, like: show a {piece} "Name" as their name.')
+    p.user_vars.setdefault(tok.value, tok.text)
+    return p.make_var(tok.value)
+
+
+def app_piece(p, toks):
+    """show a heading ..., show a card with ..., show a text box "Name" as their name, ..."""
+    from .parser import is_word, split_top
+    w = toks[0].value
+    rest = toks[1:]
+    show = lambda kind, *args: p.at(Eval(Builtin("app_show", [Text(kind), *args])))
+    if w in ("heading", "title", "popup"):
+        return show(w, text_of(p, rest, f"the {w}"))
+    if w == "card":
+        if not rest or not is_word(rest[0], "with"):
+            p.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.")
+        lines = [text_of(p, part, "a line of the card") for part in split_top(rest[1:], ("COMMA", "AND"))]
+        return show("card", *lines)
+    if w == "progress":
+        bad = 'Write it like: show a progress ring of burned out of their goal with the label "kcal".'
+        if not rest or not is_word(rest[0], "ring") or len(rest) < 2 or not is_word(rest[1], "of"):
+            p.err(bad)
+        body = rest[2:]
+        out = next((i for i in range(len(body) - 1) if is_word(body[i], "out") and is_word(body[i + 1], "of")), None)
+        if out is None:
+            p.err(bad)
+        lab = next((i for i in range(out + 2, len(body) - 1) if is_word(body[i], "with") and
+                    is_word(body[i + 1], "label")), len(body))
+        value = text_of(p, body[:out], "how much is done")
+        total = text_of(p, body[out + 2:lab], "how much there is to do")
+        label = text_of(p, body[lab + 2:], "the label") if lab < len(body) else Concat([Text("")])
+        return show("ring", value, total, label)
+    if w == "stat":
+        cut = next((i for i, t in enumerate(rest) if is_word(t, "with")), None)
+        if cut is None or cut == 0:
+            p.err('Write it like: show a stat "Total time" with the sum of minutes.')
+        return show("stat", text_of(p, rest[:cut], "the name of the stat"), text_of(p, rest[cut + 1:], "the stat"))
+    if w == "picture":
+        if len(rest) != 1 or rest[0].kind != "STR":
+            p.err('Write it like: show a picture "logo.png" (a file in the served folder, or an address).')
+        src = rest[0].value
+        if not re.match(r"(/|https?://)", src):
+            src = "/" + src
+        return show("picture", Text(src))
+    if w == "link":
+        to = next((i for i, t in enumerate(rest) if t.kind == "TO"), None)
+        if to is None or to == 0:
+            p.err('Write it like: show a link "Help" to "/help".')
+        return show("link", text_of(p, rest[:to], "the words of the link"), text_of(p, rest[to + 1:], "the address"))
+    if w == "button":
+        if len(rest) != 1 or rest[0].kind != "STR":
+            p.err('Write it like: show a button "Save Workout".')
+        return show("button", Text(rest[0].value))
+    if w == "box":
+        m = re.search(r"\b(text|number|decimal)\s+box\b", p.raw_text, re.IGNORECASE)
+        if m is None:
+            p.err('Write it like: show a text box "Name" as their name, or: show a number box "Age" as their age.')
+        if len(rest) != 3 or rest[0].kind != "STR" or not is_word(rest[1], "as"):
+            p.err(f'Write it like: show a {m.group(1).lower()} box "Label" as their value.')
+        kind = m.group(1).lower() + " box"
+        return show(kind, Text(rest[0].value), their_var(p, rest[2], kind))
+    if w == "choice":
+        bad = 'Write it like: show a choice "Category" of "Cardio", "Strength" and "Yoga" as their category.'
+        if len(rest) < 5 or rest[0].kind != "STR" or not is_word(rest[1], "of") or not is_word(rest[-2], "as"):
+            p.err(bad)
+        opts = [t for t in rest[2:-2] if t.kind not in ("COMMA", "AND", "OR")]
+        if not opts or any(t.kind != "STR" for t in opts):
+            p.err(bad)
+        return show("choice", Text(rest[0].value), their_var(p, rest[-1], "choice"), *[Text(t.value) for t in opts])
+    p.err(f"I don't know how to show that. The parts of a screen are: {PIECE_LIST}.")
+
+
+# ── turning an app into the rules of a site ──
+
+def lower(root, p):
+    """Replace screens, taps and the start of the app with the rules of a site."""
+    from .parser import USER
+    app = p.app
+    screens = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_screen")]
+    taps = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_tap")]
+    starts = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_start")]
+    rest = [s for s in root if not (isinstance(s, Handler) and isinstance(s.cond, Builtin) and
+                                    s.cond.name in ("app_screen", "app_tap", "app_start"))]
+
+    def fail(msg, node):
+        raise EngError(msg, node.line, node.file)
+
+    if not screens:
+        node = (taps + starts)[0] if taps or starts else None
+        if node is not None:
+            fail('An app needs at least one screen: on the "Home" screen ... that\'s all.', node)
+        return root
+    if len(starts) > 1:
+        fail('"When someone opens the app" is written twice: keep one.', starts[1])
+    paths, names = {}, {}
+    for s in screens:
+        name = s.cond.args[0].value
+        if name in names:
+            fail(f'The "{name}" screen is written twice.', s)
+        path = "/" + slug(name)
+        if path in paths:
+            fail(f'The screens "{paths[path]}" and "{name}" would have the same address {path}: rename one.', s)
+        paths[path], names[name] = name, path
+    for item in app["nav"]:
+        if item not in names:
+            p.line = app["line"]
+            p.err(f'The navigation bar has "{item}", but there is no "{item}" screen.')
+
+    def var(name, display):
+        p.user_vars.setdefault(USER + name, display)
+        return p.make_var(USER + name)
+
+    popup = lambda: var("__popup", "their popup")
+    started = lambda: var("__started", "their start")
+    piece = lambda kind, parts: Builtin("app_piece", [Text(kind), ListLit(parts)])
+
+    buttons = {}       # label -> screens it is on, in order
+    inputs = {}        # screen -> [(kind, var, field name)]
+
+    def at(node, src):
+        node.line, node.file = src.line, src.file
+        return node
+
+    def convert(stmts, where, screen):
+        out = []
+        for s in stmts:
+            if isinstance(s, Eval) and is_app_marker(s.expr, "app_show"):
+                kind, args = s.expr.args[0].value, s.expr.args[1:]
+                if kind == "popup":
+                    if where in ("screen", "top"):
+                        fail('A popup is shown after a tap: put "show a popup" in when someone taps "...".', s)
+                    out.append(at(Assign(popup(), args[0]), s))
+                    continue
+                if where != "screen":
+                    shown = "progress ring" if kind == "ring" else kind
+                    fail(f'A {shown} is shown on a screen: put it in on the "..." screen.', s)
+                if kind == "button":
+                    label = args[0].value
+                    buttons.setdefault(label, [])
+                    if screen not in buttons[label]:
+                        buttons[label].append(screen)
+                    parts = [Text(label), Text("/tap/" + slug(label))]
+                elif kind.endswith(" box") or kind == "choice":
+                    v = args[1]
+                    field = "f-" + slug(v.name[len(USER):])
+                    inputs.setdefault(screen, []).append((kind, v, field))
+                    parts = [args[0], Text(field), Concat([v])] + list(args[2:])
+                else:
+                    parts = list(args)
+                out.append(at(Reply([piece(kind, parts)]), s))
+                continue
+            if isinstance(s, Eval) and is_app_marker(s.expr, "app_goto"):
+                name = s.expr.args[0].value
+                if name not in names:
+                    fail(f'There is no "{name}" screen. The screens are: {", ".join(names)}.', s)
+                if where == "top":
+                    fail(f'Going to a screen works after a tap: put go to the "{name}" screen in when someone taps "...".', s)
+                out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
+                continue
+            if isinstance(s, Print) and where == "screen":
+                out.append(at(Reply([piece("text", [Concat(s.parts)])]), s))
+                continue
+            if isinstance(s, FuncDef):           # a part in a command of one's own has no screen to go on
+                s.sig.body = convert(s.sig.body, "top", None)
+            for attr in ("then", "else_", "body", "handler"):
+                sub = getattr(s, attr, None)
+                if isinstance(sub, list):
+                    setattr(s, attr, convert(sub, where, screen))
+            out.append(s)
+        return out
+
+    rest = convert(rest, "top", None)
+    start_body = convert(starts[0].body, "start", None) if starts else []
+    nav = [Text(n) for n in app["nav"]] + [Text(names[n]) for n in app["nav"]]
+    made = []
+    for s in screens:
+        name = s.cond.args[0].value
+        path = names[name]
+        body = convert(s.body, "screen", name)
+        first = []
+        if starts:
+            first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
+                            starts[0]))
+        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(app["theme"]),
+                                                    Text(app["accent"]), Text(app["ink"]), Text(path), popup(),
+                                                    Text(app["style"])])]), s))
+        first.append(at(Assign(popup(), Text("")), s))
+        end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav)]), s)
+        made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + body + [end]), s))
+    for s in taps:
+        label = s.cond.args[0].value
+        if label not in buttons:
+            fail(f'There is no button "{label}" on any screen. Show one with: show a button "{label}".', s)
+    tapped = {s.cond.args[0].value for s in taps}
+    for label, where in buttons.items():
+        if label not in tapped:
+            p.line, p.file = screens[0].line, screens[0].file
+            for sc in screens:
+                if sc.cond.args[0].value == where[0]:
+                    p.line, p.file = sc.line, sc.file
+            p.err(f'The button "{label}" does nothing: add when someone taps "{label}".')
+    for s in taps:
+        label = s.cond.args[0].value
+        where = buttons[label]
+        first = [at(Eval(Builtin("redirect", [Text(names[where[0]])])), s)] if len(where) > 1 else []
+        for sc in where:
+            fills = [at(Eval(Builtin("redirect", [Text(names[sc])])), s)]
+            for kind, v, field in inputs.get(sc, []):
+                got = Builtin("form_value", [Text(field)])
+                if kind == "number box" or kind == "decimal box":
+                    conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
+                    fills.append(at(If(Builtin("is_number", [got]), [at(Assign(v, Builtin(conv, [got])), s)],
+                                       [at(Assign(v, zero), s)]), s))
+                else:
+                    fills.append(at(Assign(v, got), s))
+            if len(where) == 1:
+                first += fills
+            else:
+                first.append(at(If(Cmp("==", Builtin("form_value", [Text("_back")]), Text(names[sc])), fills), s))
+        body = convert(s.body, "tap", None)
+        made.append(at(Handler(Builtin("web_is", [Text("POST"), Text("/tap/" + slug(label))]), first + body), s))
+    start = Text(names[screens[0].cond.args[0].value])
+    home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
+                      [at(Eval(Builtin("redirect", [start])), screens[0])]), screens[0])
+    return rest + made + [home]

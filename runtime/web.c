@@ -482,3 +482,200 @@ void pl_web_error(void) {
     buf_puts(&page, "Something went wrong: ");
     buf_puts(&page, pl_error_text());
 }
+
+/* ── apps: how the parts of a screen are drawn (values.py: app_piece, byte for byte the same) ── */
+
+static const char APP_CSS[] =
+    "*{box-sizing:border-box}body{margin:0;font:16px/1.5 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;bac"
+    "kground:var(--bg);color:var(--fg);-webkit-font-smoothing:antialiased}body.dark{--bg:#0b0b0d;--fg:#f4f4f5;--m"
+    "uted:#a1a1aa;--card:#17171b;--line:#2a2a30}body.light{--bg:#f5f6f8;--fg:#111827;--muted:#6b7280;--card:#ffff"
+    "ff;--line:#e5e7eb}main{max-width:560px;margin:0 auto;padding:28px 18px 104px}h1{font-size:28px;line-height:1"
+    ".2;margin:4px 0 20px;letter-spacing:-.01em}h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;c"
+    "olor:var(--muted);margin:28px 0 10px}p{margin:0 0 12px}.card,.stat,.ring{background:var(--card);border:1px s"
+    "olid var(--line);border-radius:18px}.card{padding:14px 16px;margin:0 0 10px;display:flex;flex-wrap:wrap;gap:"
+    "2px 14px;align-items:baseline}.card strong{flex:1 1 100%;font-size:17px}.card span{color:var(--muted);font-s"
+    "ize:14px}.card span:last-child:not(:nth-child(2)){margin-left:auto;color:var(--accent);font-weight:600}.ring"
+    "{display:flex;align-items:center;gap:22px;padding:18px 20px;margin:0 0 12px}.ring svg{width:116px;height:116"
+    "px;transform:rotate(-90deg);flex:none}.ring circle{fill:none;stroke-width:12}.ring .track{stroke:var(--line)"
+    "}.ring .done{stroke:var(--accent);stroke-linecap:round}.ring b{display:block;font-size:32px;line-height:1.1}"
+    ".ring small{color:var(--muted);font-size:15px}.ring span{display:block;color:var(--muted);font-size:14px;mar"
+    "gin-top:6px}.stat{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:14px 16px"
+    ";margin:0 0 10px}.stat span{color:var(--muted)}.stat b{font-size:20px;text-align:right}label{display:block;c"
+    "olor:var(--muted);font-size:14px;margin:0 0 14px}input,select{display:block;width:100%;margin-top:6px;paddin"
+    "g:13px 14px;font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--line);border-radius:1"
+    "4px;outline:none;appearance:none}input:focus,select:focus{border-color:var(--accent)}button{display:block;wi"
+    "dth:100%;margin:10px 0 14px;padding:15px;font:inherit;font-weight:650;color:var(--ink);background:var(--acce"
+    "nt);border:0;border-radius:16px;cursor:pointer}button:active{transform:scale(.99)}img{max-width:100%;border-"
+    "radius:18px;display:block;margin:0 0 12px}a.link{display:inline-block;color:var(--accent);margin:0 0 12px}.p"
+    "opup{position:fixed;left:50%;top:16px;transform:translateX(-50%);background:var(--accent);color:var(--ink);p"
+    "adding:10px 18px;border-radius:999px;font-weight:600;box-shadow:0 8px 30px rgba(0,0,0,.25);animation:popup 3"
+    ".5s forwards;z-index:2;white-space:nowrap}@keyframes popup{0%,85%{opacity:1}100%{opacity:0;visibility:hidden"
+    "}}nav.bar{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;gap:4px;background:var("
+    "--card);border-top:1px solid var(--line);padding:8px 8px calc(8px + env(safe-area-inset-bottom))}nav.bar a{f"
+    "lex:1;max-width:180px;text-align:center;padding:10px 4px;color:var(--muted);text-decoration:none;font-size:1"
+    "4px;border-radius:12px}nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}";
+
+static const char *part(List *l, int64_t i) { return i < l->len ? nz((const char *)(intptr_t)l->items[i]) : ""; }
+
+static void put_html(Buf *b, const char *s) { buf_puts(b, pl_html(s)); }
+
+/* a number written in text, as the ring reads it (0 if it is none) */
+static double number_of(const char *s) {
+    while (*s == ' ' || *s == '\t') s++;
+    const char *p = s;
+    if (*p == '+' || *p == '-') p++;
+    if (*p < '0' || *p > '9') return 0.0;
+    while (*p >= '0' && *p <= '9') p++;
+    if (*p == '.' && p[1] >= '0' && p[1] <= '9') {
+        p++;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    char *num = pl_alloc_text((size_t)(p - s) + 1);
+    memcpy(num, s, (size_t)(p - s));
+    num[p - s] = 0;
+    return strtod(num, NULL);
+}
+
+char *pl_app_piece(const char *kind, List *l) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    kind = nz(kind);
+    if (!strcmp(kind, "page start")) {
+        buf_puts(&b, "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+                     "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, " \xc2\xb7 ");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</title><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"icon\" href=\"/icon.svg\"><style>");
+        buf_puts(&b, APP_CSS);
+        buf_puts(&b, "</style><style>:root{--accent:");
+        put_html(&b, part(l, 3));
+        buf_puts(&b, ";--ink:");
+        put_html(&b, part(l, 4));
+        buf_puts(&b, "}</style>");
+        if (*part(l, 7)) {
+            buf_puts(&b, "<link rel=\"stylesheet\" href=\"");
+            put_html(&b, part(l, 7));
+            buf_puts(&b, "\">");
+        }
+        buf_puts(&b, "</head><body class=\"");
+        put_html(&b, part(l, 2));
+        buf_puts(&b, "\"><main>");
+        if (*part(l, 6)) {
+            buf_puts(&b, "<div class=\"popup\" role=\"status\">");
+            put_html(&b, part(l, 6));
+            buf_puts(&b, "</div>");
+        }
+        buf_puts(&b, "<form method=\"post\" action=\"");
+        put_html(&b, part(l, 5));
+        buf_puts(&b, "\"><input type=\"hidden\" name=\"_back\" value=\"");
+        put_html(&b, part(l, 5));
+        buf_puts(&b, "\">");
+    } else if (!strcmp(kind, "page end")) {
+        int64_t n = atoll(part(l, 1));
+        buf_puts(&b, "</form></main>");
+        if (n > 0) {
+            buf_puts(&b, "<nav class=\"bar\">");
+            for (int64_t i = 0; i < n; i++) {
+                buf_puts(&b, "<a href=\"");
+                put_html(&b, part(l, 2 + n + i));
+                buf_puts(&b, "\"");
+                if (!strcmp(part(l, 2 + n + i), part(l, 0))) buf_puts(&b, " class=\"here\"");
+                buf_puts(&b, ">");
+                put_html(&b, part(l, 2 + i));
+                buf_puts(&b, "</a>");
+            }
+            buf_puts(&b, "</nav>");
+        }
+        buf_puts(&b, "</body></html>");
+    } else if (!strcmp(kind, "heading") || !strcmp(kind, "title") || !strcmp(kind, "text")) {
+        const char *tag = kind[0] == 'h' ? "h1" : kind[1] == 'i' ? "h2" : "p";
+        buf_puts(&b, "<"), buf_puts(&b, tag), buf_puts(&b, ">");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</"), buf_puts(&b, tag), buf_puts(&b, ">");
+    } else if (!strcmp(kind, "card")) {
+        buf_puts(&b, "<div class=\"card\">");
+        if (l->len) {
+            buf_puts(&b, "<strong>");
+            put_html(&b, part(l, 0));
+            buf_puts(&b, "</strong>");
+            for (int64_t i = 1; i < l->len; i++) {
+                buf_puts(&b, "<span>");
+                put_html(&b, part(l, i));
+                buf_puts(&b, "</span>");
+            }
+        }
+        buf_puts(&b, "</div>");
+    } else if (!strcmp(kind, "ring")) {
+        double v = number_of(part(l, 0)), t = number_of(part(l, 1));
+        int64_t done = t <= 0 ? 0 : (int64_t)(v / t * 1000);
+        if (done < 0) done = 0;
+        if (done > 1000) done = 1000;
+        int64_t dash = done * 32673 / 1000;
+        char tmp[64];
+        snprintf(tmp, sizeof tmp, "%lld.%02lld", (long long)(dash / 100), (long long)(dash % 100));
+        buf_puts(&b, "<div class=\"ring\"><svg viewBox=\"0 0 120 120\"><circle class=\"track\" cx=\"60\" cy=\"60\" r=\"52\"/>"
+                     "<circle class=\"done\" cx=\"60\" cy=\"60\" r=\"52\" stroke-dasharray=\"");
+        buf_puts(&b, tmp);
+        buf_puts(&b, " 326.73\"/></svg><div><b>");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</b><small>/ ");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "</small>");
+        if (*part(l, 2)) {
+            buf_puts(&b, "<span>");
+            put_html(&b, part(l, 2));
+            buf_puts(&b, "</span>");
+        }
+        buf_puts(&b, "</div></div>");
+    } else if (!strcmp(kind, "stat")) {
+        buf_puts(&b, "<div class=\"stat\"><span>");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</span><b>");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "</b></div>");
+    } else if (!strcmp(kind, "picture")) {
+        buf_puts(&b, "<img src=\"");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "\" alt=\"\">");
+    } else if (!strcmp(kind, "link")) {
+        buf_puts(&b, "<a class=\"link\" href=\"");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "\">");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</a>");
+    } else if (!strcmp(kind, "button")) {
+        buf_puts(&b, "<button type=\"submit\" formaction=\"");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "\">");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</button>");
+    } else if (!strcmp(kind, "text box") || !strcmp(kind, "number box") || !strcmp(kind, "decimal box")) {
+        const char *value = part(l, 2);
+        const char *typ = kind[0] == 't' ? "" : kind[0] == 'n' ? " type=\"number\" inputmode=\"numeric\""
+                                                               : " type=\"number\" inputmode=\"decimal\" step=\"any\"";
+        if (kind[0] != 't' && (!strcmp(value, "0") || !strcmp(value, "0.0"))) value = "";   /* an empty box */
+        buf_puts(&b, "<label>");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "<input name=\"");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "\"");
+        buf_puts(&b, typ);
+        buf_puts(&b, " value=\"");
+        put_html(&b, value);
+        buf_puts(&b, "\"></label>");
+    } else if (!strcmp(kind, "choice")) {
+        buf_puts(&b, "<label>");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "<select name=\"");
+        put_html(&b, part(l, 1));
+        buf_puts(&b, "\">");
+        for (int64_t i = 3; i < l->len; i++) {
+            buf_puts(&b, strcmp(part(l, i), part(l, 2)) ? "<option>" : "<option selected>");
+            put_html(&b, part(l, i));
+            buf_puts(&b, "</option>");
+        }
+        buf_puts(&b, "</select></label>");
+    }
+    return buf_take(&b);
+}

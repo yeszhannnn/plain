@@ -1155,6 +1155,7 @@ impl<'a> Gen<'a> {
                 self.call("void", "pl_redirect", &format!("ptr {}", a));
                 "0".into()
             }
+            "app_piece" => self.call("ptr", "pl_app_piece", &format!("ptr {}, ptr {}", a, vs[1])),
             "serve_files" => {
                 self.call("void", "pl_serve_files", &format!("ptr {}", a));
                 "0".into()

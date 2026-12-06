@@ -1145,6 +1145,9 @@ class Checker:
             return TEXT
         if n == "web_is":
             return BOOL
+        if n == "app_piece":          # a part of an app's screen, drawn as HTML (plainc/app.py makes these)
+            self.eq(ts[1], ListT(TEXT), "internal: the parts of an app piece are texts")
+            return TEXT
         if n == "serve_files":
             self.eq(a0, TEXT, lambda: f'The folder in "{english(e)}" is text, like "public".')
             return INT
