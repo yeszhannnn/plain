@@ -398,7 +398,87 @@ went.
 | M11 | WebAssembly and Windows programs (both tested; Windows programs run on Windows in CI) | done, with limits |
 | M12 | apps written as the product description; `plain mcp` and `plain lsp`; macOS; one-command install with its own C compiler (Zig) and GC, release archives tested before they are published | done |
 | M13 | sites, network, databases and Python on WebAssembly and Windows; a debugger for native programs; a hosted registry | planned |
+| M15 | apps, first step (5.1): sentences people write naturally and clearer messages; a layout for computers, tables, badges, number formats; screens for one record; parts of your own | planned, next |
+| M16 | apps keep shared data in a database by themselves, with migrations; accounts and roles; ids; transactions; rules running in parallel | planned |
+| M17 | a design system good enough for any product: tokens and themes, charts, icons, forms that check themselves, screens that change without loading again, accessibility checked by the compiler | planned |
+| M18 | a backend ready for production: background and scheduled work, live updates, an API with its documentation, webhooks, secrets, uploads, email, security by default, logs, metrics, deploying in one command | planned |
+| M19 | tests written in Plain, each visitor's time zone, a debugger in `plain`; the bar of 5.1 measured in CI | planned |
 | M14 | installing without a terminal: `plain` itself on Windows; a Download button that picks the system and gives a signed installer (`.pkg`, `.msi`, AppImage); a desktop app with an editor that shows an app's screens beside its description, and installs the `plain` command from there; pressing Ctrl three times opens it from anywhere; the compiler in the browser as WebAssembly, the site installable as an app. Until then `install.sh` stays the way to install | planned, after the language |
+
+### 5.1 Apps at the level of the best products
+
+The goal: a product described in Plain is as well made as one built by a large company's team, in design and in
+its backend, and the description stays something a person reads and checks. The compiler, not the writer, carries
+the craft: a writer says "a table of their shards" and gets the table a good team would build.
+
+The bar, measured in CI on the example apps (with the one in `examples/apps` that is closest to a real product):
+
+- **Design.** One design system: tokens for color, type, spacing, radius, elevation and motion, light and dark,
+  every part made from them, and your own CSS on top. The same description lays itself out for a phone, a tablet
+  and a computer (a bar at the bottom on a phone, a sidebar on a computer). Accessibility at WCAG 2.2 AA, checked by
+  the compiler (contrast, labels, keyboard, focus). Lighthouse 95 or more in every category, the first screen in
+  under a second on a slow phone network, no layout shift. Pages work without JavaScript and are better with it.
+- **Backend.** Data shared by the whole app lives in a database with migrations made from the kinds, transactions
+  and indexes. A screen over 10,000 records answers in under 50 ms at p99, thousands of requests a second on one
+  computer, measured by a load test. Security by default at OWASP ASVS level 2. Backups, a restart that loses no
+  request, health checks, structured logs, metrics. Secrets are never printed.
+- **Correctness.** Tests are written in Plain; the interpreter and native programs behave the same.
+
+What is needed, in the order of the milestones (M15 to M19). The first list came from building a real product
+description ("ChronosVault", a dashboard over storage shards and a ledger) and seeing where Plain fell short.
+
+Sentences and messages (M15):
+
+1. Synonyms people write: `the count of x`, `how many x`, a comma before the last `and` in a list.
+2. A message for text joined inside `with … and then …` that says where the brackets go.
+3. "Did you mean" for words the compiler doesn't know: a color like `electric sapphire` gets the nearest ones.
+
+Design (M15, M17):
+
+4. A layout for computers: a sidebar instead of the bar at the bottom, the full width, a grid;
+   `show these stats side by side`, `in two columns`.
+5. Tables: `show a table of their shards with columns shardId, zone, state and iops`, sorting by a column and
+   searching.
+6. Badges with colors: `show the state of shard as a badge: "Quorum-Locked" is green, "Rebalancing" is amber`.
+7. Number formats: `with thousands separators`, `as bytes`, `as a percent`, `compact` (2.1M), money in its currency.
+8. Charts: bars, lines, a pie; `show a bar chart of the iops of s by the zone of s for every s in their shards`.
+9. Themes and styles: more named colors and any color, styles of cards (glass, outlined, flat), density, fonts.
+10. Icons from a built-in set: `… with the icon "shield"`.
+11. Empty states: `when their shards are empty, say "No shards yet"`.
+12. Tabs, parts that open and close, dialogs, `ask "Delete this shard?" before …`.
+13. Forms that check themselves: `required`, `like "SHD-[A-Z]+-[0-9]{2}"`, `from 1 to 100`, the message under the box.
+14. Screens that change without loading again, smooth transitions, a sign that something is loading.
+15. Parts of your own, written as your own commands and used on several screens, and a library of ready parts.
+16. Accessibility checked by the compiler: contrast, labels, keyboard, what screen readers say.
+
+Backend (M15, M16, M18):
+
+17. Screens for one record with an address of their own (`/shards/{shardId}`): see it, change it, delete it.
+18. Data shared by the whole app, not only each visitor's: `the app keeps shards.`
+19. Kinds kept in the database by themselves (`add`, `remove`, `change … to …` write to it, no SQL), with
+    migrations when fields change.
+20. Accounts and roles in apps: signing up and in, `only someone whose role is "admin" can open the "…" screen`.
+21. Ids: `a new id`, `a new id like "ZK-"`, never the same twice.
+22. Rules running in parallel, and changes made as one: `do the following as one change`.
+23. Background and scheduled work: `every 5 minutes, …`, `at 03:00 every day, …`.
+24. Live updates: a screen changes when its data does (server-sent events).
+25. An API from the same description: `the app answers "/api/shards" with their shards as json`, and its
+    documentation made from it.
+26. Webhooks and other services: receiving their calls; calling them with retries and time limits.
+27. Secrets and settings: `the setting "STRIPE_KEY"` from the environment, never printed or logged.
+28. Files sent by visitors, kept with limits on size and kind.
+29. Email and notifications: `send an email to … saying …`.
+30. Security by default: protection of forms against CSRF, limits on requests, security headers, HTTPS in the
+    program itself, a log of sign-ins.
+31. Running it: logs with levels, metrics (`/metrics`), a health check (`/health`), stopping without losing a
+    request, `plain deploy` to a server in one command.
+
+Correctness and tools (M19):
+
+32. Tests in Plain: `test "a shard with no id is refused": tap "Commit" with their inputShardId "" and expect the
+    popup "…"`.
+33. Each visitor's time zone in apps (`the current moment` is UTC now).
+34. A debugger in `plain` (now only the reference `engc.py debug` has one).
 
 What is missing now is listed in section 14 of [SPEC.md](SPEC.md). Plain will not replace the ecosystems
 of Python or Java with their hundreds of thousands of libraries: that takes years of a community. The
