@@ -13,11 +13,17 @@
 #include <string.h>
 #include <limits.h>
 #include <sys/socket.h>
+#include <signal.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "json.h"
+
+#ifndef MSG_NOSIGNAL /* macOS: a visitor who leaves mid-answer must not stop the site, so SIGPIPE is ignored instead */
+#define MSG_NOSIGNAL 0
+#define PL_IGNORE_SIGPIPE
+#endif
 
 void pl_users_setup(int n, const char **names, const char **descs);
 void pl_use_user(long long id);
@@ -217,6 +223,9 @@ void pl_web_start(int n, const char **names, const char **descs) {
     }
     socklen_t len = sizeof a;
     getsockname(server, (struct sockaddr *)&a, &len);
+#ifdef PL_IGNORE_SIGPIPE
+    signal(SIGPIPE, SIG_IGN);
+#endif
     fprintf(stderr, "The site is running at http://localhost:%d\n", ntohs(a.sin_port));
     pthread_t t;
     pthread_create(&t, NULL, accept_loop, NULL);

@@ -10,7 +10,7 @@
 #include <windows.h>
 #include <bcrypt.h>
 #else
-#include <sys/random.h>
+#include <sys/random.h> /* getrandom on Linux, getentropy on macOS */
 #endif
 
 #include "plain_rt.h"
@@ -142,6 +142,9 @@ void pl_random_bytes(void *p, size_t n) {
         size_t got = n < 0x10000000 ? n : 0x10000000;
         if (BCryptGenRandom(NULL, b, (ULONG)got, BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
             pl_fail_kind("failure", "The system gave no random bytes.");
+#elif defined(__APPLE__)
+        size_t got = n < 256 ? n : 256;
+        if (getentropy(b, got) != 0) pl_fail_kind("failure", "The system gave no random bytes.");
 #else
         ssize_t got = getrandom(b, n, 0);
         if (got <= 0) pl_fail_kind("failure", "The system gave no random bytes.");
