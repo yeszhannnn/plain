@@ -1,5 +1,5 @@
 // The Plain extension: highlighting comes from the grammar; problems, hover (how a sentence was read)
-// and completion come from the Plain language server, "engc.py lsp".
+// and completion come from the Plain language server, "plain lsp".
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 

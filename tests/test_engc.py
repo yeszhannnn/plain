@@ -1152,11 +1152,23 @@ class Tools(unittest.TestCase):
                                                                "input": "Ana\n"}}},
                 {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
                  "params": {"name": "plain_run", "arguments": {"source": "while 1 is 1, say 1.\n", "seconds": 1}}}]
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "mcp"],
-                           input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True, text=True,
-                           timeout=120)
-        replies = {r["id"]: r["result"] for r in map(json.loads, p.stdout.splitlines())}
-        self.assertEqual(sorted(replies), [1, 2, 3, 4, 5])
+        msgs.append({"jsonrpc": "2.0", "id": 6, "method": "tools/call",
+                     "params": {"name": "plain_explain", "arguments": {"source": "set x to 2.\nsay x times 3.\n"}}})
+        msgs.append({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                     "params": {"name": "plain_run", "arguments": {"source": "say the arguments.\nfail with \"no\".\n",
+                                                                   "arguments": ["a", "b"]}}})
+        msgs.append({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {"name": "plain_guide"}})
+        servers = [[sys.executable, os.path.join(ROOT, "engc.py"), "mcp"]] + ([[PLAIN_RS, "mcp"]]
+                                                                           if os.path.exists(PLAIN_RS) else [])
+        answers = []
+        for command in servers:
+            p = subprocess.run(command, input="".join(json.dumps(m) + "\n" for m in msgs), capture_output=True,
+                               text=True, timeout=120)
+            answers.append({r["id"]: r["result"] for r in map(json.loads, p.stdout.splitlines())})
+        for replies in answers[1:]:      # plain mcp answers as engc.py mcp does
+            self.assertEqual(replies, answers[0])
+        replies = answers[0]
+        self.assertEqual(sorted(replies), [1, 2, 3, 4, 5, 6, 7, 8])
         self.assertEqual(replies[1]["serverInfo"]["name"], "plain")
         self.assertEqual([t["name"] for t in replies[2]["tools"]],
                          ["plain_check", "plain_explain", "plain_run", "plain_guide"])
@@ -1178,14 +1190,21 @@ class Tools(unittest.TestCase):
                 {"jsonrpc": "2.0", "id": 4, "method": "textDocument/completion",
                  "params": {"textDocument": {"uri": uri}, "position": {"line": 1, "character": 0}}},
                 {"jsonrpc": "2.0", "id": 3, "method": "shutdown"}, {"jsonrpc": "2.0", "method": "exit"}]
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "lsp"],
-                           input=b"".join(frame(m) for m in msgs), capture_output=True, timeout=120)
-        out, got = p.stdout, []
-        while out:
-            head, _, rest = out.partition(b"\r\n\r\n")
-            n = int(head.split(b":")[1])
-            got.append(json.loads(rest[:n]))
-            out = rest[n:]
+        servers = [[sys.executable, os.path.join(ROOT, "engc.py"), "lsp"]] + ([[PLAIN_RS, "lsp"]]
+                                                                           if os.path.exists(PLAIN_RS) else [])
+        answers = []
+        for command in servers:
+            p = subprocess.run(command, input=b"".join(frame(m) for m in msgs), capture_output=True, timeout=120)
+            out, got = p.stdout, []
+            while out:
+                head, _, rest = out.partition(b"\r\n\r\n")
+                n = int(head.split(b":")[1])
+                got.append(json.loads(rest[:n]))
+                out = rest[n:]
+            answers.append(got)
+        for other in answers[1:]:        # plain lsp answers as engc.py lsp does
+            self.assertEqual(other, answers[0])
+        got = answers[0]
         diags = [m["params"]["diagnostics"] for m in got if m.get("method") == "textDocument/publishDiagnostics"]
         self.assertEqual(len(diags), 2)
         self.assertEqual(diags[0][0]["range"]["start"]["line"], 1)

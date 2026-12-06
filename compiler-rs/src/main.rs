@@ -9,6 +9,7 @@ mod packages;
 mod parser;
 mod pattern;
 mod pyfmt;
+mod servers;
 mod syntax;
 mod types;
 
@@ -33,6 +34,8 @@ Usage:
                                     the registry entry for a file you have put online
     plain explain FILE              show how each sentence was read, with brackets
     plain fmt   FILE [--check]      lay the program out the one standard way (the words stay)
+    plain mcp                       a Model Context Protocol server for AI agents (stdio)
+    plain lsp                       a Language Server for editors (stdio)
 
 Telegram bots (programs with \"when someone sends ...\") read the token from the
 TELEGRAM_BOT_TOKEN environment variable.";
@@ -40,6 +43,7 @@ TELEGRAM_BOT_TOKEN environment variable.";
 struct Program {
     prog: Vec<core::S>,
     types: types::Types,
+    funcs: parser::Funcs,
     file: String,
 }
 
@@ -52,7 +56,7 @@ fn compile_source(src: &str, path: &str) -> Result<Program, EngError> {
     let mut lx = Lexicon::load();
     let (mut prog, funcs) = parser::parse_program(src, path, &mut lx)?;
     let types = types::check(&mut prog, &funcs)?;
-    Ok(Program { prog, types, file: path.to_string() })
+    Ok(Program { prog, types, funcs, file: path.to_string() })
 }
 
 fn main() {
@@ -63,6 +67,17 @@ fn main() {
         let lexicon: serde_json::Value = serde_json::from_str(syntax::LEXICON_JSON).unwrap_or_default();
         println!("plain {} (edition {})", env!("CARGO_PKG_VERSION"), lexicon["edition"].as_str().unwrap_or("?"));
         exit(0);
+    }
+    match args.first().map(|a| a.as_str()) {
+        Some("mcp") => {
+            servers::mcp();
+            exit(0)
+        }
+        Some("lsp") => {
+            servers::lsp();
+            exit(0)
+        }
+        _ => {}
     }
     if args.len() < 2 {
         println!("{}", USAGE);

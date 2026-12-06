@@ -18,8 +18,8 @@
       "properties": {
         "plain.server": {
           "type": "array",
-          "default": ["python3", "engc.py", "lsp"],
-          "description": "The command that starts the Plain language server (engc.py lsp). Give the full path to engc.py if it is not in the open folder."
+          "default": ["plain", "lsp"],
+          "description": "The command that starts the Plain language server (plain lsp). Give the full path to plain if it is not on PATH."
         }
       }
     }
