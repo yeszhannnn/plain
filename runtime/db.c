@@ -1,12 +1,20 @@
 /* SQLite: "run the query "..." on "app.db" with a and b and remember the rows as rows". */
-#include <sqlite3.h>
+#define PL_WITH_SQLITE
+#include "libs.h"
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "json.h"
 
 /* values: one slot per "?" in the query; descs: their type codes, separated by commas */
+static int have_sqlite;
+static void db_start(void) { have_sqlite = pl_load_sqlite(); }
+
 char *pl_db_query(const char *db, const char *sql, List *values, const char *descs) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, db_start);
+    if (!have_sqlite) pl_fail_kind("database", PL_NO_SQLITE);
     sqlite3 *h;
     sqlite3_stmt *st = NULL;
     char err[1024];

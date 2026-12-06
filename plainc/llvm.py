@@ -7,6 +7,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 
 from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp, Concat, Continue, Dec, DeleteFile,
@@ -1646,6 +1647,7 @@ def build(prog, funcs, types, file, output, target=None):
         py = "call i64 @pl_py_call(" in ir
         links = [f"-l{lib[3:] if lib.startswith('lib') else lib}".split(".so")[0]
                  for lib in (line[len("; plain-link: "):] for line in ir.splitlines() if line.startswith("; plain-link: "))]
-        libs = ["-lgc", "-lm"] + (["-lcurl"] if bot or net or web else []) + (["-lsqlite3"] if db else []) + links
+        # libcurl and SQLite are loaded when first needed (runtime/libs.h)
+        libs = ["-lgc", "-lm"] + (["-ldl"] if (bot or net or web or db) and sys.platform.startswith("linux") else []) + links
         subprocess.run(["clang", "-O3", *LTO, "-Wno-override-module", ll] +
                        runtime_objects(bot and not web, net, web, db, py) + ["-o", output] + libs, check=True)

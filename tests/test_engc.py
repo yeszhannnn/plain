@@ -472,6 +472,41 @@ class ServedFiles(unittest.TestCase):
             self.assertIn('"Serve the files in the folder" works in a site', p.stderr)
 
 
+class LoadedLibraries(unittest.TestCase):
+    """runtime/libs.h loads libcurl and SQLite when a program first needs them; its numbers must be theirs."""
+    ABI = """/* the numbers in runtime/libs.h are the libraries' own */
+#include <curl/curl.h>
+#include <sqlite3.h>
+#define A(x, v) _Static_assert((long)(x) == (long)(v), #x);
+A(CURLE_OK, 0) A(CURL_GLOBAL_DEFAULT, 3) A(CURLOPT_WRITEDATA, 10001) A(CURLOPT_URL, 10002) A(CURLOPT_TIMEOUT, 13)
+A(CURLOPT_POSTFIELDS, 10015) A(CURLOPT_HTTPHEADER, 10023) A(CURLOPT_FOLLOWLOCATION, 52) A(CURLOPT_POSTFIELDSIZE, 60)
+A(CURLOPT_NOSIGNAL, 99) A(CURLOPT_WRITEFUNCTION, 20011) A(CURLINFO_RESPONSE_CODE, 0x200002)
+A(SQLITE_OK, 0) A(SQLITE_ROW, 100) A(SQLITE_DONE, 101) A(SQLITE_INTEGER, 1) A(SQLITE_FLOAT, 2) A(SQLITE_TEXT, 3)
+A(SQLITE_BLOB, 4) A(SQLITE_NULL, 5)
+int main(void) { return SQLITE_TRANSIENT == ((void (*)(void *)) - 1) ? 0 : 1; }
+"""
+
+    def test_numbers_are_the_libraries_own(self):
+        path = os.path.join(BUILD, "abi.c")
+        with open(path, "w") as f:
+            f.write(self.ABI)
+        p = subprocess.run(["clang", "-c", path, "-o", path + ".o"], capture_output=True, text=True)
+        if "file not found" in p.stderr:
+            self.skipTest("needs the headers of libcurl and SQLite to compare with")
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_programs_link_neither_library(self):
+        program = os.path.join(BUILD, "fetching.eng")
+        with open(program, "w") as f:
+            f.write('fetch "http://127.0.0.1:9/" into page.\nrun the query "select 1" on "x.db".\n')
+        exe = os.path.join(BUILD, "fetching")
+        engc.build(engc.compile_file(program), exe)
+        if shutil.which("ldd"):
+            linked = subprocess.run(["ldd", exe], capture_output=True, text=True).stdout
+            self.assertNotIn("libcurl", linked)
+            self.assertNotIn("libsqlite3", linked)
+
+
 class Apps(unittest.TestCase):
     """An app is written as what it is: screens, their parts and what a tap does. It runs as a site."""
     STEPS = [("GET", "/", {}), ("GET", "/dashboard", {}), ("GET", "/add-workout", {}),

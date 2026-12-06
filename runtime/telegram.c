@@ -1,6 +1,7 @@
 /* Telegram Bot API over libcurl, per-user memory for "their ..." and saving memory to disk.
  * Built only for bots (programs with "when someone sends ..."). */
-#include <curl/curl.h>
+#define PL_WITH_CURL
+#include "libs.h"
 #define GC_THREADS
 #include <gc.h>
 #include <stdio.h>
@@ -203,6 +204,10 @@ void pl_bot_start(int n, const char **names, const char **descs) {
     api_base = getenv("TELEGRAM_API_URL");
     if (!api_base || !*api_base) api_base = "https://api.telegram.org";
     idle_exit = getenv("PLAIN_BOT_EXIT_WHEN_IDLE") != NULL;
+    if (!pl_load_curl()) {
+        fprintf(stderr, "%s\n", PL_NO_CURL);
+        exit(1);
+    }
     curl_global_init(CURL_GLOBAL_DEFAULT);
     fprintf(stderr, "The bot is running. Press Ctrl+C to stop.\n");
 }

@@ -14,7 +14,7 @@ use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 21] = [
+pub const RUNTIME: [(&str, &str); 22] = [
     ("python.c", include_str!("../../runtime/python.c")),
     ("crypto.c", include_str!("../../runtime/crypto.c")),
     ("wasm/sjlj.c", include_str!("../../runtime/wasm/sjlj.c")),
@@ -36,6 +36,7 @@ pub const RUNTIME: [(&str, &str); 21] = [
     ("telegram.c", include_str!("../../runtime/telegram.c")),
     ("json.h", include_str!("../../runtime/json.h")),
     ("plain_rt.h", include_str!("../../runtime/plain_rt.h")),
+    ("libs.h", include_str!("../../runtime/libs.h")),
 ];
 const CORE_SOURCES: [&str; 10] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c"];
 
@@ -2559,11 +2560,8 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
         cmd.args(["-flto", "-fuse-ld=lld"]);
     }
     cmd.arg("-Wno-override-module").arg(&ll).args(&objs).arg("-o").arg(output).args(["-lgc", "-lm"]);
-    if bot || net || web {
-        cmd.arg("-lcurl");
-    }
-    if db {
-        cmd.arg("-lsqlite3");
+    if (bot || net || web || db) && cfg!(target_os = "linux") {
+        cmd.arg("-ldl"); // libcurl and SQLite are loaded when first needed (runtime/libs.h)
     }
     for line in ir.lines() {
         if let Some(lib) = line.strip_prefix("; plain-link: ") {
