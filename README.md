@@ -143,21 +143,19 @@ disk between runs. `serve the files in the folder "public".` serves pictures, CS
 example, [examples/apps/tip.eng](examples/apps/tip.eng), uses a light theme, its own style and a picture.
 
 An app runs as a site: every screen is a page made on the server, and a tap sends the screen's form. That is why it
-works the same in the interpreter and as a native program, on any phone or computer with a browser, with no
-JavaScript of its own. It also means each tap loads the next screen, and there are no app-store builds (see
+works the same on any phone or computer with a browser, with no JavaScript of its own. It also means each tap loads the next screen, and there are no app-store builds (see
 "What is not there yet" in [SPEC.md](SPEC.md)).
 
 ## For AI agents
 
 - [AGENTS.md](AGENTS.md) teaches a model to write Plain, apps included. The tests compile every example in it
   and run every one that is not a site or an app.
-- `python3 engc.py mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with the
+- `plain mcp` is a [Model Context Protocol](https://modelcontextprotocol.io) server with the
   tools `plain_check`, `plain_explain`, `plain_run` and `plain_guide`.
 - `plain check program.eng --json` gives one line of JSON:
   `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
-- `python3 engc.py lsp` is a language server: problems as you type, completion, and hovering over a
+- `plain lsp` is a language server: problems as you type, completion, and hovering over a
   sentence shows how it was read. `editors/vscode` is the VS Code extension (highlighting included).
-- `python3 engc.py debug program.eng` steps through a program: breakpoints, names, the call stack.
 
 ## What the language has
 
@@ -176,7 +174,7 @@ JavaScript of its own. It also means each tap loads the next screen, and there a
 | sites | `when someone opens "/notes/{id}"`, forms, redirects, per-visitor memory, pages built from sentences (`a page titled … with a heading saying …`) that install on phones, HTML templates, accounts with password hashes, SQLite with `?` parameters only; files from a folder (pictures, CSS, scripts, fonts); requests are received and answered in parallel |
 | other languages | `the C function "cbrt" from "m" taking a decimal and giving back a decimal`, `the Python function "statistics.median" …` |
 | modules and packages | `use "helpers.eng"`, `use "https://…/geometry.eng"`, `use the package "stats" version "1"` from a registry with starter packages (`stats`, `geometry`, `validate`, `csv`, `calendar`: [registry/](registry/README.md)); `plain get` and a SHA-256 lock file |
-| platforms | Linux natively (macOS should work but is not tested yet); `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
+| platforms | Linux and macOS natively; `--target wasm` (WebAssembly, runs in wasmtime or Node) and `--target windows` (cross-built with MinGW-w64) for programs without network, sites, databases or Python |
 
 The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes the compiler.
 
@@ -186,36 +184,23 @@ The full reference is [SPEC.md](SPEC.md); [BLUEPRINT.md](BLUEPRINT.md) describes
 curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh
 ```
 
-The installer takes the newest release for Linux or macOS (x86_64 or arm64), checks its SHA-256, puts `plain` in
-`~/.local/bin` and says what else building programs needs. Releases are built by
-`.github/workflows/release.yml` when a version tag is pushed. Or build it from the source:
+That is all: Linux or macOS, x86_64 or arm64. The installer takes the newest release, checks its SHA-256, unpacks
+it into `~/.plain`, puts `plain` in `~/.local/bin` and adds that folder to `PATH`. A release carries its own C
+compiler (Zig's) and garbage collector, so nothing else needs installing: no clang, no Xcode, no packages.
+Open a new terminal afterwards. To remove plain: `rm -rf ~/.plain ~/.local/bin/plain`.
 
-| For | You need |
-|---|---|
-| the `plain` compiler | Rust 1.75+ (`cargo`) |
-| building programs | clang 15+, Boehm GC (`libgc`); libcurl for HTTP, SQLite for databases |
-| faster binaries (optional) | lld (link-time optimization) |
-| the reference compiler and interpreter `engc.py`, the MCP and LSP servers | Python 3 (tested on 3.13) |
+Programs that reach the network or a database use the computer's libcurl and SQLite, which macOS and almost every
+Linux already have. On Windows use WSL. Programs can be built for Windows from Linux (`--target windows`).
 
-```bash
-# Ubuntu / Debian
-sudo apt install clang lld libgc-dev libcurl4-openssl-dev libsqlite3-dev
-curl https://sh.rustup.rs -sSf | sh
-
-# macOS
-xcode-select --install
-brew install bdw-gc rust
-export CPATH="$(brew --prefix)/include" LIBRARY_PATH="$(brew --prefix)/lib"   # so clang finds the GC
-```
+To build plain from the source you need Rust 1.75+; building programs with it then needs clang 15+ and the Boehm GC
+(`sudo apt install clang libgc-dev` on Ubuntu or Debian; `xcode-select --install` and `brew install bdw-gc` on
+macOS, with `export CPATH="$(brew --prefix)/include" LIBRARY_PATH="$(brew --prefix)/lib"`):
 
 ```bash
 git clone https://github.com/yeszhannnn/plain
 cd plain
 cargo install --path compiler-rs        # puts plain in ~/.cargo/bin
 ```
-
-On Windows use WSL. Programs can be built for Windows from Linux (`--target windows`); CI runs the examples built
-this way on Windows and compares what they print.
 
 ## Quick start
 
@@ -225,15 +210,6 @@ plain run hello.eng                 # build into a temporary folder and run
 plain build hello.eng -o hello      # build an executable
 ./hello
 ```
-
-## Try it in a browser
-
-```bash
-python3 tools/playground.py --port 8000     # then open http://localhost:8000/playground
-```
-
-The site has a playground: write a program and run it, see every problem at once, or see how each sentence was
-read. The server only compiles; the program runs in your browser as WebAssembly. See [site/README.md](site/README.md).
 
 ## Commands
 
@@ -247,11 +223,9 @@ plain get     FILE              # download the packages a program uses, write pl
 plain search  WORD              # find packages in the registry
 plain core    FILE              # the Core IR
 plain ir      FILE              # the LLVM IR
+plain mcp                       # the MCP server for AI agents (stdio)
+plain lsp                       # the language server for editors (stdio)
 ```
-
-`engc.py` (Python) has the same commands and is the reference implementation; its `run` interprets the
-program without building it, `debug` steps through it, and it also serves `mcp` and `lsp`. The two compilers give byte-for-byte
-the same Core IR, LLVM IR, messages, `explain`, `fmt` and lock files; the tests check this.
 
 ## Speed
 
@@ -292,27 +266,32 @@ numbers takes 8 bytes per item where C uses one. Details in [bench/README.md](be
 | `examples/wordcount.eng`, `todo.eng`, `quiz.eng` | files, arguments, questions and answers |
 | `examples/modules/main.eng` | `use` |
 
-## Tests and CI
+## Working on Plain
+
+Everything above is the `plain` command. The repository also has a second, independent implementation of the
+language, `engc.py` in Python: a reference compiler with an interpreter and a step-by-step debugger. It exists to
+check `plain`. The two give byte-for-byte the same Core IR, LLVM IR, messages, `explain`, `fmt` and lock files, and
+the tests check this on every example and every error. Working on the compiler needs Rust, Python 3, clang, lld,
+libgc, libcurl and SQLite:
 
 ```bash
+sudo apt install clang lld libgc-dev libcurl4-openssl-dev libsqlite3-dev
+cargo build --release --manifest-path compiler-rs/Cargo.toml
 python3 -m unittest discover tests
 ```
 
 Every example runs through the interpreter, the binary from `engc.py` and the binary from `plain`, and
 the output is compared with the recorded one. Other tests check that both compilers agree on every
 program and every error, that AGENTS.md is correct, that `fmt` restores the layout of every example,
-and that the vocabulary of the 2026 edition has not changed. HTTP, sites and packages are tested
-against local servers, so no internet is needed. The tests need clang, libgc, libcurl, SQLite and cargo.
+that the MCP and language servers of both answer the same, and that the vocabulary of the 2026 edition has not
+changed. HTTP, sites and packages are tested against local servers, so no internet is needed.
 
-`.github/workflows/ci.yml` runs the tests on Linux (with WebAssembly and Windows builds) and runs the examples
-built for Windows on Windows itself, where they print the same as on Linux. A macOS job builds and runs every
-example natively where macOS runners are available (set the repository variable `PLAIN_MACOS` to `true`); it has
-not run yet.
+`.github/workflows/ci.yml` runs the tests on Linux (with WebAssembly and Windows builds), runs the examples built
+for Windows on Windows itself, and builds and runs every example on macOS. `.github/workflows/release.yml` builds
+the release archives when a version tag is pushed, and tests each one before publishing it: the examples are built
+with the `plain` inside it, `install.sh` installs it, and on Linux a program is built in a container that has no C
+compiler.
 
-## Contributing and license
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). If a sentence sounds like normal English but the compiler does
-not understand it, open an issue with the sentence: that is how the vocabulary grows, edition by edition.
-
-Plain is licensed under either of the [MIT license](LICENSE-MIT) or the
-[Apache License 2.0](LICENSE-APACHE), at your option.
+The site has a playground: write a program and run it in the browser as WebAssembly. Its server is
+`tools/playground.py` (`python3 tools/playground.py --port 8000`, then open http://localhost:8000/playground); see
+[site/README.md](site/README.md).

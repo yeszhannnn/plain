@@ -1,6 +1,6 @@
 # The Plain language specification
 
-Vocabulary edition: 2026. This document describes how the two compilers in this repository behave: `plain` (in Rust, folder `compiler-rs/`) and the reference `engc.py` (in Python, folder `plainc/`). They produce the same LLVM IR and the same error messages, and the tests check this. If this document and the compilers disagree, that is a bug; please report it.
+Vocabulary edition: 2026. This document describes how the `plain` compiler behaves (folder `compiler-rs/`). The repository also has a second implementation of the language, the reference compiler and interpreter `engc.py` (folder `plainc/`), which exists to check `plain`: the two produce the same LLVM IR and the same error messages, and the tests check this. Where this document mentions the interpreter, it is that one. If this document and the compilers disagree, that is a bug; please report it.
 
 ## 1. The source file
 
@@ -677,7 +677,7 @@ use "https://example.com/lib/geometry.eng".
 ```
 
 - A file can be brought in by its address `https://…` (for trying things on your own computer also `http://127.0.0.1…` and `http://localhost…`). The address must lead to a `.eng` file, without `?`, `#`, `..` or empty parts of the path.
-- The compiler never goes to the network. `plain get program.eng` (or `engc.py get`) downloads every file the program brings in by address, and what those bring in (a relative `use` inside a downloaded file is counted from its address), into the folder `plain-packages/<host>/<path>` next to the program, and writes the SHA-256 of each file into `plain.lock`.
+- The compiler never goes to the network. `plain get program.eng` downloads every file the program brings in by address, and what those bring in (a relative `use` inside a downloaded file is counted from its address), into the folder `plain-packages/<host>/<path>` next to the program, and writes the SHA-256 of each file into `plain.lock`.
 - When building, each downloaded file is checked against `plain.lock`. If a file is missing: `The package "…" is not downloaded yet. Run: plain get program.eng`. If a file has changed: `The package "…" is not the one recorded in plain.lock.` So a program with its `plain.lock` builds the same on any computer.
 - Keep `plain.lock` with the program; `plain-packages/` can be kept or downloaded again.
 
@@ -1091,24 +1091,23 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 
 | Command | What it does |
 |---|---|
-| `plain check FILE`, `engc.py check FILE` | checks the program without building anything |
+| `plain check FILE` | checks the program without building anything |
 | `… check FILE --json` | the same as one JSON line: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` or `{"ok": true, "file": "a.eng"}`; exit code 0 or 1. When there are several problems, the first is given as before and `"errors"` lists all of them, each with `file`, `line`, `message` and `ambiguous` |
-| `plain explain FILE`, `engc.py explain FILE` | each sentence as the compiler read it, with its line; brackets show what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` |
-| `plain fmt FILE`, `engc.py fmt FILE` | lays the program out the one standard way: two spaces for each level of the program's real structure, a long sentence's next lines one level deeper, comments with the sentence after them, no spaces at the ends of lines and no runs of empty lines. Words never change. If the Core IR would change, the file is left alone. `--check` only says whether `fmt` is needed (exit code 1) |
-| `plain get FILE`, `engc.py get FILE` | downloads the packages the program uses and writes `plain.lock` (sections 7.1 and 7.2) |
+| `plain explain FILE` | each sentence as the compiler read it, with its line; brackets show what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` |
+| `plain fmt FILE` | lays the program out the one standard way: two spaces for each level of the program's real structure, a long sentence's next lines one level deeper, comments with the sentence after them, no spaces at the ends of lines and no runs of empty lines. Words never change. If the Core IR would change, the file is left alone. `--check` only says whether `fmt` is needed (exit code 1) |
+| `plain get FILE` | downloads the packages the program uses and writes `plain.lock` (sections 7.1 and 7.2) |
 | `plain search WORD`, `plain publish FILE …` | the package registry (section 7.2) |
 | `plain build FILE --target wasm\|windows` | builds for another platform (section 12.1) |
-| `engc.py debug FILE [ARGS…]` | runs the program in the interpreter sentence by sentence: `step`, `next` (over commands and functions), `continue`, `break N`, `delete N`, `show NAME`, `names`, `where` (the commands and functions running), `explain` (how this sentence was read), `quit`. After an uncaught error it stops there so the names can be looked at. Its own messages go to stderr |
-| `engc.py mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
-| `engc.py lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
+| `plain mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
+| `plain lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
 | `tools/playground.py` | the language's site with a playground: the server checks and compiles to WebAssembly, the program runs in the browser in a worker with no network and no files (`site/README.md`) |
 | `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
-`check --json`, `explain`, `fmt`, `get` and the lock file are the same for both compilers. The guide for AI agents is `AGENTS.md`; the tests check every example in it.
+`check --json`, `explain`, `fmt`, `get`, the lock file and the answers of the two servers are the same for `plain` and the reference `engc.py`, which also has `run` without building (in its interpreter) and `debug`, which runs a program sentence by sentence. The guide for AI agents is `AGENTS.md`; the tests check every example in it.
 
 ### 12.1 Other platforms
 
-`plain build program.eng --target wasm` (also `engc.py build`) makes `program.wasm`, a WebAssembly program for WASI. Run it with any WASI runtime (`wasmtime program.wasm`) or with Node.js 22: `node tools/run-wasm.mjs program.wasm`. It sees the current folder as its files. It needs `wasi-libc` (Debian/Ubuntu: `apt install wasi-libc`). The tests build examples this way with both compilers and check that they print exactly what the native programs print.
+`plain build program.eng --target wasm` makes `program.wasm`, a WebAssembly program for WASI. Run it with any WASI runtime (`wasmtime program.wasm`) or with Node.js 22: `node tools/run-wasm.mjs program.wasm`. It sees the current folder as its files. It needs `wasi-libc` (Debian/Ubuntu: `apt install wasi-libc`). The tests build examples this way with both compilers and check that they print exactly what the native programs print.
 
 - `try` works (setjmp/longjmp become WebAssembly exceptions). Work `at the same time` and `in the background` is done one item after another, which gives the same results; there is no garbage collector, so memory is given back when the program ends.
 - A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
@@ -1128,8 +1127,7 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 
 ## 14. What is not there yet
 
-- macOS is not tested by CI yet: the job is there, but runs only where macOS runners are available (the repository variable `PLAIN_MACOS`);
-- a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
+- a debugger in `plain` (the reference `engc.py debug` runs a program sentence by sentence in its interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
 - apps (9.7.4): parts of your own (beyond a stylesheet of your own), screens that change without being loaded again, parts shown from your own commands, screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);

@@ -1,7 +1,7 @@
 # The site and the playground
 
 ```bash
-cargo build --release --manifest-path compiler-rs/Cargo.toml   # optional: plain compiles faster than engc.py
+cargo build --release --manifest-path compiler-rs/Cargo.toml
 python3 tools/playground.py --port 8000
 ```
 

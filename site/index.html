@@ -91,7 +91,7 @@ Please add brackets or rewrite it so that only one reading is possible.</pre></d
 
   <h2>For agents</h2>
   <p>A model can write the description and a person can review it sentence by sentence. <code>plain check
-    program.eng --json</code> answers in one line of JSON. <code>python3 engc.py mcp</code> is a Model Context
+    program.eng --json</code> answers in one line of JSON. <code>plain mcp</code> is a Model Context
     Protocol server with <code>plain_check</code>, <code>plain_explain</code>, <code>plain_run</code> and
     <code>plain_guide</code>. The <a href="/guide">guide</a> teaches a model to write Plain, apps included.</p>
 
@@ -108,6 +108,12 @@ sort books by year.
 for every book in books, say the title of book and then "(" and then the year of book and then ")".
 say "Best rated:" and then the title of (the book in books with the highest rating).</pre>
     <button class="try">Try it</button></div>
+
+  <h2>Install</h2>
+  <p>One command on Linux or macOS. Plain comes with its own C compiler and garbage collector, so there is nothing
+    else to install.</p>
+  <div class="code"><pre>curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh</pre></div>
+  <p>Then <code>plain run app.eng</code> and open <code>http://localhost:8080</code>.</p>
 </main>
 <footer>Plain is licensed under MIT or Apache 2.0. The playground compiles your program on the server and runs it in
   your browser.</footer>

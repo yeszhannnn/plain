@@ -1,7 +1,7 @@
 # The package registry
 
 `index.json` lists the packages, their versions, the address of each file and its SHA-256. It is the registry
-`plain` and `engc.py` use unless `PLAIN_REGISTRY` names another (SPEC section 7.2).
+`plain` uses unless `PLAIN_REGISTRY` names another (SPEC section 7.2).
 
 | Package | What it has |
 |---|---|

@@ -1,5 +1,5 @@
 Note: the current weather in Almaty from the Open-Meteo service, read straight from JSON.
-Note: another address of the same service can be given: engc.py run weather.eng "https://..."
+Note: another address of the same service can be given: plain run weather.eng "https://..."
 
 a report has a current weather (a weather).
 a weather has a temperature (decimal), a windspeed (decimal) and a weathercode (number).

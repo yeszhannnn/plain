@@ -5,8 +5,8 @@ its code.** When a person asks for an app, write down what the app is (its scree
 does) as Plain sentences, and that description compiles; there is nothing else to generate. The person can read
 every sentence and check it against what they asked for. Under the screens is a whole language for the logic.
 
-A program is a `.eng` file; it runs in an interpreter (`engc.py run`) or compiles to a native binary through LLVM
-(`plain build`, `engc.py build`). Both compilers read a sentence the same way and give the same messages.
+A program is a `.eng` file. The `plain` command checks it, explains how it was read, and compiles it to a native
+program through LLVM (`plain build`), or builds and runs it at once (`plain run`).
 
 The one rule that matters most: **the compiler never guesses.** If a sentence can be read in two
 ways, it is an error that lists both readings. You fix it with brackets or by rewriting the
@@ -15,8 +15,8 @@ sentence. So a program that compiles means exactly one thing, and you can check 
 ## How to work
 
 1. Write the program.
-2. Check it: `plain check program.eng --json`, `engc.py check program.eng --json`, or the
-   `plain_check` tool of the MCP server (`engc.py mcp`). The answer is one JSON line:
+2. Check it: `plain check program.eng --json`, or the `plain_check` tool of the MCP server
+   (`plain mcp`). The answer is one JSON line:
    `{"ok": false, "file": "program.eng", "line": 3, "message": "...", "ambiguous": true}`.
    With several problems, `"errors"` lists every sentence that could not be read (types are checked
    once all sentences read, and the first type problem is given).
@@ -25,15 +25,14 @@ sentence. So a program that compiles means exactly one thing, and you can check 
 4. When it compiles, look at how each sentence was read: `plain explain program.eng`. Brackets show
    what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
    is not what you meant, change the sentence.
-5. Run it: `engc.py run program.eng` or `plain run program.eng`.
-6. To see what a program does step by step: `engc.py debug program.eng` (`break 12`, `continue`,
-   `step`, `show total`, `names`, `where`).
-7. `plain fmt program.eng` lays the program out the standard way (indentation from its real
+5. Run it: `plain run program.eng` (arguments after the file name), or build it once with
+   `plain build program.eng -o program`.
+6. `plain fmt program.eng` lays the program out the standard way (indentation from its real
    structure). It never changes words or meaning.
 
-MCP server: `python3 engc.py mcp` (stdio). Tools: `plain_check`, `plain_explain`, `plain_run`
+MCP server: `plain mcp` (stdio). Tools: `plain_check`, `plain_explain`, `plain_run`
 (with input, arguments and a time limit) and `plain_guide` (this file). An editor can use
-`python3 engc.py lsp` (Language Server Protocol): problems appear as you type, and hovering over a
+`plain lsp` (Language Server Protocol): problems appear as you type, and hovering over a
 sentence shows how it was read.
 
 ## Sentences

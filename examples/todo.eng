@@ -1,5 +1,5 @@
 Note: a to-do list kept in todo.txt.
-Note: try "engc.py run todo.eng add milk", then "engc.py run todo.eng", then "engc.py run todo.eng done 1".
+Note: try "plain run todo.eng add milk", then "plain run todo.eng", then "plain run todo.eng done 1".
 
 set path to "todo.txt".
 set tasks to an empty list.
