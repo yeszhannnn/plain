@@ -7,12 +7,12 @@ python3 tools/playground.py --port 8000
 
 Then open http://localhost:8000/. The site has:
 
-- `/`: what Plain is;
+- `/`: what Plain is, with the fitness app as the example (its screenshots are in `site/pictures/`);
 - `/playground`: write a program, then **Run**, **Check** (every problem, each with its line) or **Explain** (how
   each sentence was read); examples from `examples/`, text for the program's questions, and a link that holds the
   program;
-- `/guide` and `/spec`: `AGENTS.md` and `SPEC.md` as pages; every `plain` example in the guide has a **Try it**
-  button.
+- `/guide` and `/spec`: `AGENTS.md` and `SPEC.md` as pages; every `plain` example in the guide that is not a site or
+  an app has a **Try it** button (those answer visitors, which a program in the browser can't do).
 
 ## How a program runs
 

@@ -4058,12 +4058,17 @@ impl<'a> Parser<'a> {
                 return self.err("Write it like: the app is called \"Fit\".");
             }
             self.app.as_mut().unwrap().name = toks[3].value.clone();
-            return Ok(Some(Node::Empty));
+            // the name on the home screen
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_name", vec![text(&toks[3].value)]))))));
         }
         if n >= 3 && w(0, &["app"]) && w(1, &["uses"]) {
             let rest = &toks[2..];
             if rest.len() == 2 && rest[0].is_word(&["style"]) && rest[1].kind == "STR" {
-                self.app.as_mut().unwrap().style = rest[1].value.clone();
+                let mut style = rest[1].value.clone();
+                if !(style.starts_with('/') || style.starts_with("http://") || style.starts_with("https://")) {
+                    style = format!("/{}", style); // a file in the served folder
+                }
+                self.app.as_mut().unwrap().style = style;
                 return Ok(Some(Node::Empty));
             }
             if rest.len() >= 2 && rest[0].is_word(&["dark", "light"]) && rest[1].is_word(&["theme"]) {
@@ -4154,6 +4159,10 @@ impl<'a> Parser<'a> {
         }
         if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
+        }
+        if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["decimal"]) && w(2, &["box"]) {
+            // "text" and "number" are dropped before reading, "decimal" is not
+            return Ok(Some(Node::Stmt(self.app_piece(&toks[2..])?)));
         }
         if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" && toks[1].kind == "WORD" && PIECES.contains(&toks[1].value.as_str()) {
             return Ok(Some(Node::Stmt(self.app_piece(&toks[1..])?)));

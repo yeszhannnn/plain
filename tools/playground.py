@@ -110,8 +110,14 @@ def markdown(text):
             while j < len(lines) and not lines[j].startswith("```"):
                 j += 1
             code = html.escape("\n".join(lines[i + 1:j]))
-            if lang == "plain":
+            source = "\n".join(lines[i + 1:j])
+            # sites and apps answer visitors, which a program in the browser can't do, so they have no "Try it"
+            runs_here = not re.search(r'(?im)^\s*(when someone (opens|posts|taps|presses|clicks)\b|on (the )?"[^"]*" screen)',
+                                      source)
+            if lang == "plain" and runs_here:
                 out.append(f'<div class="code"><pre>{code}</pre><button class="try">Try it</button></div>')
+            elif lang == "plain":
+                out.append(f'<div class="code"><pre>{code}</pre></div>')
             else:
                 out.append(f"<pre>{code}</pre>")
             i = j + 1

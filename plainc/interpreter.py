@@ -676,6 +676,9 @@ class Interpreter:
         if n == "serve_files":
             self.files_dir = a
             return 0
+        if n == "app_name":
+            self.app_name = a
+            return 0
         if n == "redirect":
             self.ctx["redirect"] = a
             return 0
@@ -1150,7 +1153,8 @@ class Interpreter:
                     self.run_block(h.body)
                     break
             else:
-                app = os.path.splitext(os.path.basename(self.handlers_[0].file or "site"))[0]
+                app = getattr(self, "app_name", "") or \
+                    os.path.splitext(os.path.basename(self.handlers_[0].file or "site"))[0]
                 found = served_file(self.files_dir, path) if method == "GET" else None
                 if found:
                     return 200, headers + [("Content-Type", found[0])], found[1]

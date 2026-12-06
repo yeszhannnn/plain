@@ -14,7 +14,7 @@ The parser reads these sentences into markers (a Handler whose condition is app_
 Eval of app_show / app_goto), and lower() turns them into the rules of a site: a screen is a page, a tap is a form
 sent to its own address. So an app runs the same way in the interpreter and in native programs, and the only new
 thing at run time is how the parts are drawn (values.app_piece, runtime/web.c: pl_app_piece).
-compiler-rs/src/app.rs does exactly the same."""
+The app section of compiler-rs/src/parser.rs does exactly the same."""
 
 import re
 
@@ -72,11 +72,12 @@ def app_sentence(p, toks):
         if len(toks) != 4 or k[3] != "STR":
             p.err('Write it like: the app is called "Fit".')
         app["name"] = toks[3].value
-        return "done"
+        return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
     if len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "uses"):
         rest = toks[2:]
         if len(rest) == 2 and is_word(rest[0], "style") and rest[1].kind == "STR":    # the app uses the style "x.css"
-            app["style"] = rest[1].value
+            style = rest[1].value
+            app["style"] = style if re.match(r"(/|https?://)", style) else "/" + style    # a file in the served folder
             return "done"
         if len(rest) >= 2 and is_word(rest[0], "dark", "light") and is_word(rest[1], "theme"):
             app["theme"] = rest[0].value
@@ -137,6 +138,9 @@ def app_sentence(p, toks):
         return p.at(Handler(cond, [p.sentence(strip_commas(toks[5:]))]))
     if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
         return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
+    if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
+            is_word(toks[2], "box"):              # "text" and "number" are dropped before reading, "decimal" is not
+        return app_piece(p, toks[2:])
     if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show" and toks[1].kind == "WORD" and \
             toks[1].value in PIECES:
         return app_piece(p, toks[1:])

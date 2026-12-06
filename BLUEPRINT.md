@@ -278,6 +278,7 @@ program.eng (+ files from "use", and packages from plain.lock)
   2. tokens → normalization → vocabulary (synonyms)            syntax.rs, lexicon.json
   3. kinds ("a book has ...") and "to ..." headers gathered first
   4. a parser of all parses; more than one different tree → error   parser.rs / parser.py
+     an app's screens and taps → the rules of a site                app.py / the app section of parser.rs
   5. Core IR                                                   core.rs / core.py
   6. type inference, copies of generic functions per set of types    types.rs / types.py
   7. Core IR → LLVM IR → clang -O3 (+ LTO when lld is there)   llvm.rs / llvm.py

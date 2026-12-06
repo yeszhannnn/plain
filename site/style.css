@@ -80,3 +80,5 @@ button:disabled { opacity: 0.5; cursor: default; }
 .cards p { margin: 0; color: var(--soft); font-size: 15px; }
 .error { color: var(--bad); }
 footer { color: var(--soft); font-size: 14px; border-top: 1px solid var(--line); padding: 20px 28px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin: 20px 0 8px; }
+.shots img { width: 100%; border-radius: 14px; border: 1px solid var(--line); }

@@ -109,7 +109,9 @@ static int serve_file(void) {
     return 1;
 }
 
-void pl_web_name(const char *name) { app = pl_strdup(name); }
+static int named;      /* the app is called "...": that name, not the file's */
+void pl_web_name(const char *name) { if (!named) app = pl_strdup(name); }
+void pl_app_name(const char *name) { app = pl_strdup(name); named = 1; }
 
 /* what makes the site installable on a phone's home screen (values.py: app_manifest, app_icon) */
 static void app_files(void) {

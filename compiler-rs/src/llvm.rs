@@ -1160,6 +1160,10 @@ impl<'a> Gen<'a> {
                 self.call("void", "pl_serve_files", &format!("ptr {}", a));
                 "0".into()
             }
+            "app_name" => {
+                self.call("void", "pl_app_name", &format!("ptr {}", a));
+                "0".into()
+            }
             "html" => {
                 let at = at.unwrap();
                 let text = if atn == "Text" {

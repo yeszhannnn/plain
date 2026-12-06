@@ -838,8 +838,90 @@ reply a page titled "To do" with a heading saying "To do"
 
 - Every text and address put into these parts is escaped for HTML, so a visitor's text can't change the page. The parts are text and are glued with `and then`.
 - What comes after `with` runs to the end of the sentence or the closing bracket, like the body of a function value: put a form in brackets when something follows it.
-- A site serves `/manifest.webmanifest` and `/icon.svg` itself (unless a rule answers them), so on a phone "Add to Home Screen" opens it like an app, named after the program's file. Native mobile apps are not made.
+- A site serves `/manifest.webmanifest` and `/icon.svg` itself (unless a rule answers them), so on a phone "Add to Home Screen" opens it like an app, named after the program's file (an app's own name, 9.7.4). Native mobile apps are not made.
 - `examples/web/todo.eng` is a to-do app built this way.
+
+### 9.7.3 Files from a folder
+
+```text
+serve the files in the folder "public".
+```
+
+- A GET request that no rule answers is answered with the file at that path in the folder (`/css/look.css` is `public/css/look.css`), if there is one; a path that ends in `/` or names a folder gets its `index.html`. The folder is found from where the program runs.
+- The type of the answer comes from the extension: `html`, `css`, `js`, `json`, `txt`, `svg`, `png`, `jpg`, `gif`, `webp`, `avif`, `ico`, `woff`, `woff2`, `ttf`, `otf`, `pdf`, `mp3`, `mp4`, `webm`, `wasm`, `xml` and others are known; any other file is `application/octet-stream`. Files are sent byte for byte, so pictures and fonts arrive whole.
+- Never served: names that start with a dot (and anything inside such a folder), paths with `..`, `\` or an empty part, links that lead out of the folder, files over 64 MB, and requests other than GET. These get 404.
+- It works only in a site (a program with rules); anywhere else it is a compile error.
+
+### 9.7.4 Apps
+
+An app is described the way a product is: what it is called, how it looks, its screens, what is on them and what a tap does. A program with at least one screen is an app; `examples/apps/fitness.eng` and `examples/apps/tip.eng` are whole apps.
+
+```text
+the app is called "Fit".
+the app uses a dark theme with the accent color neon green.
+the navigation bar has "Dashboard" and "Add Workout".
+
+when someone opens the app
+  set their goal to 2000.
+that's all.
+
+on the "Dashboard" screen
+  show a heading "Welcome back".
+  show a progress ring of their burned out of their goal with the label "kcal burned today".
+that's all.
+
+on the "Add Workout" screen
+  show a number box "Calories Burned" as their burn.
+  show a button "Save Workout".
+that's all.
+
+when someone taps "Save Workout"
+  add their burn to their burned.
+  show a popup "Workout saved".
+  go to the "Dashboard" screen.
+that's all.
+```
+
+The app as a whole (at the top level, anywhere in the program):
+
+| Sentence | Meaning |
+|---|---|
+| `the app is called "Fit".` | the name in the title of every screen, in the manifest and on the icon of the home screen (else the file's name) |
+| `the app uses a dark theme.`, `… a light theme.` | the colors of the background, text and cards; light if not said |
+| `… with the accent color neon green.` | the color of buttons, rings, the chosen screen and popups: `neon green`, `green`, `lime`, `teal`, `cyan`, `blue` (the default), `indigo`, `purple`, `pink`, `red`, `orange`, `yellow`, `gray`, `black`, `white`, or written like `"#22c55e"`; text on it is black or white, whichever reads better |
+| `the app uses the style "look.css".` | a stylesheet of your own, linked after the built-in style so it wins; a name without `/` or `http` is a file in the served folder (9.7.3) |
+| `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | a bar at the bottom of every screen with these screens; the screen shown is marked |
+
+Screens and taps:
+
+- `on the "Dashboard" screen … that's all.` is a screen. Its address is its name in lowercase with every run of other characters made `-`: `/dashboard`, `/add-workout`. Two screens can't have one name or one address. `/` goes to the first screen written.
+- Inside a screen, the sentences run from the top each time it is shown, so the screen always shows the values as they are now. Sentences that show nothing (`set`, `if`, `for every`, …) work as anywhere else.
+- `when someone opens the app … that's all.` runs once for each visitor, before their first screen: the place to give `their …` values to start with.
+- `when someone taps "Save Workout" … that's all.` runs when the button is pressed (also `presses`, `clicks`). First the boxes and choices of the screen the button is on are read into their names; then the sentences run; then the next screen is shown: the one named by `go to the "X" screen`, or else the same screen again.
+- `show a popup "…"` in a tap (or in `when someone opens the app`) shows the text on the next screen, once.
+- `their …` is the memory of each visitor (9.7): their own workouts, their own goal. `remember everything in "app.json".` keeps it between runs.
+
+Parts of a screen (`show a …`); each text may be joined with `and then` from any values:
+
+| Part | Shown as |
+|---|---|
+| `show a heading T` | the big title of the screen |
+| `show a title T` | a small title over a group of parts |
+| `say T`, `show T` | a line of text |
+| `show a card with A, B and C` | a card: A large on the first line, the others under it (with three or more, the last on the right in the accent color) |
+| `show a progress ring of X out of Y with the label T` | a ring filled X / Y (empty below 0, full above Y), with X, "/ Y" and the label beside it |
+| `show a stat T with V` | a name on the left and its value on the right |
+| `show a picture "logo.png"` | a picture; a name without `/` or `http` is a file in the served folder |
+| `show a link T to U` | a link |
+| `show a text box "Label" as their name` | a box to type in; what is in `their name` is shown in it, and a tap puts what was typed there |
+| `show a number box "Label" as their age`, `show a decimal box …` | the same for a whole number or a decimal (what is not a number becomes 0); phones show a keyboard of digits |
+| `show a choice "Label" of "A", "B" and "C" as their pick` | a list to choose one from |
+| `show a button "Save"` | a button; one with the same words on several screens is one button |
+| `show a popup T` | see above; only in a tap |
+
+What the compiler checks: a part of a screen outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+
+How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in style (no script), and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
 ### 9.8 Databases
 
@@ -1049,7 +1131,8 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - macOS is not tested by CI yet: the job is there, but runs only where macOS runners are available (the repository variable `PLAIN_MACOS`);
 - a debugger for native programs (the debugger runs programs in the interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
-- native mobile apps: a site can be installed on a phone's home screen (9.7.2), but there is no build for the app stores;
+- native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
+- apps (9.7.4): parts of your own (beyond a stylesheet of your own), screens that change without being loaded again, parts shown from your own commands, screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);
 - HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
 - rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7);
 - inline buttons under a message and sending a message to everyone.

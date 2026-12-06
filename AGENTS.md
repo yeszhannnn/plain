@@ -1,9 +1,12 @@
 # Writing Plain: a guide for AI agents
 
-Plain is a programming language written as plain English sentences. A program is a `.eng` file;
-it runs in an interpreter (`engc.py run`) or compiles to a native binary through LLVM
-(`plain build`, `engc.py build`). Both compilers read a sentence the same way and give the same
-messages.
+Plain is a programming language written as plain English sentences. Its idea: **the description of a product is
+its code.** When a person asks for an app, write down what the app is (its screens, what each shows, what a tap
+does) as Plain sentences, and that description compiles; there is nothing else to generate. The person can read
+every sentence and check it against what they asked for. Under the screens is a whole language for the logic.
+
+A program is a `.eng` file; it runs in an interpreter (`engc.py run`) or compiles to a native binary through LLVM
+(`plain build`, `engc.py build`). Both compilers read a sentence the same way and give the same messages.
 
 The one rule that matters most: **the compiler never guesses.** If a sentence can be read in two
 ways, it is an error that lists both readings. You fix it with brackets or by rewriting the
@@ -365,6 +368,61 @@ refuses a downloaded file whose hash is not the one in `plain.lock`. Named packa
 `use the package "geometry" version "1.2".` (`plain search WORD` finds them; `plain get` locks the version).
 Starter packages: `stats` (median, mode, variance), `geometry`, `validate` (`if x is an email`), `csv`, `calendar`.
 
+## Apps: describe the product
+
+A program with an `on the "…" screen` part is an app. Write it the way the product would be described: what it is
+called, how it looks, its screens, what is on them and what a tap does.
+
+```plain
+the app is called "Fit".
+the app uses a dark theme with the accent color neon green.
+the navigation bar has "Today" and "Add".
+
+a workout has a name and calories (number).
+
+when someone opens the app
+  set their goal to 2000.
+that's all.
+
+on the "Today" screen
+  show a heading "Today".
+  set burned to the sum of (the calories of w for every w in their workouts).
+  show a progress ring of burned out of their goal with the label "kcal burned".
+  for every workout in their workouts, show a card with the name of workout and the calories of workout.
+that's all.
+
+on the "Add" screen
+  show a text box "Workout" as their entry.
+  show a number box "Calories" as their burn.
+  show a button "Save".
+that's all.
+
+when someone taps "Save"
+  if their entry is "", show a popup "Name the workout.".
+  otherwise
+    add a new workout with name their entry and calories their burn to their workouts.
+    set their entry to "".
+    go to the "Today" screen.
+  that's all.
+that's all.
+```
+
+- Settings: `the app is called "…"`, `the app uses a dark theme` / `a light theme` (`with the accent color blue`, or a
+  color like `"#22c55e"`), `the app uses the style "look.css"` (your own CSS), `the navigation bar has "A" and "B"`.
+- Parts of a screen: `show a heading …`, `show a title …`, `say …` (plain text), `show a card with A, B and C`,
+  `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
+  `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
+  `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
+- `when someone taps "Save"`: the boxes of that screen are already in their names. `show a popup "…"` shows a
+  message once; `go to the "X" screen` picks the next screen (without it the same screen shows again).
+- `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
+- Parts are shown only in a screen (not in your own commands); a popup and `go to` only in a tap. Every button needs
+  a tap rule and every tap rule a button: the compiler checks.
+- Pictures, CSS and fonts: `serve the files in the folder "public".` Keep things between runs:
+  `remember everything in "app.json".`
+- Run it with `plain run app.eng` and open `http://localhost:8080`. `plain explain` shows the pages and forms each
+  screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`.
+
 ## Sites and databases
 
 ```plain
@@ -377,6 +435,9 @@ when someone posts to "/add"
   go to "/".
 that's all.
 ```
+
+A site serves files from a folder with `serve the files in the folder "public".` (pictures, CSS, scripts,
+fonts), for any address no rule answers.
 
 Pages: `reply a page titled "Notes" with a heading saying "Notes" and then a list showing notes and then
 (a form sending to "/add" with a text field named "text" and then a button saying "Add").` Every text is

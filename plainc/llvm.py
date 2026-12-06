@@ -769,6 +769,9 @@ class Gen:
         if n == "serve_files":
             self.call("void", "pl_serve_files", f"ptr {a}")
             return "0"
+        if n == "app_name":
+            self.call("void", "pl_app_name", f"ptr {a}")
+            return "0"
         if n == "html":
             text = a if at.name == "Text" else self.call("ptr", "pl_to_text", f"i64 {self.to_slot(a, at)}, "
                                                                               f"ptr {self.desc(at)}")

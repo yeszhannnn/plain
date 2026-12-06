@@ -480,7 +480,8 @@ class Apps(unittest.TestCase):
              ("GET", "/add-workout", {}),
              ("POST", "/tap/save-workout", {"_back": "/add-workout", "f-entry": "Swim", "f-category": "Cardio",
                                             "f-minutes": "40", "f-burn": "350"}),
-             ("GET", "/dashboard", {}), ("GET", "/analytics", {})]
+             ("GET", "/dashboard", {}), ("GET", "/analytics", {}), ("GET", "/manifest.webmanifest", {}),
+             ("GET", "/icon.svg", {})]
     FOLDER = os.path.join(EX, "apps")
 
     @staticmethod
@@ -508,6 +509,8 @@ class Apps(unittest.TestCase):
         self.assertNotIn("Workout saved successfully", got[7][2])     # a popup is shown once
         self.assertIn("<span>Cardio</span><b>650 kcal</b>", got[7][2])     # 300 + 350
         self.assertIn("<b>115 min</b>", got[7][2])      # 30 + 45 + 40
+        self.assertIn('"name": "Fit"', got[8][2])        # the app's name, not the file's, on the home screen
+        self.assertIn(">F</text>", got[9][2])
         exe = os.path.join(BUILD, "fitness")
         engc.build(engc.compile_file(program), exe)
         self.assertEqual(self.masked(browse([exe], self.STEPS, self.FOLDER)), got)
@@ -515,6 +518,29 @@ class Apps(unittest.TestCase):
             exe2 = os.path.join(BUILD, "fitness-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
             self.assertEqual(self.masked(browse([exe2], self.STEPS, self.FOLDER)), got)
+
+    def test_own_style_and_files(self):
+        program = os.path.join(self.FOLDER, "tip.eng")
+        steps = [("GET", "/tip", {}), ("POST", "/tap/work-it-out", {"f-bill": "84.50", "f-percent": "10",
+                                                                     "f-people": "3"}),
+                 ("GET", "/tip", {}), ("GET", "/look.css", {}), ("GET", "/logo.svg", {}),
+                 ("POST", "/tap/work-it-out", {"f-bill": "1", "f-percent": "10", "f-people": ""}), ("GET", "/tip", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
+        self.assertIn('<link rel="stylesheet" href="/look.css"></head><body class="light">', got[0][2])
+        self.assertIn('value="15"', got[0][2])
+        self.assertIn('<img src="/logo.svg"', got[0][2])
+        self.assertIn('inputmode="decimal"', got[0][2])
+        self.assertIn("<span>Each pays</span><b>30.98</b>", got[2][2])
+        self.assertEqual(got[3][1], "text/css; charset=utf-8")
+        self.assertEqual(got[4][1], "image/svg+xml")
+        self.assertIn("How many people?", got[6][2])
+        exe = os.path.join(BUILD, "tip")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, self.FOLDER), got)
+        if os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "tip-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(browse([exe2], steps, self.FOLDER), got)
 
     def test_tools_read_it(self):
         program = os.path.join(self.FOLDER, "fitness.eng")
@@ -1038,7 +1064,7 @@ class Tools(unittest.TestCase):
         for k, text in enumerate(blocks):
             with self.subTest(block=k, text=text[:60]):
                 engc.compile_source(text)
-                if "when someone" not in text:
+                if "when someone" not in text and not re.search(r'(?m)^\s*on (the )?"[^"]*" screen', text):
                     out, err, code = interpreted(text, cwd=BUILD, file=f"guide{k}.eng")
                     self.assertEqual((err, code), ("", 0))
 

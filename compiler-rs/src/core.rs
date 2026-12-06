@@ -530,7 +530,7 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 109] = [
+const BUILTIN_FORMS: [(&str, &str); 110] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
@@ -585,6 +585,7 @@ const BUILTIN_FORMS: [(&str, &str); 109] = [
     ("post", "{0} sent to {1}"),
     ("redirect", "go to {0}"),
     ("serve_files", "serve the files in the folder {0}"),
+    ("app_name", "the app is called {0}"),
     ("app_piece", "the {0} of the screen with {1}"),
     ("run", "run {0}"),
     ("run_output", "the output of running {0}"),
