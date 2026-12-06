@@ -33,7 +33,9 @@ fi
 if [ -n "${PLAIN_VERSION:-}" ]; then
   version="$PLAIN_VERSION"
 else
-  version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+  version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+  # The API answers 60 requests an hour for each address; past that, the release page's own address says it
+  [ -n "$version" ] || version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's|.*/releases/tag/||p')
 fi
 if [ -z "$version" ]; then
   echo "I couldn't find a release of plain. Build it from the source: cargo install --path compiler-rs" >&2
