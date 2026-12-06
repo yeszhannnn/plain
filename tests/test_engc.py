@@ -385,8 +385,9 @@ class OwnWords(unittest.TestCase):
             self.assertIn(part, e.exception.message)
 
 
-def browse(command, steps, cwd):
-    """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers."""
+def browse(command, steps, cwd, raw=False):
+    """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers
+    (the bodies as bytes when raw)."""
     import http.cookiejar
     import urllib.error
     import urllib.parse
@@ -408,11 +409,67 @@ def browse(command, steps, cwd):
         data = urllib.parse.urlencode(form).encode() if method == "POST" else None
         try:
             r = opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=10)
-            out.append((r.status, r.headers.get("Content-Type"), r.read().decode()))
+            body = r.read()
+            out.append((r.status, r.headers.get("Content-Type"), body if raw else body.decode()))
         except urllib.error.HTTPError as e:
-            out.append((e.code, e.headers.get("Location") or e.headers.get("Content-Type"), e.read().decode()))
+            body = e.read()
+            out.append((e.code, e.headers.get("Location") or e.headers.get("Content-Type"),
+                        body if raw else body.decode()))
     p.wait(timeout=10)
     return out
+
+
+class ServedFiles(unittest.TestCase):
+    PICTURE = bytes(range(256)) * 3      # not text: every byte, NUL included
+    STEPS = [("GET", "/", {}), ("GET", "/style.css", {}), ("GET", "/pictures/logo.png", {}), ("GET", "/docs/", {}),
+             ("GET", "/docs", {}), ("GET", "/My%20Notes.txt", {}), ("GET", "/%2e%2e/secret.txt", {}),
+             ("GET", "/.hidden", {}), ("GET", "/out.txt", {}), ("POST", "/style.css", {}), ("GET", "/none.css", {})]
+
+    def make_site(self):
+        folder = tempfile.mkdtemp(dir=BUILD)
+        public = os.path.join(folder, "public")
+        os.makedirs(os.path.join(public, "pictures"))
+        os.makedirs(os.path.join(public, "docs"))
+        files = {"style.css": b"body { color: teal; }\n", "pictures/logo.png": self.PICTURE,
+                 "docs/index.html": b"<h1>Docs</h1>", "My Notes.txt": b"notes", ".hidden": b"no"}
+        for name, data in files.items():
+            with open(os.path.join(public, name), "wb") as f:
+                f.write(data)
+        with open(os.path.join(folder, "secret.txt"), "w") as f:
+            f.write("secret")
+        os.symlink(os.path.join(folder, "secret.txt"), os.path.join(public, "out.txt"))
+        with open(os.path.join(folder, "site.eng"), "w") as f:
+            f.write('serve the files in the folder "public".\n'
+                    'when someone opens "/", reply "<link rel=\\"stylesheet\\" href=\\"/style.css\\">Hi".\n')
+        return folder
+
+    def test_files_in_every_mode(self):
+        folder = self.make_site()
+        program = os.path.join(folder, "site.eng")
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], self.STEPS, folder, raw=True)
+        self.assertEqual(got[0][:2], (200, "text/html; charset=utf-8"))
+        self.assertEqual(got[1], (200, "text/css; charset=utf-8", b"body { color: teal; }\n"))
+        self.assertEqual(got[2], (200, "image/png", self.PICTURE))
+        self.assertEqual(got[3][2], b"<h1>Docs</h1>")
+        self.assertEqual(got[4][2], b"<h1>Docs</h1>")
+        self.assertEqual(got[5][2], b"notes")
+        for refused in got[6:]:
+            self.assertEqual(refused[0], 404, refused)
+        exe = os.path.join(BUILD, "files-site")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], self.STEPS, folder, raw=True), got)
+        if os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "files-site-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(browse([exe2], self.STEPS, folder, raw=True), got)
+
+    def test_only_in_a_site(self):
+        for tool in [[sys.executable, os.path.join(ROOT, "engc.py")]] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else []):
+            path = os.path.join(tempfile.mkdtemp(dir=BUILD), "p.eng")
+            with open(path, "w") as f:
+                f.write('serve the files in the folder "public".\nsay 1.\n')
+            p = subprocess.run([*tool, "check", path], capture_output=True, text=True)
+            self.assertIn('"Serve the files in the folder" works in a site', p.stderr)
 
 
 class Sites(unittest.TestCase):

@@ -1757,6 +1757,8 @@ class Parser:
             return self.query_stmt(toks)
         if k == "REDIRECT":
             return self.at(Eval(Builtin("redirect", [self.one_expr(toks[1:], "where to go")])))
+        if k == "SERVE_FILES":          # serve the files in the folder "public"
+            return self.at(Eval(Builtin("serve_files", [self.one_expr(toks[1:], "the folder")])))
         if k == "RUN":
             ask = top_positions(toks, ("ANSWER_AS",))
             if ask:
@@ -2187,6 +2189,10 @@ def parse_program(src, file="", lx=None):
     if web and len(web) != len(rules):
         raise EngError("A program can be a site or a bot, not both: use either \"when someone opens ...\" or "
                        "\"when someone sends ...\".", web[0].line, web[0].file)
+    serving = [s for s in root if isinstance(s, Eval) and isinstance(s.expr, Builtin) and s.expr.name == "serve_files"]
+    if serving and not web:
+        raise EngError('"Serve the files in the folder" works in a site: add a rule like when someone opens "/".',
+                       serving[0].line, serving[0].file)
     root += fill_families(funcs)
     funcs.kinds = kinds
     funcs.currencies = lx.currencies

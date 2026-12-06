@@ -2935,6 +2935,11 @@ impl<'a> Parser<'a> {
             let e = self.one_expr(&toks[1..], "where to go")?;
             return Ok(self.at(St::Eval(builtin("redirect", vec![e]))));
         }
+        if k == "SERVE_FILES" {
+            // serve the files in the folder "public"
+            let e = self.one_expr(&toks[1..], "the folder")?;
+            return Ok(self.at(St::Eval(builtin("serve_files", vec![e]))));
+        }
         if k == "RUN" {
             let ask = top_positions(toks, &["ANSWER_AS"]);
             if let Some(&a) = ask.last() {
@@ -3756,6 +3761,16 @@ pub fn parse_program(src: &str, file: &str, lx: &mut Lexicon) -> Res<(Vec<S>, Fu
             web[0].line,
             &web[0].file,
         ));
+    }
+    let serving = root.iter().find(|s| matches!(&s.k, St::Eval(e) if matches!(&e.k, Ex::Builtin(n, _) if n == "serve_files")));
+    if let Some(s) = serving {
+        if web.is_empty() {
+            return Err(EngError::new(
+                "\"Serve the files in the folder\" works in a site: add a rule like when someone opens \"/\".",
+                s.line,
+                &s.file,
+            ));
+        }
     }
     root.extend(fill_families(&funcs));
     funcs.kinds = kinds;

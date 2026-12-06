@@ -618,6 +618,7 @@ BUILTIN_FORMS = {
     "fetch": "the page at {0}",
     "post": "{0} sent to {1}",
     "redirect": "go to {0}",
+    "serve_files": "serve the files in the folder {0}",
     "run": "run {0}",
     "run_output": "the output of running {0}",
     "random_float": "a random decimal from {0} to {1}",

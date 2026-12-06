@@ -11,7 +11,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -45,11 +47,73 @@ static char *location, *cookie;
 
 char *pl_html(const char *s);
 static const char *app = "site", *forced_type;
+static char *files_dir;                 /* serve the files in the folder "public" */
+static char *file_body;                 /* a file being sent: it may hold any bytes */
+static size_t file_len;
+static char *url_decode(const char *s, size_t n, int plus);
+
+void pl_serve_files(const char *dir) { files_dir = pl_strdup(nz(dir)); }
+
+/* the same table and rules as values.py: served_file */
+static const char *file_type(const char *name) {
+    static const char *types[][2] = {
+        {"html", "text/html; charset=utf-8"}, {"htm", "text/html; charset=utf-8"}, {"css", "text/css; charset=utf-8"},
+        {"js", "text/javascript; charset=utf-8"}, {"mjs", "text/javascript; charset=utf-8"}, {"json", "application/json"},
+        {"txt", "text/plain; charset=utf-8"}, {"svg", "image/svg+xml"}, {"png", "image/png"}, {"jpg", "image/jpeg"},
+        {"jpeg", "image/jpeg"}, {"gif", "image/gif"}, {"webp", "image/webp"}, {"avif", "image/avif"},
+        {"ico", "image/x-icon"}, {"woff", "font/woff"}, {"woff2", "font/woff2"}, {"ttf", "font/ttf"},
+        {"otf", "font/otf"}, {"pdf", "application/pdf"}, {"mp3", "audio/mpeg"}, {"mp4", "video/mp4"},
+        {"webm", "video/webm"}, {"wasm", "application/wasm"}, {"webmanifest", "application/manifest+json"},
+        {"xml", "application/xml"}};
+    const char *base = strrchr(name, '/');
+    const char *dot = strrchr(base ? base : name, '.');
+    if (!dot) return "application/octet-stream";
+    char ext[16];
+    size_t n = strlen(dot + 1);
+    if (n >= sizeof ext) return "application/octet-stream";
+    for (size_t i = 0; i <= n; i++) ext[i] = (char)(dot[1 + i] >= 'A' && dot[1 + i] <= 'Z' ? dot[1 + i] + 32 : dot[1 + i]);
+    for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
+        if (!strcmp(ext, types[i][0])) return types[i][1];
+    return "application/octet-stream";
+}
+
+/* the file for this request from the served folder; 1 if there is one */
+static int serve_file(void) {
+    if (!files_dir || strcmp(method, "GET") || path[0] != '/') return 0;
+    char *rel = url_decode(path + 1, strlen(path + 1), 0);
+    if (strchr(rel, '\\') || strstr(rel, "//") || rel[0] == '.' || strstr(rel, "/.")) return 0;
+    Buf full = {0};
+    buf_puts(&full, files_dir);
+    buf_putc(&full, '/');
+    buf_puts(&full, rel);
+    char *name = buf_take(&full);
+    struct stat st;
+    if (!*rel || rel[strlen(rel) - 1] == '/' || (stat(name, &st) == 0 && S_ISDIR(st.st_mode))) {
+        Buf b = {0};
+        buf_puts(&b, name);
+        buf_puts(&b, "/index.html");
+        name = buf_take(&b);
+    }
+    char real_dir[PATH_MAX], real_file[PATH_MAX];
+    if (!realpath(files_dir, real_dir) || !realpath(name, real_file)) return 0;
+    size_t d = strlen(real_dir);
+    if (strncmp(real_file, real_dir, d) || real_file[d] != '/') return 0;   /* a link that leads out of the folder */
+    if (stat(real_file, &st) || !S_ISREG(st.st_mode) || st.st_size > 64LL * 1024 * 1024) return 0;
+    FILE *f = fopen(real_file, "rb");
+    if (!f) return 0;
+    char *data = GC_MALLOC_ATOMIC((size_t)st.st_size + 1);
+    size_t got = fread(data, 1, (size_t)st.st_size, f);
+    fclose(f);
+    file_body = data, file_len = got;
+    forced_type = file_type(name);
+    return 1;
+}
 
 void pl_web_name(const char *name) { app = pl_strdup(name); }
 
 /* what makes the site installable on a phone's home screen (values.py: app_manifest, app_icon) */
 static void app_files(void) {
+    if (serve_file()) return;
     if (!strcmp(path, "/manifest.webmanifest")) {
         buf_puts(&page, "{\"name\": ");
         json_text(&page, app);
@@ -267,11 +331,12 @@ static void respond(void) {
         buf_puts(&h, forced_type ? forced_type : status == 200 ? content_type(body) : "text/plain; charset=utf-8");
         buf_puts(&h, "\r\n");
     }
-    snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", status == 303 ? 0 : strlen(body));
+    size_t n = status == 303 ? 0 : file_body ? file_len : strlen(body);
+    snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", n);
     buf_puts(&h, line);
     w->head = h;
-    w->body = status == 303 ? pl_strdup("") : pl_strdup(body);
-    w->n = strlen(w->body);
+    w->body = status == 303 ? pl_strdup("") : file_body ? file_body : pl_strdup(body);
+    w->n = n;
     pthread_mutex_lock(&mu);
     sending++;
     pthread_mutex_unlock(&mu);
@@ -357,6 +422,7 @@ int pl_web_next(void) {
         page.n = 0;
         if (page.p) page.p[0] = 0;
         replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
+        file_body = NULL, file_len = 0;
         return 1;
     }
 }

@@ -1,6 +1,7 @@
 """Rules shared by the interpreter and runtime/*.c, so both print exactly the same thing."""
 
 import json
+import os
 import re
 
 NO_SPACE_BEFORE = ".,!?;:)]"
@@ -1443,3 +1444,41 @@ def json_at(data, path, want):
             i = _jws(s, i + 1)
         k += 1
     return out
+
+
+# ───────────── files served by a site ─────────────
+# "serve the files in the folder "public"": what no rule answers is looked up there. runtime/web.c has the same
+# rules: only GET, the path decoded once, no ".." or hidden names, "/" and folders give their index.html.
+
+FILE_TYPES = {"html": "text/html; charset=utf-8", "htm": "text/html; charset=utf-8", "css": "text/css; charset=utf-8",
+              "js": "text/javascript; charset=utf-8", "mjs": "text/javascript; charset=utf-8",
+              "json": "application/json", "txt": "text/plain; charset=utf-8", "svg": "image/svg+xml",
+              "png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+              "avif": "image/avif", "ico": "image/x-icon", "woff": "font/woff", "woff2": "font/woff2",
+              "ttf": "font/ttf", "otf": "font/otf", "pdf": "application/pdf", "mp3": "audio/mpeg",
+              "mp4": "video/mp4", "webm": "video/webm", "wasm": "application/wasm",
+              "webmanifest": "application/manifest+json", "xml": "application/xml"}
+MAX_FILE = 64 * 1024 * 1024
+
+
+def served_file(folder, path):
+    """(content type, bytes) of the file for a request path, or None."""
+    if not folder or not path.startswith("/"):
+        return None
+    rel = url_decode(path[1:], plus=False)
+    if "\\" in rel or "\0" in rel or any(p.startswith(".") for p in rel.split("/") if p) or "//" in rel:
+        return None
+    full = os.path.join(folder, rel)
+    if rel == "" or rel.endswith("/") or os.path.isdir(full):
+        full = os.path.join(full, "index.html")
+    ext = full.rsplit(".", 1)[-1].lower() if "." in os.path.basename(full) else ""
+    try:
+        inside = os.path.realpath(folder) + os.sep
+        if not os.path.realpath(full).startswith(inside):    # a link that leads out of the folder
+            return None
+        if not os.path.isfile(full) or os.path.getsize(full) > MAX_FILE:
+            return None
+        with open(full, "rb") as f:
+            return FILE_TYPES.get(ext, "application/octet-stream"), f.read()
+    except OSError:
+        return None

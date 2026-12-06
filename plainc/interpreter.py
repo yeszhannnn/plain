@@ -23,7 +23,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
+from .values import (served_file, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
                      PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
                      app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
@@ -169,6 +169,7 @@ class Interpreter:
         self.types = types
         self.argv = list(argv)
         self.out = out
+        self.files_dir = None     # serve the files in the folder "public"
         self.inp = inp
         self.line, self.file = 0, ""
         self.globals = {name: zero(t) for name, _, t in types.variables("global")}
@@ -670,6 +671,9 @@ class Interpreter:
             return self.ctx["form"].get(a, "")
         if n == "request_path":
             return self.ctx["path"]
+        if n == "serve_files":
+            self.files_dir = a
+            return 0
         if n == "redirect":
             self.ctx["redirect"] = a
             return 0
@@ -1098,7 +1102,7 @@ class Interpreter:
                     status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
                     if path:
                         interp.save(path)
-                data = text.encode("utf-8")
+                data = text if isinstance(text, bytes) else text.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers:
                     self.send_header(k, v)
@@ -1145,6 +1149,9 @@ class Interpreter:
                     break
             else:
                 app = os.path.splitext(os.path.basename(self.handlers_[0].file or "site"))[0]
+                found = served_file(self.files_dir, path) if method == "GET" else None
+                if found:
+                    return 200, headers + [("Content-Type", found[0])], found[1]
                 if path == "/manifest.webmanifest":      # what makes the site installable on a phone
                     return 200, headers + [("Content-Type", "application/manifest+json")], app_manifest(app)
                 if path == "/icon.svg":

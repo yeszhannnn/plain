@@ -1155,6 +1155,10 @@ impl<'a> Gen<'a> {
                 self.call("void", "pl_redirect", &format!("ptr {}", a));
                 "0".into()
             }
+            "serve_files" => {
+                self.call("void", "pl_serve_files", &format!("ptr {}", a));
+                "0".into()
+            }
             "html" => {
                 let at = at.unwrap();
                 let text = if atn == "Text" {

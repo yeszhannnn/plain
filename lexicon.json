@@ -628,6 +628,10 @@
     "DEFAULTING": [
       "defaulting to"
     ],
+    "SERVE_FILES": [
+      "serve files in folder",
+      "serve files from folder"
+    ],
     "PATMATCH": [
       "matches pattern",
       "match pattern"

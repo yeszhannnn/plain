@@ -1145,6 +1145,9 @@ class Checker:
             return TEXT
         if n == "web_is":
             return BOOL
+        if n == "serve_files":
+            self.eq(a0, TEXT, lambda: f'The folder in "{english(e)}" is text, like "public".')
+            return INT
         if n in ("form_value", "request_path", "redirect"):
             self.bot_word({"form_value": "the form field", "request_path": "the request path",
                            "redirect": "go to"}[n])

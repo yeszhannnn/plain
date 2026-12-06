@@ -2096,6 +2096,11 @@ impl Checker {
             }
             "kind_name" | "error_kind" => Ok(text_t()),
             "web_is" => Ok(boolean()),
+            "serve_files" => {
+                let e3 = e.clone();
+                self.eq(&a0, &text_t(), Rc::new(move |_| format!("The folder in \"{}\" is text, like \"public\".", en(&e3))))?;
+                Ok(int())
+            }
             "form_value" | "request_path" | "redirect" => {
                 self.bot_word(match n {
                     "form_value" => "the form field",
