@@ -1,5 +1,6 @@
 """Build every example with plain, run it in its folder, and compare with what it should print.
-Used by CI on macOS (Linux runs the full test suite): python3 tools/native_examples.py"""
+Used by CI on macOS (Linux runs the full test suite) and on each release archive: python3 tools/native_examples.py
+PLAIN=/path/to/plain picks the plain to test."""
 
 import glob
 import os
@@ -9,7 +10,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EX = os.path.join(ROOT, "examples")
-PLAIN = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
+PLAIN = os.environ.get("PLAIN") or os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 
 def main():

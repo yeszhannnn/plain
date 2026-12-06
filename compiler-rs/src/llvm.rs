@@ -2308,8 +2308,58 @@ fn hash(parts: &[&str]) -> String {
     format!("{:016x}", h)
 }
 
+/// The C compiler and the garbage collector a native build uses. A release of plain carries its own next to the
+/// plain command (lib/plain/zig: Zig's C compiler and linker with the C library of each platform; lib/plain/gc: the
+/// Boehm GC built for it), so building programs needs nothing else on the computer. Without them (plain built from
+/// the source) it is the computer's clang and libgc.
+struct Toolchain {
+    cc: Vec<String>,
+    gc: Option<PathBuf>, // the folder with include/gc.h and lib/libgc.a
+}
+
+impl Toolchain {
+    fn find() -> Toolchain {
+        let home = std::env::var_os("PLAIN_HOME").map(PathBuf::from).or_else(|| {
+            let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
+            Some(exe.parent()?.parent()?.join("lib").join("plain"))
+        });
+        if let Some(home) = home {
+            let zig = home.join("zig").join(if cfg!(windows) { "zig.exe" } else { "zig" });
+            let gc = home.join("gc");
+            if zig.is_file() && gc.join("lib").join("libgc.a").is_file() {
+                return Toolchain { cc: vec![zig.to_string_lossy().to_string(), "cc".into()], gc: Some(gc) };
+            }
+        }
+        Toolchain { cc: vec!["clang".into()], gc: None }
+    }
+
+    fn command(&self) -> Command {
+        let mut c = Command::new(&self.cc[0]);
+        c.args(&self.cc[1..]);
+        if let Some(gc) = &self.gc {
+            c.arg("-I").arg(gc.join("include"));
+        }
+        c
+    }
+
+    /// What tells cached runtimes of different toolchains apart.
+    fn key(&self) -> String {
+        format!("{} {} {}", env!("CARGO_PKG_VERSION"), self.cc.join(" "), self.gc.as_ref().map(|g| g.to_string_lossy().to_string()).unwrap_or_default())
+    }
+}
+
 fn run(cmd: &mut Command) -> Res<()> {
-    let status = cmd.status().map_err(|e| EngError::new(format!("I couldn't run {:?}: {}", cmd.get_program(), e), 0, ""))?;
+    let status = cmd.status().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            EngError::new(
+                "Building a program needs a C compiler, and I can't find one. Install plain with its own (curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh), or install clang and the Boehm GC (on Ubuntu or Debian: sudo apt install clang libgc-dev; on macOS: xcode-select --install and brew install bdw-gc).",
+                0,
+                "",
+            )
+        } else {
+            EngError::new(format!("I couldn't run {:?}: {}", cmd.get_program(), e), 0, "")
+        }
+    })?;
     if !status.success() {
         return Err(EngError::new("The C compiler (clang) failed while building the program.", 0, ""));
     }
@@ -2321,11 +2371,13 @@ fn is_web(prog: &[S]) -> bool {
     prog.iter().any(|s| crate::parser::is_web_rule(s))
 }
 
-fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, py: bool, lto: bool) -> Res<Vec<PathBuf>> {
+fn runtime_objects(tc: &Toolchain, bot: bool, net: bool, web: bool, db: bool, py: bool, lto: bool) -> Res<Vec<PathBuf>> {
     let mut parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
     if lto {
         parts.push("-flto");
     }
+    let key = tc.key();
+    parts.push(&key);
     let cache = std::env::temp_dir().join(format!("plain-runtime-rs-{}", hash(&parts)));
     std::fs::create_dir_all(&cache).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
     for (name, src) in RUNTIME {
@@ -2358,7 +2410,7 @@ fn runtime_objects(bot: bool, net: bool, web: bool, db: bool, py: bool, lto: boo
         let obj = cache.join(format!("{}.o", &name[..name.len() - 2]));
         if !obj.exists() {
             let tmp = cache.join(format!("{}.{}.tmp", &name[..name.len() - 2], std::process::id()));
-            let mut cmd = Command::new("clang");
+            let mut cmd = tc.command();
             cmd.arg("-O2");
             if lto {
                 cmd.arg("-flto");
@@ -2545,7 +2597,8 @@ pub fn build_target(prog: &[S], types: &Types, file: &str, output: &Path, target
 pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let ir = emit(prog, types, file)?;
     let bot = is_bot(prog);
-    let lto = which("ld.lld");
+    let tc = Toolchain::find();
+    let lto = tc.gc.is_none() && which("ld.lld");
     let dir = temp_dir("build");
     let ll = dir.join("out.ll");
     std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
@@ -2553,13 +2606,25 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let web = is_web(prog);
     let db = ir.contains("call ptr @pl_db_query(");
     let py = ir.contains("call i64 @pl_py_call(");
-    let objs = runtime_objects(bot && !web, net, web, db, py, lto)?;
-    let mut cmd = Command::new("clang");
+    let objs = runtime_objects(&tc, bot && !web, net, web, db, py, lto)?;
+    let mut cmd = tc.command();
     cmd.arg("-O3");
     if lto {
         cmd.args(["-flto", "-fuse-ld=lld"]);
     }
-    cmd.arg("-Wno-override-module").arg(&ll).args(&objs).arg("-o").arg(output).args(["-lgc", "-lm"]);
+    cmd.arg("-Wno-override-module").arg(&ll).args(&objs).arg("-o").arg(output);
+    match &tc.gc {
+        Some(gc) => {
+            cmd.arg(gc.join("lib").join("libgc.a")).arg("-lpthread");
+            if cfg!(target_os = "linux") {
+                cmd.arg("-ldl"); // the GC finds the libraries a program loaded
+            }
+        }
+        None => {
+            cmd.arg("-lgc");
+        }
+    }
+    cmd.arg("-lm");
     if (bot || net || web || db) && cfg!(target_os = "linux") {
         cmd.arg("-ldl"); // libcurl and SQLite are loaded when first needed (runtime/libs.h)
     }
