@@ -38,24 +38,26 @@ jobs:
             rust: x86_64-unknown-linux-musl
             zig: x86_64-linux
             zig_sha256: 24aeeec8af16c381934a6cd7d95c807a8cb2cf7df9fa40d359aa884195c4716c
+            gc_target: x86_64-linux-gnu.2.17
           - target: aarch64-linux
             runner: ubuntu-24.04-arm
             rust: aarch64-unknown-linux-musl
             zig: aarch64-linux
             zig_sha256: f7a654acc967864f7a050ddacfaa778c7504a0eca8d2b678839c21eea47c992b
+            gc_target: aarch64-linux-gnu.2.17
           - target: aarch64-macos
             runner: macos-latest
             rust: aarch64-apple-darwin
             zig: aarch64-macos
             zig_sha256: 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa
+            gc_cc: clang -arch arm64 -mmacosx-version-min=11.0
           # Built on the Apple silicon runner for Intel Macs
           - target: x86_64-macos
             runner: macos-latest
             rust: x86_64-apple-darwin
             zig: x86_64-macos
             zig_sha256: b0f8bdfb9035783db58dd6c19d7dea89892acc3814421853e5752fe4573e5f43
-            host_zig: aarch64-macos
-            host_zig_sha256: 39f3dc5e79c22088ce878edc821dedb4ca5a1cd9f5ef915e9b3cc3053e8faefa
+            gc_cc: clang -arch x86_64 -mmacosx-version-min=11.0
             cross: true
     runs-on: ${{ matrix.runner }}
     steps:
@@ -77,11 +79,6 @@ jobs:
             tar xJf "zig-$1.tar.xz" -C "$3" --strip-components 1
           }
           get_zig ${{ matrix.zig }} ${{ matrix.zig_sha256 }} zig
-          if [ "${{ matrix.cross }}" = true ]; then
-            get_zig ${{ matrix.host_zig }} ${{ matrix.host_zig_sha256 }} host-zig
-          else
-            ln -s zig host-zig
-          fi
           # What building for this platform never uses: C++, the thread sanitizer, Windows and WebAssembly
           rm -rf zig/doc zig/lib/docs zig/lib/libcxx zig/lib/libcxxabi zig/lib/tsan \
             zig/lib/libc/mingw zig/lib/libc/include/any-windows-any zig/lib/libc/wasi zig/lib/libc/include/wasm-*
@@ -92,9 +89,14 @@ jobs:
           curl -fsSL "https://github.com/ivmai/bdwgc/releases/download/v$GC_VERSION/gc-$GC_VERSION.tar.gz" -o gc.tar.gz
           echo "$GC_SHA256  gc.tar.gz" | shasum -a 256 -c -
           tar xzf gc.tar.gz
-          target=""
-          [ "${{ matrix.cross }}" = true ] && target="-target ${{ matrix.zig }}"
-          sh tools/build_gc.sh "gc-$GC_VERSION" gc "$PWD/host-zig/zig" cc $target
+          # Linux: with the Zig in the archive and the headers of glibc 2.17, so it links on any Linux since 2012
+          # (built against the runner's own glibc it would need functions older ones don't have). macOS: with
+          # Xcode's clang, because the GC reads Mach-O headers only Apple's SDK has; for macOS 11 and later.
+          if [ -n "${{ matrix.gc_cc }}" ]; then
+            sh tools/build_gc.sh "gc-$GC_VERSION" gc ${{ matrix.gc_cc }}
+          else
+            sh tools/build_gc.sh "gc-$GC_VERSION" gc "$PWD/zig/zig" cc -target ${{ matrix.gc_target }}
+          fi
 
       - name: Pack
         shell: bash

@@ -2327,7 +2327,13 @@ impl Toolchain {
             let zig = home.join("zig").join(if cfg!(windows) { "zig.exe" } else { "zig" });
             let gc = home.join("gc");
             if zig.is_file() && gc.join("lib").join("libgc.a").is_file() {
-                return Toolchain { cc: vec![zig.to_string_lossy().to_string(), "cc".into()], gc: Some(gc) };
+                let mut cc = vec![zig.to_string_lossy().to_string(), "cc".into()];
+                if cfg!(target_os = "macos") {
+                    // Named, not native: Zig then links with the macOS libraries it carries and never looks for
+                    // Xcode's, so a Mac without Xcode builds programs too.
+                    cc.extend(["-target".into(), format!("{}-macos", std::env::consts::ARCH)]);
+                }
+                return Toolchain { cc, gc: Some(gc) };
             }
         }
         Toolchain { cc: vec!["clang".into()], gc: None }
@@ -2337,7 +2343,7 @@ impl Toolchain {
         let mut c = Command::new(&self.cc[0]);
         c.args(&self.cc[1..]);
         if let Some(gc) = &self.gc {
-            c.arg("-I").arg(gc.join("include"));
+            c.arg("-I").arg(gc.join("include")).arg("-Wno-unused-command-line-argument");
         }
         c
     }
