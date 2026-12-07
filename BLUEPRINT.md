@@ -439,7 +439,8 @@ Design (M15, M17):
    `side by side … that's all.`, `in two columns … that's all.` (done)
 5. Tables: `show a table of their shards with the columns shardId, zone, state and iops`, sorting by a column and
    searching. (done)
-6. Badges with colors: `show the state of shard as a badge: "Quorum-Locked" is green, "Rebalancing" is amber`.
+6. Badges with colors: `a badge saying "Quorum-Locked" is green, "Rebalancing" is amber.` and
+   `show the state of shard as a badge`, in cards and tables too. (done)
 7. Number formats: `with thousands separators`, `as bytes`, `as a percent`, `compact` (2.1M), money in its currency.
 8. Charts: bars, lines, a pie; `show a bar chart of the iops of s by the zone of s for every s in their shards`.
 9. Themes and styles: more named colors and any color, styles of cards (glass, outlined, flat), density, fonts.

@@ -889,9 +889,10 @@ The app as a whole (at the top level, anywhere in the program):
 |---|---|
 | `the app is called "Fit".` | the name in the title of every screen, in the manifest and on the icon of the home screen (else the file's name) |
 | `the app uses a dark theme.`, `… a light theme.` | the colors of the background, text and cards; light if not said |
-| `… with the accent color neon green.` | the color of buttons, rings, the chosen screen and popups: `neon green`, `green`, `lime`, `teal`, `cyan`, `blue` (the default), `indigo`, `purple`, `pink`, `red`, `orange`, `yellow`, `gray`, `black`, `white`, or written like `"#22c55e"`; text on it is black or white, whichever reads better |
+| `… with the accent color neon green.` | the color of buttons, rings, the chosen screen and popups: `neon green`, `green`, `lime`, `teal`, `cyan`, `blue` (the default), `indigo`, `purple`, `pink`, `red`, `orange`, `amber`, `yellow`, `gray`, `black`, `white`, or written like `"#22c55e"`; text on it is black or white, whichever reads better |
 | `the app uses the style "look.css".` | a stylesheet of your own, linked after the built-in style so it wins; a name without `/` or `http` is a file in the served folder (9.7.3) |
 | `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | the screens to go between: a bar at the bottom on a phone or tablet, a sidebar on the left (with the app's name) on a computer; the screen shown is marked |
+| `a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.` | the color of a badge showing each of these words (any color an accent can be); other words get a gray one |
 | `the app uses the full width.` | on a computer the screens fill the width beside the sidebar, for wide tables and dashboards (else up to 1040 pixels) |
 
 Screens and taps:
@@ -913,6 +914,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a card with A, B and C` | a card: A large on the first line, the others under it (with three or more, the last on the right in the accent color) |
 | `show a table of their shards with the columns name, zone and iops as "IOPS"` | a table of a list of things: a column for each field named, titled with the field's name (`shardId` is "Shard id") or the words after `as`; numbers on the right. A click on a column's title sorts by it (a second click, the other way), and a table of more than 5 rows gets a search box. On a phone a wide table scrolls sideways. |
 | `show a progress ring of X out of Y with the label T` | a ring filled X / Y (empty below 0, full above Y), with X, "/ Y" and the label beside it |
+| `show T as a badge` | T in a small colored pill with a dot, colored as the app says (above); also a line of a card (`show a card with the name of s, the state of s as a badge`) and a column of a table (`state as a badge`) |
 | `show a stat T with V` | a name on the left and its value on the right |
 | `show a picture "logo.png"` | a picture; a name without `/` or `http` is a file in the served folder |
 | `show a link T to U` | a link |

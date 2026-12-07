@@ -633,7 +633,11 @@ class Apps(unittest.TestCase):
         self.assertIn('<div class="cols cols-3">', got[1][2])
         self.assertIn('<th scope="col"><button type="button">Name</button></th>', got[1][2])
         self.assertIn('<button type="button">IOPS</button>', got[1][2])
-        self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td>Healthy</td><td class="num">1240</td></tr>', got[1][2])
+        self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td><b class="badge" data-v="Healthy">Healthy</b></td>'
+                      '<td class="num">1240</td></tr>', got[1][2])
+        self.assertIn('.badge[data-v="Rebalancing"]{--b:#f59e0b}', got[1][2])
+        self.assertIn('<div class="card"><strong>eu-west</strong><b class="badge" data-v="Healthy">Healthy</b>'
+                      '<span>SHD-EU-01</span></div>', got[1][2])
         self.assertIn('<script>(function () {', got[1][2])
         self.assertIn('<div class="cols cols-2">\n<label>Name<input name="f-name"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/shards"))
@@ -1848,6 +1852,8 @@ APP_ERRORS = [
     ('a shard has a name and a zone.\non the "A" screen\n  show a table of their shards with the columns name and zon.\nthat\'s all.\n',
      'There is no field "zon". Did you mean "zone"?'),
     ('a shard has a name.\non the "A" screen\n  show a table of their shards.\nthat\'s all.\n', "with the columns name, zone and iops"),
+    ('a badge saying "Healthy" is greem.\non the "A" screen\n  say "y".\nthat\'s all.\n', 'Did you mean "green"?'),
+    ('a badge saying "Healthy" green.\non the "A" screen\n  say "y".\nthat\'s all.\n', 'Write it like: a badge saying'),
     ('side by side, say "x".\non the "A" screen\n  say "y".\nthat\'s all.\n', "arrange the parts of a screen"),
     ('on the "A" screen\n  in 5 columns\n    say "x".\n  that\'s all.\nthat\'s all.\n', "in two columns (two, three or four)"),
     ('the app uses the half width.\non the "A" screen\n  say "y".\nthat\'s all.\n', "the app uses the full width"),

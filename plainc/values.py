@@ -1513,6 +1513,12 @@ with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 RING_LENGTH = 32673       # the length of the ring's circle (r = 52), in hundredths
 
 
+def badge(text):
+    """A word in a colored pill; its color comes from the app's "a badge saying ... is green" (page start)."""
+    t = html_escape(text)
+    return f'<b class="badge" data-v="{t}">{t}</b>'
+
+
 def is_numeral(text):
     """A number as a table shows it, to put on the right: 12, -3.5, 1,200."""
     return re.fullmatch(r"[+-]?[0-9][0-9,]*(\.[0-9]+)?", text) is not None
@@ -1527,12 +1533,12 @@ def number_of(text):
 def app_piece(kind, parts):
     e = html_escape
     if kind == "page start":
-        name, screen, theme, accent, ink, here, popup, style = parts
+        name, screen, theme, accent, ink, here, popup, style, more = parts
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{e(screen)} · {e(name)}</title>"
                 '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">'
-                f"<style>{APP_CSS}</style><style>:root{{--accent:{e(accent)};--ink:{e(ink)}}}</style>"
+                f"<style>{APP_CSS}</style><style>:root{{--accent:{e(accent)};--ink:{e(ink)}}}{more}</style>"
                 + (f'<link rel="stylesheet" href="{e(style)}">' if style else "")
                 + f'</head><body class="{e(theme)}"><main>'
                 + (f'<div class="popup" role="status">{e(popup)}</div>' if popup else "")
@@ -1552,8 +1558,9 @@ def app_piece(kind, parts):
                 + "".join(f'<th scope="col"><button type="button">{e(h)}</button></th>' for h in parts)
                 + "</tr></thead><tbody>")
     if kind == "table row":
-        return "<tr>" + "".join(f'<td class="num">{e(c)}</td>' if is_numeral(c) else f"<td>{e(c)}</td>"
-                                for c in parts) + "</tr>"
+        return ("<tr>" + "".join(f"<td>{badge(c)}</td>" if k == "b" else f'<td class="num">{e(c)}</td>'
+                                if is_numeral(c) else f"<td>{e(c)}</td>" for k, c in zip(parts[0].ljust(len(parts) - 1, "t"), parts[1:]))
+                + "</tr>")
     if kind == "table end":
         return '</tbody></table></div><p class="none" hidden>Nothing matches the search.</p></div>'
     if kind == "group start":
@@ -1567,10 +1574,14 @@ def app_piece(kind, parts):
     if kind == "text":
         return f"<p>{e(parts[0])}</p>"
     if kind == "card":
-        if not parts:
+        kinds, lines = parts[0], parts[1:]
+        if not lines:
             return '<div class="card"></div>'
-        return ('<div class="card"><strong>' + e(parts[0]) + "</strong>"
-                + "".join(f"<span>{e(x)}</span>" for x in parts[1:]) + "</div>")
+        return ('<div class="card">'
+                + "".join(badge(x) if k == "b" else f"<strong>{e(x)}</strong>" if i == 0 else f"<span>{e(x)}</span>"
+                          for i, (k, x) in enumerate(zip(kinds.ljust(len(lines), "t"), lines))) + "</div>")
+    if kind == "badge":
+        return badge(parts[0])
     if kind == "ring":
         value, total, label = parts
         v, t = number_of(value), number_of(total)

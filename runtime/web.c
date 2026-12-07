@@ -539,32 +539,36 @@ static const char APP_CSS[] =
     "px calc(8px + env(safe-area-inset-bottom))}nav.bar .brand{display:none}nav.bar a{flex:1;max-width:180px;text-a"
     "lign:center;padding:10px 4px;color:var(--muted);text-decoration:none;font-size:var(--text-s);border-radius:var"
     "(--radius-s);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}nav.bar a:hover{color"
-    ":var(--fg)}nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}.table{margin:0 0 var(--spa"
-    "ce-4)}.table .search{margin:0 0 var(--space-3);max-width:320px}.table .scroll{overflow-x:auto;background:var(-"
-    "-card);border:1px solid var(--line);border-radius:var(--radius-l);box-shadow:var(--shadow-1)}.table table{widt"
-    "h:100%;border-collapse:collapse;font-size:15px}.table th,.table td{padding:12px var(--space-4);text-align:left"
-    ";white-space:nowrap}.table th{border-bottom:1px solid var(--line);background:var(--soft);position:sticky;top:0"
-    "}.table th button{all:unset;cursor:pointer;font-size:var(--text-xs);font-weight:600;letter-spacing:.06em;text-"
-    "transform:uppercase;color:var(--muted)}.table th button:focus-visible{outline:2px solid var(--accent);outline-"
-    "offset:4px;border-radius:4px}.table th[aria-sort] button{color:var(--fg)}.table th[aria-sort=ascending] button"
-    "::after{content:\" \\2191\"}.table th[aria-sort=descending] button::after{content:\" \\2193\"}.table td{border-botto"
-    "m:1px solid var(--line)}.table tbody tr:last-child td{border-bottom:0}.table tbody tr:hover td{background:var("
-    "--soft)}.table .num{text-align:right;font-variant-numeric:tabular-nums}.table .none{color:var(--muted);padding"
-    ":var(--space-3) var(--space-4)}.row,.cols{display:grid;gap:var(--space-3);margin:0 0 var(--space-3)}.row{grid-"
-    "template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}.cols{grid-template-columns:minmax(0,1fr)}.row>*"
-    ",.cols>*{margin:0;min-width:0}.row>.stat{flex-direction:column;align-items:flex-start;gap:2px}.row>.stat b{fon"
-    "t-size:26px;line-height:1.2;text-align:left}.row>button{align-self:end}@media (min-width:600px){main{max-width"
-    ":720px;padding:36px 28px 112px}.cols-2,.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media ("
-    "min-width:960px){body.has-nav{padding-left:var(--sidebar)}main{max-width:var(--content);padding:48px 48px 64px"
-    "}body.wide main{max-width:none}h1{font-size:var(--text-2xl);margin-bottom:var(--space-6)}label{max-width:var(-"
-    "-field)}button{width:auto;min-width:180px;padding:13px 28px}.row label,.cols label{max-width:none}.row>button,"
-    ".cols>button{width:100%}.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.cols-4{grid-template-columns:re"
-    "peat(4,minmax(0,1fr))}.row,.cols{gap:var(--space-4)}nav.bar{top:0;right:auto;width:var(--sidebar);flex-directi"
-    "on:column;justify-content:flex-start;gap:2px;padding:var(--space-6) var(--space-3);border-top:0;border-right:1"
-    "px solid var(--line)}nav.bar .brand{display:block;font-size:17px;font-weight:700;letter-spacing:-.01em;color:v"
-    "ar(--fg);padding:0 14px var(--space-5)}nav.bar a{flex:none;max-width:none;text-align:left;padding:10px 14px;fo"
-    "nt-size:15px}nav.bar a.here{background:var(--soft)}}@media (prefers-reduced-motion:reduce){*,*::before,*::afte"
-    "r{transition-duration:1ms !important}}";
+    ":var(--fg)}nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}.badge{--b:var(--muted);dis"
+    "play:inline-flex;align-items:center;gap:6px;padding:2px 10px 2px 8px;border-radius:var(--radius-full);font-siz"
+    "e:13px;font-weight:600;line-height:20px;white-space:nowrap;color:color-mix(in srgb,var(--b) 72%,var(--fg));bac"
+    "kground:color-mix(in srgb,var(--b) 16%,transparent)}.badge::before{content:\"\";width:6px;height:6px;border-radi"
+    "us:50%;background:var(--b)}.card .badge{align-self:center}.table{margin:0 0 var(--space-4)}.table .search{marg"
+    "in:0 0 var(--space-3);max-width:320px}.table .scroll{overflow-x:auto;background:var(--card);border:1px solid v"
+    "ar(--line);border-radius:var(--radius-l);box-shadow:var(--shadow-1)}.table table{width:100%;border-collapse:co"
+    "llapse;font-size:15px}.table th,.table td{padding:12px var(--space-4);text-align:left;white-space:nowrap}.tabl"
+    "e th{border-bottom:1px solid var(--line);background:var(--soft);position:sticky;top:0}.table th button{all:uns"
+    "et;cursor:pointer;font-size:var(--text-xs);font-weight:600;letter-spacing:.06em;text-transform:uppercase;color"
+    ":var(--muted)}.table th button:focus-visible{outline:2px solid var(--accent);outline-offset:4px;border-radius:"
+    "4px}.table th[aria-sort] button{color:var(--fg)}.table th[aria-sort=ascending] button::after{content:\" \\2191\"}"
+    ".table th[aria-sort=descending] button::after{content:\" \\2193\"}.table td{border-bottom:1px solid var(--line)}."
+    "table tbody tr:last-child td{border-bottom:0}.table tbody tr:hover td{background:var(--soft)}.table .num{text-"
+    "align:right;font-variant-numeric:tabular-nums}.table .none{color:var(--muted);padding:var(--space-3) var(--spa"
+    "ce-4)}.row,.cols{display:grid;gap:var(--space-3);margin:0 0 var(--space-3)}.row{grid-template-columns:repeat(a"
+    "uto-fit,minmax(min(100%,150px),1fr))}.cols{grid-template-columns:minmax(0,1fr)}.row>*,.cols>*{margin:0;min-wid"
+    "th:0}.row>.stat{flex-direction:column;align-items:flex-start;gap:2px}.row>.stat b{font-size:26px;line-height:1"
+    ".2;text-align:left}.row>button{align-self:end}@media (min-width:600px){main{max-width:720px;padding:36px 28px "
+    "112px}.cols-2,.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:960px){body.has"
+    "-nav{padding-left:var(--sidebar)}main{max-width:var(--content);padding:48px 48px 64px}body.wide main{max-width"
+    ":none}h1{font-size:var(--text-2xl);margin-bottom:var(--space-6)}label{max-width:var(--field)}button{width:auto"
+    ";min-width:180px;padding:13px 28px}.row label,.cols label{max-width:none}.row>button,.cols>button{width:100%}."
+    "cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.ro"
+    "w,.cols{gap:var(--space-4)}nav.bar{top:0;right:auto;width:var(--sidebar);flex-direction:column;justify-content"
+    ":flex-start;gap:2px;padding:var(--space-6) var(--space-3);border-top:0;border-right:1px solid var(--line)}nav."
+    "bar .brand{display:block;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--fg);padding:0 14px v"
+    "ar(--space-5)}nav.bar a{flex:none;max-width:none;text-align:left;padding:10px 14px;font-size:15px}nav.bar a.he"
+    "re{background:var(--soft)}}@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms"
+    " !important}}";
 
 static const char APP_JS[] =
     "(function () {\ndocument.querySelectorAll(\"[data-table]\").forEach(function (box) {\nvar table = box.querySelecto"
@@ -603,6 +607,15 @@ static double number_of(const char *s) {
     return strtod(num, NULL);
 }
 
+/* a word in a colored pill; its color comes from the app's "a badge saying ... is green" (values.py: badge) */
+static void put_badge(Buf *b, const char *s) {
+    buf_puts(b, "<b class=\"badge\" data-v=\"");
+    put_html(b, s);
+    buf_puts(b, "\">");
+    put_html(b, s);
+    buf_puts(b, "</b>");
+}
+
 /* a number as a table shows it, to put on the right: 12, -3.5, 1,200 (values.py: is_numeral) */
 static int is_numeral(const char *s) {
     if (*s == '+' || *s == '-') s++;
@@ -632,7 +645,9 @@ char *pl_app_piece(const char *kind, List *l) {
         put_html(&b, part(l, 3));
         buf_puts(&b, ";--ink:");
         put_html(&b, part(l, 4));
-        buf_puts(&b, "}</style>");
+        buf_puts(&b, "}");
+        buf_puts(&b, part(l, 8));
+        buf_puts(&b, "</style>");
         if (*part(l, 7)) {
             buf_puts(&b, "<link rel=\"stylesheet\" href=\"");
             put_html(&b, part(l, 7));
@@ -685,10 +700,16 @@ char *pl_app_piece(const char *kind, List *l) {
         }
         buf_puts(&b, "</tr></thead><tbody>");
     } else if (!strcmp(kind, "table row")) {
+        const char *kinds = part(l, 0);
         buf_puts(&b, "<tr>");
-        for (int64_t i = 0; i < l->len; i++) {
-            buf_puts(&b, is_numeral(part(l, i)) ? "<td class=\"num\">" : "<td>");
-            put_html(&b, part(l, i));
+        for (int64_t i = 1; i < l->len; i++) {
+            if ((size_t)(i - 1) < strlen(kinds) && kinds[i - 1] == 'b') {
+                buf_puts(&b, "<td>");
+                put_badge(&b, part(l, i));
+            } else {
+                buf_puts(&b, is_numeral(part(l, i)) ? "<td class=\"num\">" : "<td>");
+                put_html(&b, part(l, i));
+            }
             buf_puts(&b, "</td>");
         }
         buf_puts(&b, "</tr>");
@@ -706,18 +727,20 @@ char *pl_app_piece(const char *kind, List *l) {
         put_html(&b, part(l, 0));
         buf_puts(&b, "</"), buf_puts(&b, tag), buf_puts(&b, ">");
     } else if (!strcmp(kind, "card")) {
+        const char *kinds = part(l, 0);
         buf_puts(&b, "<div class=\"card\">");
-        if (l->len) {
-            buf_puts(&b, "<strong>");
-            put_html(&b, part(l, 0));
-            buf_puts(&b, "</strong>");
-            for (int64_t i = 1; i < l->len; i++) {
-                buf_puts(&b, "<span>");
-                put_html(&b, part(l, i));
-                buf_puts(&b, "</span>");
+        for (int64_t i = 1; i < l->len; i++) {
+            if ((size_t)(i - 1) < strlen(kinds) && kinds[i - 1] == 'b') {
+                put_badge(&b, part(l, i));
+                continue;
             }
+            buf_puts(&b, i == 1 ? "<strong>" : "<span>");
+            put_html(&b, part(l, i));
+            buf_puts(&b, i == 1 ? "</strong>" : "</span>");
         }
         buf_puts(&b, "</div>");
+    } else if (!strcmp(kind, "badge")) {
+        put_badge(&b, part(l, 0));
     } else if (!strcmp(kind, "ring")) {
         double v = number_of(part(l, 0)), t = number_of(part(l, 1));
         int64_t done = t <= 0 ? 0 : (int64_t)(v / t * 1000);

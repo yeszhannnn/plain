@@ -27,11 +27,12 @@ from .errors import EngError
 ACCENTS = {"neon green": ("#39ff14", "#000000"), "green": ("#22c55e", "#000000"), "lime": ("#84cc16", "#000000"),
            "teal": ("#14b8a6", "#000000"), "cyan": ("#06b6d4", "#000000"), "blue": ("#3b82f6", "#ffffff"),
            "indigo": ("#6366f1", "#ffffff"), "purple": ("#a855f7", "#ffffff"), "pink": ("#ec4899", "#ffffff"),
-           "red": ("#ef4444", "#ffffff"), "orange": ("#f97316", "#000000"), "yellow": ("#eab308", "#000000"),
+           "red": ("#ef4444", "#ffffff"), "orange": ("#f97316", "#000000"), "amber": ("#f59e0b", "#000000"),
+           "yellow": ("#eab308", "#000000"),
            "gray": ("#6b7280", "#ffffff"), "black": ("#111111", "#ffffff"), "white": ("#ffffff", "#000000")}
 
 # Words people use for a color, and the accent color nearest to each.
-COLOR_WORDS = {"amber": "orange", "azure": "blue", "charcoal": "black", "cobalt": "blue", "crimson": "red",
+COLOR_WORDS = {"azure": "blue", "charcoal": "black", "cobalt": "blue", "crimson": "red",
                "emerald": "green", "gold": "yellow", "golden": "yellow", "grey": "gray", "jade": "green",
                "lavender": "purple", "magenta": "pink", "mint": "teal", "navy": "indigo", "olive": "lime",
                "rose": "pink", "ruby": "red", "sapphire": "blue", "scarlet": "red", "silver": "gray", "sky": "cyan",
@@ -82,7 +83,7 @@ def ink_for(hex6):
 
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
-            "wide": False, "tables": 0}
+            "wide": False, "tables": 0, "badges": {}}
 
 
 def heading_of(words):
@@ -124,24 +125,19 @@ def app_sentence(p, toks):
                 return "done"
             if len(rest) >= 4 and is_word(rest[0], "with") and is_word(rest[1], "accent") and \
                     is_word(rest[2], "color", "colour"):
-                color = rest[3:]
-                if len(color) == 1 and color[0].kind == "STR":
-                    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color[0].value):
-                        p.err(f'"{color[0].value}" is not a color: write it like "#22c55e", or name one: '
-                              f'{", ".join(ACCENTS)}.')
-                    app["accent"] = color[0].value.lower()
-                    app["ink"] = ink_for(app["accent"])
-                    return "done"
-                words = " ".join(t.value for t in color if t.kind == "WORD")
-                if len(words.split()) == len(color) and words in ACCENTS:
-                    app["accent"], app["ink"] = ACCENTS[words]
-                    return "done"
-                near = nearest_color([t.value for t in color if t.kind == "WORD"])
-                near = f' Did you mean "{near}"?' if near else ""
-                p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}".{near} The colors are: '
-                      f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
+                app["accent"], app["ink"] = color_of(p, rest[3:])
+                return "done"
         p.err('Write it like: the app uses a dark theme with the accent color blue, the app uses the style '
               '"style.css", or: the app uses the full width.')
+    if len(toks) >= 4 and is_word(toks[0], "badge"):         # a badge saying "Healthy" is green, ...
+        from .parser import split_top
+        bad = 'Write it like: a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.'
+        rest = toks[2:] if toks[1].kind == "PRINT" and toks[1].value == "saying" else toks[1:]
+        for part in split_top(rest, ("COMMA", "AND")):
+            if len(part) < 3 or part[0].kind != "STR" or part[1].kind != "IS":
+                p.err(bad)
+            app["badges"][part[0].value] = color_of(p, part[2:])[0]
+        return "done"
     if len(toks) >= 3 and is_word(toks[0], "navigation") and is_word(toks[1], "bar") and is_word(toks[2], "has"):
         names, j = [], 3
         while j < len(toks) and toks[j].kind == "STR":
@@ -198,6 +194,8 @@ def app_sentence(p, toks):
     if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show" and toks[1].kind == "WORD" and \
             toks[1].value in PIECES:
         return app_piece(p, toks[1:])
+    if k[0] == "PRINT" and toks[0].value == "show" and as_badge(toks)[1]:      # show the state of shard as a badge
+        return p.at(Eval(Builtin("app_show", [Text("badge"), text_of(p, toks[1:-2], "the badge")])))
     return None
 
 
@@ -215,8 +213,10 @@ def table_piece(p, rest, show):
     if not cut or cut + 2 >= len(body):
         p.err(bad)
     items = p.one_expr(body[:cut], "what the table shows")
-    heads, cols = [], []
+    heads, cols, kinds = [], [], ""
     for col in split_top(body[cut + 2:], ("COMMA", "AND")):
+        col, badge = as_badge(col)
+        kinds += "b" if badge else "t"
         names = p.kinds.match_field(col, 0)
         if not names:
             near = did_you_mean(col[0].value, [f for f in p.kinds.fields if "_" not in f]) if col else ""
@@ -232,8 +232,38 @@ def table_piece(p, rest, show):
         cols.append((key, written))
     p.app["tables"] += 1
     row = p.define(Tok("WORD", f"__row{p.app['tables']}", "row"))
-    cells = [Concat([Field(row, key, written)]) for key, written in cols]
+    cells = [Text(kinds)] + [Concat([Field(row, key, written)]) for key, written in cols]
     return show("table", row, items, ListLit(heads), ListLit(cells))
+
+
+def color_of(p, color):
+    """A color written as a name (blue, neon green) or like "#22c55e": the color and the ink that reads on it."""
+    if len(color) == 1 and color[0].kind == "STR":
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", color[0].value):
+            p.err(f'"{color[0].value}" is not a color: write it like "#22c55e", or name one: {", ".join(ACCENTS)}.')
+        return color[0].value.lower(), ink_for(color[0].value.lower())
+    words = " ".join(t.value for t in color if t.kind == "WORD")
+    if len(words.split()) == len(color) and words in ACCENTS:
+        return ACCENTS[words]
+    near = nearest_color([t.value for t in color if t.kind == "WORD"])
+    near = f' Did you mean "{near}"?' if near else ""
+    p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}".{near} The colors are: '
+          f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
+
+
+def badge_css(badges):
+    """The color of each badge the app names, as CSS: .badge[data-v="Healthy"]{--b:#22c55e}."""
+    def quoted(text):
+        return "".join(c if c.isascii() and (c.isalnum() or c in " _-") else f"\\{ord(c):x} " for c in text)
+    return "".join(f'.badge[data-v="{quoted(t)}"]{{--b:{c}}}' for t, c in badges.items())
+
+
+def as_badge(toks):
+    """'the state of shard as a badge': the words before it, and whether it was said."""
+    from .parser import is_word
+    if len(toks) >= 3 and is_word(toks[-2], "as") and is_word(toks[-1], "badge"):
+        return toks[:-2], True
+    return toks, False
 
 
 def text_of(p, toks, what):
@@ -264,8 +294,12 @@ def app_piece(p, toks):
     if w == "card":
         if not rest or not is_word(rest[0], "with"):
             p.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.")
-        lines = [text_of(p, part, "a line of the card") for part in split_top(rest[1:], ("COMMA", "AND"))]
-        return show("card", *lines)
+        kinds, lines = "", []
+        for part in split_top(rest[1:], ("COMMA", "AND")):
+            part, badge = as_badge(part)
+            kinds += "b" if badge else "t"
+            lines.append(text_of(p, part, "a line of the card"))
+        return show("card", Text(kinds), *lines)
     if w == "table":
         return table_piece(p, rest, show)
     if w == "progress":
@@ -449,7 +483,7 @@ def lower(root, p):
         look = app["theme"] + (" has-nav" if app["nav"] else "") + (" wide" if app["wide"] else "")
         first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(look),
                                                     Text(app["accent"]), Text(app["ink"]), Text(path), popup(),
-                                                    Text(app["style"])])]), s))
+                                                    Text(app["style"]), Text(badge_css(app["badges"]))])]), s))
         first.append(at(Assign(popup(), Text("")), s))
         end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
         made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + body + [end]), s))

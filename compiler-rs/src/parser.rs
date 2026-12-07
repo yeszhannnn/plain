@@ -4006,8 +4006,8 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
 
 /// The accent colors an app can name, and the color of text on them.
 /// Words people use for a color, and the accent color nearest to each.
-const COLOR_WORDS: [(&str, &str); 24] = [
-    ("amber", "orange"), ("azure", "blue"), ("charcoal", "black"), ("cobalt", "blue"), ("crimson", "red"),
+const COLOR_WORDS: [(&str, &str); 23] = [
+    ("azure", "blue"), ("charcoal", "black"), ("cobalt", "blue"), ("crimson", "red"),
     ("emerald", "green"), ("gold", "yellow"), ("golden", "yellow"), ("grey", "gray"), ("jade", "green"),
     ("lavender", "purple"), ("magenta", "pink"), ("mint", "teal"), ("navy", "indigo"), ("olive", "lime"),
     ("rose", "pink"), ("ruby", "red"), ("sapphire", "blue"), ("scarlet", "red"), ("silver", "gray"), ("sky", "cyan"),
@@ -4035,7 +4035,7 @@ fn nearest_color(words: &[String]) -> Option<String> {
     close_to(&words.join(" "), names.iter())
 }
 
-const ACCENTS: [(&str, &str, &str); 15] = [
+const ACCENTS: [(&str, &str, &str); 16] = [
     ("neon green", "#39ff14", "#000000"),
     ("green", "#22c55e", "#000000"),
     ("lime", "#84cc16", "#000000"),
@@ -4047,6 +4047,7 @@ const ACCENTS: [(&str, &str, &str); 15] = [
     ("pink", "#ec4899", "#ffffff"),
     ("red", "#ef4444", "#ffffff"),
     ("orange", "#f97316", "#000000"),
+    ("amber", "#f59e0b", "#000000"),
     ("yellow", "#eab308", "#000000"),
     ("gray", "#6b7280", "#ffffff"),
     ("black", "#111111", "#ffffff"),
@@ -4066,6 +4067,7 @@ pub struct AppInfo {
     line: u32,
     wide: bool,
     tables: usize,
+    badges: IndexMap<String, String>,
 }
 
 fn new_app() -> AppInfo {
@@ -4079,6 +4081,7 @@ fn new_app() -> AppInfo {
         line: 0,
         wide: false,
         tables: 0,
+        badges: IndexMap::new(),
     }
 }
 
@@ -4251,6 +4254,26 @@ fn heading_of(words: &str) -> String {
     }
 }
 
+/// 'the state of shard as a badge': the words before it, and whether it was said.
+fn as_badge(toks: &[Tok]) -> (&[Tok], bool) {
+    let n = toks.len();
+    if n >= 3 && toks[n - 2].is_word(&["as"]) && toks[n - 1].is_word(&["badge"]) {
+        (&toks[..n - 2], true)
+    } else {
+        (toks, false)
+    }
+}
+
+/// The color of each badge the app names, as CSS: .badge[data-v="Healthy"]{--b:#22c55e}.
+fn badge_css(badges: &IndexMap<String, String>) -> String {
+    let quoted = |t: &str| -> String {
+        t.chars()
+            .map(|c| if c.is_ascii_alphanumeric() || " _-".contains(c) { c.to_string() } else { format!("\\{:x} ", c as u32) })
+            .collect()
+    };
+    badges.iter().map(|(t, c)| format!(".badge[data-v=\"{}\"]{{--b:{}}}", quoted(t), c)).collect()
+}
+
 fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
     match &e.k {
         Ex::Builtin(n, args) if n == name => Some(args),
@@ -4315,43 +4338,27 @@ impl<'a> Parser<'a> {
                     return Ok(Some(Node::Empty));
                 }
                 if rest.len() >= 4 && rest[0].is_word(&["with"]) && rest[1].is_word(&["accent"]) && rest[2].is_word(&["color", "colour"]) {
-                    let color = &rest[3..];
-                    let names: Vec<&str> = ACCENTS.iter().map(|a| a.0).collect();
-                    if color.len() == 1 && color[0].kind == "STR" {
-                        if !is_hex_color(&color[0].value) {
-                            return self.err(format!(
-                                "\"{}\" is not a color: write it like \"#22c55e\", or name one: {}.",
-                                color[0].value,
-                                names.join(", ")
-                            ));
-                        }
-                        let accent = color[0].value.to_lowercase();
-                        let app = self.app.as_mut().unwrap();
-                        app.ink = ink_for(&accent).to_string();
-                        app.accent = accent;
-                        return Ok(Some(Node::Empty));
-                    }
-                    let words: Vec<String> = color.iter().filter(|t| t.kind == "WORD").map(|t| t.value.clone()).collect();
-                    let joined = words.join(" ");
-                    if words.len() == color.len() {
-                        if let Some(a) = ACCENTS.iter().find(|a| a.0 == joined) {
-                            let app = self.app.as_mut().unwrap();
-                            app.accent = a.1.to_string();
-                            app.ink = a.2.to_string();
-                            return Ok(Some(Node::Empty));
-                        }
-                    }
-                    let written: Vec<String> = color.iter().map(|t| t.text.clone()).collect();
-                    let near = nearest_color(&words).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default();
-                    return self.err(format!(
-                        "I don't know the color \"{}\".{} The colors are: {}, or one written like \"#22c55e\".",
-                        written.join(" "),
-                        near,
-                        names.join(", ")
-                    ));
+                    let (accent, ink) = self.color_of(&rest[3..])?;
+                    let app = self.app.as_mut().unwrap();
+                    app.accent = accent;
+                    app.ink = ink;
+                    return Ok(Some(Node::Empty));
                 }
             }
             return self.err("Write it like: the app uses a dark theme with the accent color blue, the app uses the style \"style.css\", or: the app uses the full width.");
+        }
+        if n >= 4 && w(0, &["badge"]) {
+            // a badge saying "Healthy" is green, ...
+            let bad = "Write it like: a badge saying \"Healthy\" is green, \"Rebalancing\" is amber and \"Degraded\" is red.";
+            let rest = if toks[1].kind == "PRINT" && toks[1].value == "saying" { &toks[2..] } else { &toks[1..] };
+            for part in split_top(rest, &["COMMA", "AND"]) {
+                if part.len() < 3 || part[0].kind != "STR" || part[1].kind != "IS" {
+                    return self.err(bad);
+                }
+                let (color, _) = self.color_of(&part[2..])?;
+                self.app.as_mut().unwrap().badges.insert(part[0].value.clone(), color);
+            }
+            return Ok(Some(Node::Empty));
         }
         if n >= 3 && w(0, &["navigation"]) && w(1, &["bar"]) && w(2, &["has"]) {
             let (mut names, mut j) = (Vec::new(), 3);
@@ -4420,6 +4427,11 @@ impl<'a> Parser<'a> {
         if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" && toks[1].kind == "WORD" && PIECES.contains(&toks[1].value.as_str()) {
             return Ok(Some(Node::Stmt(self.app_piece(&toks[1..])?)));
         }
+        if k[0] == "PRINT" && toks[0].value == "show" && as_badge(toks).1 {
+            // show the state of shard as a badge
+            let t = self.text_of(&toks[1..n - 2], "the badge")?;
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_show", vec![text("badge"), t]))))));
+        }
         Ok(None)
     }
 
@@ -4449,6 +4461,34 @@ impl<'a> Parser<'a> {
     }
 
     /// show a heading ..., show a card with ..., show a text box "Name" as their name, ...
+    /// A color written as a name (blue, neon green) or like "#22c55e": the color and the ink that reads on it.
+    fn color_of(&self, color: &[Tok]) -> Res<(String, String)> {
+        let names: Vec<&str> = ACCENTS.iter().map(|a| a.0).collect();
+        if color.len() == 1 && color[0].kind == "STR" {
+            if !is_hex_color(&color[0].value) {
+                return self.err(format!("\"{}\" is not a color: write it like \"#22c55e\", or name one: {}.", color[0].value, names.join(", ")));
+            }
+            let c = color[0].value.to_lowercase();
+            let ink = ink_for(&c).to_string();
+            return Ok((c, ink));
+        }
+        let words: Vec<String> = color.iter().filter(|t| t.kind == "WORD").map(|t| t.value.clone()).collect();
+        let joined = words.join(" ");
+        if words.len() == color.len() {
+            if let Some(a) = ACCENTS.iter().find(|a| a.0 == joined) {
+                return Ok((a.1.to_string(), a.2.to_string()));
+            }
+        }
+        let written: Vec<String> = color.iter().map(|t| t.text.clone()).collect();
+        let near = nearest_color(&words).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default();
+        self.err(format!(
+            "I don't know the color \"{}\".{} The colors are: {}, or one written like \"#22c55e\".",
+            written.join(" "),
+            near,
+            names.join(", ")
+        ))
+    }
+
     /// show a table of their shards with the columns name, zone and iops as "IOPS".
     fn table_piece(&mut self, rest: &[Tok]) -> Res<S> {
         let bad = "Write it like: show a table of their shards with the columns name, zone and iops as \"IOPS\".";
@@ -4464,7 +4504,10 @@ impl<'a> Parser<'a> {
         let items = self.one_expr(&body[..cut], "what the table shows")?;
         let mut heads = Vec::new();
         let mut cols = Vec::new();
+        let mut kinds = String::new();
         for col in split_top(&body[cut + 2..], &["COMMA", "AND"]) {
+            let (col, badge) = as_badge(col);
+            kinds.push(if badge { 'b' } else { 't' });
             let names = self.kinds.match_field(col, 0);
             let Some((key, j)) = names.first().cloned() else {
                 let pool: Vec<String> = self.kinds.fields.keys().filter(|f| !f.contains('_')).cloned().collect();
@@ -4492,7 +4535,8 @@ impl<'a> Parser<'a> {
             app.tables
         };
         let row = self.define(&Tok::word(&format!("__row{}", n), "row"));
-        let cells: Vec<E> = cols.iter().map(|(key, written)| ex(Ex::Concat(vec![field(row.clone(), key, written)]))).collect();
+        let mut cells: Vec<E> = vec![text(&kinds)];
+        cells.extend(cols.iter().map(|(key, written)| ex(Ex::Concat(vec![field(row.clone(), key, written)]))));
         Ok(self.at(St::Eval(builtin(
             "app_show",
             vec![text("table"), row, items, ex(Ex::ListLit(heads)), ex(Ex::ListLit(cells))],
@@ -4516,10 +4560,14 @@ impl<'a> Parser<'a> {
                 if rest.is_empty() || !rest[0].is_word(&["with"]) {
                     return self.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.");
                 }
+                let mut kinds = String::new();
                 let mut lines = Vec::new();
                 for part in split_top(&rest[1..], &["COMMA", "AND"]) {
+                    let (part, badge) = as_badge(part);
+                    kinds.push(if badge { 'b' } else { 't' });
                     lines.push(self.text_of(part, "a line of the card")?);
                 }
+                lines.insert(0, text(&kinds));
                 Ok(show(self, "card", lines))
             }
             "progress" => {
@@ -4823,10 +4871,10 @@ impl<'a> Parser<'a> {
         };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
-        let (app_name, theme, accent, ink, style) = {
+        let (app_name, theme, accent, ink, style, more) = {
             let a = self.app.as_ref().unwrap();
             let look = format!("{}{}{}", a.theme, if a.nav.is_empty() { "" } else { " has-nav" }, if a.wide { " wide" } else { "" });
-            (a.name.clone(), look, a.accent.clone(), a.ink.clone(), a.style.clone())
+            (a.name.clone(), look, a.accent.clone(), a.ink.clone(), a.style.clone(), badge_css(&a.badges))
         };
         let mut nav_parts: Vec<E> = nav.iter().map(|x| text(x)).collect();
         nav_parts.extend(nav.iter().map(|x| text(&names[x])));
@@ -4849,7 +4897,7 @@ impl<'a> Parser<'a> {
                 St::Reply {
                     parts: vec![piece(
                         "page start",
-                        vec![text(&display), text(&name), text(&theme), text(&accent), text(&ink), text(&path), popup, text(&style)],
+                        vec![text(&display), text(&name), text(&theme), text(&accent), text(&ink), text(&path), popup, text(&style), text(&more)],
                     )],
                     buttons: vec![],
                 },

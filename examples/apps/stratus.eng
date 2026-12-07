@@ -4,6 +4,7 @@ Note: open http://localhost:8080. On a computer the screens are in a sidebar; on
 the app is called "Stratus".
 the app uses a dark theme with the accent color indigo.
 the navigation bar has "Overview", "Shards" and "New shard".
+a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.
 
 a shard has a name, a zone, a state and iops (number).
 
@@ -33,10 +34,10 @@ that's all.
 
 on the "Shards" screen
   show a heading "Shards".
-  show a table of their shards with the columns name, zone, state and iops as "IOPS".
+  show a table of their shards with the columns name, zone, state as a badge and iops as "IOPS".
   show a title "By zone".
   in three columns
-    for every shard in their shards, show a card with the zone of shard, the name of shard and the state of shard.
+    for every shard in their shards, show a card with the zone of shard, the state of shard as a badge and the name of shard.
   that's all.
 that's all.
 
