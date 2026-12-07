@@ -80,7 +80,8 @@ def ink_for(hex6):
 
 
 def new_app():
-    return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0}
+    return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
+            "wide": False}
 
 
 def is_app_marker(e, name):
@@ -102,6 +103,9 @@ def app_sentence(p, toks):
         return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
     if len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "uses"):
         rest = toks[2:]
+        if len(rest) == 2 and is_word(rest[0], "full") and is_word(rest[1], "width"):   # on a computer
+            app["wide"] = True
+            return "done"
         if len(rest) == 2 and is_word(rest[0], "style") and rest[1].kind == "STR":    # the app uses the style "x.css"
             style = rest[1].value
             app["style"] = style if re.match(r"(/|https?://)", style) else "/" + style    # a file in the served folder
@@ -129,8 +133,8 @@ def app_sentence(p, toks):
                 near = f' Did you mean "{near}"?' if near else ""
                 p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}".{near} The colors are: '
                       f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
-        p.err('Write it like: the app uses a dark theme with the accent color blue, or: the app uses the style '
-              '"style.css".')
+        p.err('Write it like: the app uses a dark theme with the accent color blue, the app uses the style '
+              '"style.css", or: the app uses the full width.')
     if len(toks) >= 3 and is_word(toks[0], "navigation") and is_word(toks[1], "bar") and is_word(toks[2], "has"):
         names, j = [], 3
         while j < len(toks) and toks[j].kind == "STR":
@@ -165,6 +169,20 @@ def app_sentence(p, toks):
         if k[4] != "COMMA":
             p.err('Write it like: when someone taps "Save", go to the "Dashboard" screen.')
         return p.at(Handler(cond, [p.sentence(strip_commas(toks[5:]))]))
+    layout = None
+    if len(toks) >= 3 and is_word(toks[0], "side") and k[1] == "BY" and is_word(toks[2], "side"):
+        layout, cut = "row", 3                                      # side by side
+    elif len(toks) >= 3 and is_word(toks[0], "in") and is_word(toks[2], "columns", "column"):
+        if k[1] != "NUM" or str(toks[1].value) not in ("2", "3", "4"):
+            p.err("Write it like: in two columns (two, three or four).")
+        layout, cut = f"cols cols-{toks[1].value}", 3               # in two columns
+    if layout is not None:
+        cond = Builtin("app_layout", [Text(layout)])
+        if len(toks) == cut:
+            return p.at(Handler(cond))
+        if k[cut] != "COMMA":
+            p.err("Write it like: side by side, show ... , or with the parts on the next lines and then that's all.")
+        return p.at(Handler(cond, [p.sentence(strip_commas(toks[cut + 1:]))]))
     if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
         return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
@@ -347,6 +365,13 @@ def lower(root, p):
                     fail(f'Going to a screen works after a tap: put go to the "{name}" screen in when someone taps "...".', s)
                 out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
                 continue
+            if isinstance(s, Handler) and is_app_marker(s.cond, "app_layout"):
+                if where != "screen":
+                    fail('Side by side and columns arrange the parts of a screen: put them in on the "..." screen.', s)
+                out.append(at(Reply([piece("group start", [s.cond.args[0]])]), s))
+                out += convert(s.body, where, screen)
+                out.append(at(Reply([piece("group end", [])]), s))
+                continue
             if isinstance(s, Print) and where == "screen":
                 out.append(at(Reply([piece("text", [Concat(s.parts)])]), s))
                 continue
@@ -371,11 +396,12 @@ def lower(root, p):
         if starts:
             first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
                             starts[0]))
-        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(app["theme"]),
+        look = app["theme"] + (" has-nav" if app["nav"] else "") + (" wide" if app["wide"] else "")
+        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(look),
                                                     Text(app["accent"]), Text(app["ink"]), Text(path), popup(),
                                                     Text(app["style"])])]), s))
         first.append(at(Assign(popup(), Text("")), s))
-        end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav)]), s)
+        end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
         made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + body + [end]), s))
     for s in taps:
         label = s.cond.args[0].value

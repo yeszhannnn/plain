@@ -321,6 +321,7 @@ repeat 3 times: say hi
 do the following 3 times. … that's all.
 
 for every guest in the guests, say "Welcome," and then the guest.
+for every n in scores where n is at least 50, say n.   only the items that are (as in 5.5)
 for every letter in "кот", say letter.
 for every drink in the price, say drink.          the keys of a table, in the order they were added
 for every n from 1 to 10, say n squared.
@@ -854,7 +855,7 @@ serve the files in the folder "public".
 
 ### 9.7.4 Apps
 
-An app is described the way a product is: what it is called, how it looks, its screens, what is on them and what a tap does. A program with at least one screen is an app; `examples/apps/fitness.eng` and `examples/apps/tip.eng` are whole apps.
+An app is described the way a product is: what it is called, how it looks, its screens, what is on them and what a tap does. A program with at least one screen is an app; `examples/apps/fitness.eng`, `examples/apps/tip.eng` and `examples/apps/stratus.eng` (a console for computers) are whole apps.
 
 ```text
 the app is called "Fit".
@@ -890,7 +891,8 @@ The app as a whole (at the top level, anywhere in the program):
 | `the app uses a dark theme.`, `… a light theme.` | the colors of the background, text and cards; light if not said |
 | `… with the accent color neon green.` | the color of buttons, rings, the chosen screen and popups: `neon green`, `green`, `lime`, `teal`, `cyan`, `blue` (the default), `indigo`, `purple`, `pink`, `red`, `orange`, `yellow`, `gray`, `black`, `white`, or written like `"#22c55e"`; text on it is black or white, whichever reads better |
 | `the app uses the style "look.css".` | a stylesheet of your own, linked after the built-in style so it wins; a name without `/` or `http` is a file in the served folder (9.7.3) |
-| `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | a bar at the bottom of every screen with these screens; the screen shown is marked |
+| `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | the screens to go between: a bar at the bottom on a phone or tablet, a sidebar on the left (with the app's name) on a computer; the screen shown is marked |
+| `the app uses the full width.` | on a computer the screens fill the width beside the sidebar, for wide tables and dashboards (else up to 1040 pixels) |
 
 Screens and taps:
 
@@ -919,9 +921,20 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a button "Save"` | a button; one with the same words on several screens is one button |
 | `show a popup T` | see above; only in a tap |
 
-What the compiler checks: a part of a screen outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+Arranging parts. On a phone a screen is one column; on a computer (960 pixels and wider) it is wider and its boxes and
+buttons keep a size made for reading. A group arranges the parts written in it, and groups can be inside each other:
 
-How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in style (no script), and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
+| Group | Arranged as |
+|---|---|
+| `side by side … that's all.` | in a row, as many as fit (at least 150 pixels each), on the next line if they don't; stats become tiles with the value large under the name |
+| `in two columns … that's all.` (`three`, `four`) | in a grid: one column on a phone, two on a tablet, the number written on a computer |
+
+A group on one line takes a comma: `side by side, for every s in their shards, show a card with the name of s.`
+
+What the compiler checks: a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+
+How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (no script): tokens for colors, type, spacing, corners,
+shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
 ### 9.8 Databases
 

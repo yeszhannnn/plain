@@ -417,12 +417,16 @@ that's all.
 - `when someone taps "Save"`: the boxes of that screen are already in their names. `show a popup "…"` shows a
   message once; `go to the "X" screen` picks the next screen (without it the same screen shows again).
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
+- Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
+  page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
+  and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.
+- `for every shard in their shards where the state of shard is "Healthy", show a card with …` shows only some.
 - Parts are shown only in a screen (not in your own commands); a popup and `go to` only in a tap. Every button needs
   a tap rule and every tap rule a button: the compiler checks.
 - Pictures, CSS and fonts: `serve the files in the folder "public".` Keep things between runs:
   `remember everything in "app.json".`
 - Run it with `plain run app.eng` and open `http://localhost:8080`. `plain explain` shows the pages and forms each
-  screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`.
+  screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`, `examples/apps/stratus.eng`.
 
 ## Sites and databases
 

@@ -1,0 +1,56 @@
+Note: Stratus, a console for storage shards. This page is the whole app: run it with "plain run stratus.eng" and
+Note: open http://localhost:8080. On a computer the screens are in a sidebar; on a phone, in a bar at the bottom.
+
+the app is called "Stratus".
+the app uses a dark theme with the accent color indigo.
+the navigation bar has "Overview", "Shards" and "New shard".
+
+a shard has a name, a zone, a state and iops (number).
+
+when someone opens the app
+  add a new shard with name "SHD-EU-01", zone "eu-west", state "Healthy" and iops 1240 to their shards.
+  add a new shard with name "SHD-US-02", zone "us-east", state "Healthy" and iops 860 to their shards.
+  add a new shard with name "SHD-AP-03", zone "ap-south", state "Rebalancing" and iops 430 to their shards.
+that's all.
+
+on the "Overview" screen
+  show a heading "Overview".
+  side by side
+    show a stat "Shards" with the number of items in their shards.
+    show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards).
+    show a stat "Rebalancing" with the number of items in (every s in their shards where the state of s is "Rebalancing").
+  that's all.
+  show a title "Busiest shards".
+  in two columns
+    for every shard in their shards where the iops of shard is at least 800
+      show a card with the name of shard, the zone of shard and the iops of shard and then " IOPS".
+    that's all.
+  that's all.
+that's all.
+
+on the "Shards" screen
+  show a heading "Shards".
+  in three columns
+    for every shard in their shards, show a card with the name of shard, the state of shard and the zone of shard.
+  that's all.
+that's all.
+
+on the "New shard" screen
+  show a heading "New shard".
+  in two columns
+    show a text box "Name" as their name.
+    show a choice "Zone" of "eu-west", "us-east" and "ap-south" as their zone.
+  that's all.
+  show a number box "IOPS" as their iops.
+  show a button "Create shard".
+that's all.
+
+when someone taps "Create shard"
+  if their name is "", show a popup "Name the shard.".
+  otherwise
+    add a new shard with name their name, zone their zone, state "Healthy" and iops their iops to their shards.
+    set their name to "".
+    show a popup "Shard created".
+    go to the "Shards" screen.
+  that's all.
+that's all.

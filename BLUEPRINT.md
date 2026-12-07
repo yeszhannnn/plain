@@ -429,14 +429,14 @@ description ("ChronosVault", a dashboard over storage shards and a ledger) and s
 
 Sentences and messages (M15):
 
-1. Synonyms people write: `the count of x`, `how many x`, a comma before the last `and` in a list.
-2. A message for text joined inside `with … and then …` that says where the brackets go.
-3. "Did you mean" for words the compiler doesn't know: a color like `electric sapphire` gets the nearest ones.
+1. Synonyms people write: `the count of x`, `how many x`, a comma before the last `and` in a list. (done)
+2. A message for text joined inside `with … and then …` that says where the brackets go. (done)
+3. "Did you mean" for words the compiler doesn't know: a color like `electric sapphire` gets the nearest ones. (done)
 
 Design (M15, M17):
 
 4. A layout for computers: a sidebar instead of the bar at the bottom, the full width, a grid;
-   `show these stats side by side`, `in two columns`.
+   `side by side … that's all.`, `in two columns … that's all.` (done)
 5. Tables: `show a table of their shards with columns shardId, zone, state and iops`, sorting by a column and
    searching.
 6. Badges with colors: `show the state of shard as a badge: "Quorum-Locked" is green, "Rebalancing" is amber`.

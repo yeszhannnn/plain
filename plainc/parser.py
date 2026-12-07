@@ -1645,6 +1645,9 @@ class Parser:
         self.memo = {}
         if not toks:
             return None
+        if self.app is not None:     # in an app, "their name" is what a visitor typed, not a bot user's name
+            toks = [Tok("WORD", USER + "name", t.text, pos=t.pos) if t.kind == "NAME" and t.value == "their name"
+                    else t for t in toks]
         k = toks[0].kind
         if k == "END" and len(toks) == 1:
             return End()
@@ -1754,7 +1757,10 @@ class Parser:
         if len(head) < 4 or head[1].kind != "WORD":
             self.err('Write it like: for every guest in the guests, or: for every n from 1 to 10.')
         if is_word(head[2], "in"):
-            items = self.choose(self.expr_full(head[3:]) + self.whole_values(head[3:]), "what to go through", head[3:])
+            src = head[3:]
+            if top_positions(src, ("WHERE",)):      # for every s in shards where ...: the ones that are
+                src = [Tok("WORD", "every", "every")] + list(head[1:])
+            items = self.choose(self.expr_full(src) + self.whole_values(src), "what to go through", src)
             node = ForEach(None, items)
         elif head[2].kind == "FROM":
             to = top_positions(head, ("TO",))
@@ -2126,8 +2132,9 @@ GROUP_STARTS = ("if", "while", "for", "repeat", "try", "when", "until")
 
 def opens_group(text):
     """Whether a sentence would open a group (no comma or colon outside quotes), judged by its words only."""
-    words = text.split()
-    if not words or words[0].lower() not in GROUP_STARTS:
+    words = [w.lower() for w in text.split()]
+    layout = words[:2] == ["side", "by"] or (len(words) >= 3 and words[0] == "in" and words[2].startswith("column"))
+    if not words or (words[0] not in GROUP_STARTS and not layout):
         return False
     outside = re.sub(r'"(?:[^"\\]|\\.)*"', "", text)
     return "," not in outside and ":" not in outside

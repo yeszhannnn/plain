@@ -2741,6 +2741,23 @@ impl<'a> Parser<'a> {
         if toks.is_empty() {
             return Ok(Node::Empty);
         }
+        let visitor: Vec<Tok>;
+        let toks = if self.app.is_some() && toks.iter().any(|t| t.kind == "NAME" && t.value == "their name") {
+            // in an app, "their name" is what a visitor typed, not a bot user's name
+            visitor = toks
+                .iter()
+                .map(|t| {
+                    if t.kind == "NAME" && t.value == "their name" {
+                        Tok { kind: "WORD".into(), value: format!("{}name", USER), ..t.clone() }
+                    } else {
+                        t.clone()
+                    }
+                })
+                .collect();
+            &visitor[..]
+        } else {
+            toks
+        };
         let k = toks[0].kind.as_str();
         let n = toks.len();
         if k == "END" && n == 1 {
@@ -2930,9 +2947,19 @@ impl<'a> Parser<'a> {
             Range(E, E, bool),
         }
         let kind = if head[2].is_word(&["in"]) {
-            let mut c = self.expr_full(&head[3..])?;
-            c.extend(self.whole_values(&head[3..])?);
-            K::Each(self.choose_e(c, "what to go through", &head[3..])?)
+            let mut src = &head[3..];
+            let filtered: Rc<Vec<Tok>>;
+            if !top_positions(src, &["WHERE"]).is_empty() {
+                // for every s in shards where ...: the ones that are
+                let mut v = vec![Tok::word("every", "every")];
+                v.extend(head[1..].iter().cloned());
+                filtered = Rc::new(v);
+                self.keep.push(filtered.clone()); // memo keys point into it
+                src = &filtered[..];
+            }
+            let mut c = self.expr_full(src)?;
+            c.extend(self.whole_values(src)?);
+            K::Each(self.choose_e(c, "what to go through", src)?)
         } else if head[2].kind == "FROM" {
             let to = top_positions(head, &["TO"]);
             if to.is_empty() {
@@ -3637,8 +3664,11 @@ const GROUP_STARTS: [&str; 7] = ["if", "while", "for", "repeat", "try", "when", 
 
 /// Whether a sentence would open a group (no comma or colon outside quotes), judged by its words only.
 fn opens_group(text: &str) -> bool {
-    let first = text.split_whitespace().next().map(|w| w.to_lowercase()).unwrap_or_default();
-    if !GROUP_STARTS.contains(&first.as_str()) {
+    let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
+    let first = words.first().cloned().unwrap_or_default();
+    let layout = (words.len() >= 2 && words[0] == "side" && words[1] == "by")
+        || (words.len() >= 3 && words[0] == "in" && words[2].starts_with("column"));
+    if !GROUP_STARTS.contains(&first.as_str()) && !layout {
         return false;
     }
     let (mut outside, mut quoted, mut escaped) = (String::new(), false, false);
@@ -4034,6 +4064,7 @@ pub struct AppInfo {
     style: String,
     nav: Vec<String>,
     line: u32,
+    wide: bool,
 }
 
 fn new_app() -> AppInfo {
@@ -4045,6 +4076,7 @@ fn new_app() -> AppInfo {
         style: String::new(),
         nav: vec![],
         line: 0,
+        wide: false,
     }
 }
 
@@ -4243,6 +4275,11 @@ impl<'a> Parser<'a> {
         }
         if n >= 3 && w(0, &["app"]) && w(1, &["uses"]) {
             let rest = &toks[2..];
+            if rest.len() == 2 && rest[0].is_word(&["full"]) && rest[1].is_word(&["width"]) {
+                // on a computer
+                self.app.as_mut().unwrap().wide = true;
+                return Ok(Some(Node::Empty));
+            }
             if rest.len() == 2 && rest[0].is_word(&["style"]) && rest[1].kind == "STR" {
                 let mut style = rest[1].value.clone();
                 if !(style.starts_with('/') || style.starts_with("http://") || style.starts_with("https://")) {
@@ -4294,7 +4331,7 @@ impl<'a> Parser<'a> {
                     ));
                 }
             }
-            return self.err("Write it like: the app uses a dark theme with the accent color blue, or: the app uses the style \"style.css\".");
+            return self.err("Write it like: the app uses a dark theme with the accent color blue, the app uses the style \"style.css\", or: the app uses the full width.");
         }
         if n >= 3 && w(0, &["navigation"]) && w(1, &["bar"]) && w(2, &["has"]) {
             let (mut names, mut j) = (Vec::new(), 3);
@@ -4338,6 +4375,20 @@ impl<'a> Parser<'a> {
             }
             let cond = builtin("app_tap", vec![text(&toks[3].value)]);
             return header(self, cond, 4, "Write it like: when someone taps \"Save\", go to the \"Dashboard\" screen.");
+        }
+        let mut layout = None;
+        if n >= 3 && w(0, &["side"]) && k[1] == "BY" && w(2, &["side"]) {
+            layout = Some("row".to_string()); // side by side
+        } else if n >= 3 && w(0, &["in"]) && w(2, &["columns", "column"]) {
+            let cols = toks[1].value.clone();
+            if k[1] != "NUM" || !["2", "3", "4"].contains(&cols.as_str()) {
+                return self.err("Write it like: in two columns (two, three or four).");
+            }
+            layout = Some(format!("cols cols-{}", cols)); // in two columns
+        }
+        if let Some(layout) = layout {
+            let cond = builtin("app_layout", vec![text(&layout)]);
+            return header(self, cond, 3, "Write it like: side by side, show ... , or with the parts on the next lines and then that's all.");
         }
         if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
@@ -4621,6 +4672,18 @@ impl<'a> Parser<'a> {
                         continue;
                     }
                 }
+                if let St::Handler { cond, body } = &s.k {
+                    if let Some(args) = app_marker(cond, "app_layout") {
+                        if place != "screen" {
+                            return Err(fail("Side by side and columns arrange the parts of a screen: put them in on the \"...\" screen.".into(), &s));
+                        }
+                        out.push(at(St::Reply { parts: vec![piece("group start", vec![args[0].clone()])], buttons: vec![] }, &s));
+                        let b = body.borrow().clone();
+                        out.extend(convert(p, ctx, b, place, screen, buttons, inputs)?);
+                        out.push(at(St::Reply { parts: vec![piece("group end", vec![])], buttons: vec![] }, &s));
+                        continue;
+                    }
+                }
                 if let St::Print(parts) = &s.k {
                     if place == "screen" {
                         out.push(at(St::Reply { parts: vec![piece("text", vec![ex(Ex::Concat(parts.clone()))])], buttons: vec![] }, &s));
@@ -4677,7 +4740,8 @@ impl<'a> Parser<'a> {
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style) = {
             let a = self.app.as_ref().unwrap();
-            (a.name.clone(), a.theme.clone(), a.accent.clone(), a.ink.clone(), a.style.clone())
+            let look = format!("{}{}{}", a.theme, if a.nav.is_empty() { "" } else { " has-nav" }, if a.wide { " wide" } else { "" });
+            (a.name.clone(), look, a.accent.clone(), a.ink.clone(), a.style.clone())
         };
         let mut nav_parts: Vec<E> = nav.iter().map(|x| text(x)).collect();
         nav_parts.extend(nav.iter().map(|x| text(&names[x])));
@@ -4710,6 +4774,7 @@ impl<'a> Parser<'a> {
             first.push(at(St::Assign { target: popup2, expr: text("") }, s));
             let mut end_parts = vec![text(&path), text(&nav.len().to_string())];
             end_parts.extend(nav_parts.iter().cloned());
+            end_parts.push(text(&app_name));
             let end = at(St::Reply { parts: vec![piece("page end", end_parts)], buttons: vec![] }, s);
             let mut all = first;
             all.extend(b);

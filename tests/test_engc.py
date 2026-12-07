@@ -573,7 +573,9 @@ class Apps(unittest.TestCase):
         self.assertIn("<h1>Welcome back, Alex</h1>", dashboard)
         self.assertIn("kcal burned today", dashboard)
         self.assertIn("Morning Run", dashboard)
-        self.assertIn('<a href="/dashboard" class="here">Dashboard</a>', dashboard)
+        self.assertIn('<a href="/dashboard" class="here" aria-current="page">Dashboard</a>', dashboard)
+        self.assertIn('<body class="dark has-nav">', dashboard)
+        self.assertIn('<b class="brand">Fit</b>', dashboard)
         self.assertIn('name="f-category"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/add-workout"))
         self.assertIn("Please name the workout.", got[4][2])
@@ -616,6 +618,35 @@ class Apps(unittest.TestCase):
             exe2 = os.path.join(BUILD, "tip-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
             self.assertEqual(browse([exe2], steps, self.FOLDER), got)
+
+    def test_layout(self):
+        """side by side and in N columns become grids; the same page from every compiler."""
+        program = os.path.join(self.FOLDER, "stratus.eng")
+        steps = [("GET", "/overview", {}), ("GET", "/shards", {}), ("GET", "/new-shard", {}),
+                 ("POST", "/tap/create-shard", {"_back": "/new-shard", "f-name": "SHD-X", "f-zone": "us-east",
+                                                "f-iops": "900"}), ("GET", "/shards", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
+        overview = got[0][2]
+        self.assertIn('<div class="row">\n<div class="stat"><span>Shards</span><b>3</b></div>', overview)
+        self.assertIn('<div class="cols cols-2">\n<div class="card"><strong>SHD-EU-01</strong>', overview)
+        self.assertNotIn("SHD-AP-03", overview)       # for every shard in their shards where ...
+        self.assertIn('<div class="cols cols-3">', got[1][2])
+        self.assertIn('<div class="cols cols-2">\n<label>Name<input name="f-name"', got[2][2])
+        self.assertEqual(got[3][:2], (303, "/shards"))
+        self.assertIn("SHD-X", got[4][2])
+        exe = os.path.join(BUILD, "stratus")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, self.FOLDER), got)
+        if os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "stratus-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(browse([exe2], steps, self.FOLDER), got)
+
+    def test_one_stylesheet(self):
+        """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_css.py."""
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_css.py"), "--check"],
+                           capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
     def test_tools_read_it(self):
         program = os.path.join(self.FOLDER, "fitness.eng")
@@ -1810,6 +1841,9 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 APP_ERRORS = [
+    ('side by side, say "x".\non the "A" screen\n  say "y".\nthat\'s all.\n', "arrange the parts of a screen"),
+    ('on the "A" screen\n  in 5 columns\n    say "x".\n  that\'s all.\nthat\'s all.\n', "in two columns (two, three or four)"),
+    ('the app uses the half width.\non the "A" screen\n  say "y".\nthat\'s all.\n', "the app uses the full width"),
     ('on the "Home" screen\n  show a slider "x".\nthat\'s all.\n', "I don't know how to show a slider."),
     ('on the "Home" screen\n  show a button "Go".\nthat\'s all.\n', 'The button "Go" does nothing'),
     ('on the "Home" screen\n  show a heading "Hi".\nthat\'s all.\nwhen someone taps "Go", go to the "Home" screen.\n',
