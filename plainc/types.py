@@ -22,6 +22,18 @@ from .parser import english_choices
 from .values import JSON_WANTS, TIME_UNITS, _parse_moment, pattern_problem
 
 
+
+def joined_in_fields(e):
+    """'add a new shard with … merkleRoot "0x" and then n to shards' joins the new shard with text; the writer
+    likely meant the text for the last field."""
+    if isinstance(e, Concat) and isinstance(e.parts[0], New) and e.parts[0].inits:
+        kind = e.parts[0].kind
+        key, value = e.parts[0].inits[-1]
+        field = kind.field_display.get(key, key)
+        return (f' "and then" joins everything before it, the new {kind.display} too. To join text for the {field}, '
+                f'put brackets around it: {field} ({english(value)} and then ...).')
+    return ""
+
 class TVar:
     def __init__(self):
         self.ref = None
@@ -1331,7 +1343,7 @@ class Checker:
                 el = self.new()
                 self.eq(tt, ListT(el), lambda: msg(vt, tt))
                 self.flow(vt, el, lambda a, b: f'"{english(s.target)}" is a list of {words(b, True)}, so '
-                                               f'{words(a)} can\'t go into it.')
+                                               f'{words(a)} can\'t go into it.{joined_in_fields(s.expr)}')
             else:
                 self.eq(vt, TEXT, lambda: msg(vt, tt))
 

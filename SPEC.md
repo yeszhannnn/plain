@@ -363,7 +363,7 @@ say "yay" twice, but only if the user is happy.
 ### 5.5 Lists
 
 ```text
-the guests are "Ana", "Bob" and "Dana".        a list from the values listed
+the guests are "Ana", "Bob" and "Dana".        a list from the values listed ("Ana", "Bob", and "Dana" too)
 set scores to a list of 5.                      a list of one item
 set crossed to an empty list.
 add "Eve" to the guests.
@@ -375,7 +375,7 @@ say item 1 of the guests.                       items are counted from 1
 say the first item of the guests.
 say the last item of the guests.
 say items 2 to 3 of the guests.                 going past the ends is cut off
-say the number of items in the guests.
+say the number of items in the guests.         also: how many items are in the guests
 if the guests contain "Ana", say "here".
 say the sum of scores.                          also average, largest, smallest
 ```

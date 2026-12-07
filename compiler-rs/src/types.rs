@@ -230,6 +230,26 @@ pub struct Checker {
     pub money: HashMap<usize, String>, // arithmetic with money: expression id -> money | exact | ratio
 }
 
+/// 'add a new shard with … merkleRoot "0x" and then n to shards' joins the new shard with text; the writer likely
+/// meant the text for the last field.
+fn joined_in_fields(e: &E) -> String {
+    if let Ex::Concat(parts) = &e.k {
+        if let Some(Ex::New(kind, inits)) = parts.first().map(|p| &p.k) {
+            if let Some((key, value)) = inits.last() {
+                let field = kind.field_display.get(key).cloned().unwrap_or_else(|| key.clone());
+                return format!(
+                    " \"and then\" joins everything before it, the new {} too. To join text for the {}, put brackets around it: {} ({} and then ...).",
+                    kind.display,
+                    field,
+                    field,
+                    en(value)
+                );
+            }
+        }
+    }
+    String::new()
+}
+
 impl Checker {
     fn create(funcs: &Funcs, generic: HashSet<String>) -> Checker {
         Checker::make(&Shared::of(funcs), generic, false)
@@ -2461,11 +2481,15 @@ impl Checker {
                     let el = c.new();
                     c.eq(tt, &list_t(el.clone()), fixed)?;
                     let t2 = target.clone();
+                    let joined = match &s.k {
+                        St::AddTo { expr, .. } => joined_in_fields(expr),
+                        _ => String::new(),
+                    };
                     c.flow(
                         vt.clone(),
                         el,
                         Rc::new(move |c, a, b| {
-                            format!("\"{}\" is a list of {}, so {} can't go into it.", en(&t2), c.words(b, true), c.words(a, false))
+                            format!("\"{}\" is a list of {}, so {} can't go into it.{}", en(&t2), c.words(b, true), c.words(a, false), joined)
                         }),
                     )
                 }

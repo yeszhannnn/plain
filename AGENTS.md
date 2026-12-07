@@ -143,7 +143,9 @@ if the price of "juice" is unknown, say "no juice".
 ```
 
 A list inside a condition or as a function's value goes in brackets: `the sum of (1, 2 and 3)`.
-Lists start at item 1.
+Lists start at item 1. A comma before the last `and` is fine (`"Ana", "Bob", and "Dana"`), and
+`how many items are in guests` is `the number of items in guests`. `the count of x` is a table named
+`count` (`add 1 to the count of word` counts words), so it doesn't count a list.
 
 ## Your own commands and functions
 
@@ -472,6 +474,8 @@ answer is checked against the declared type.
 | `set p to 10 dollars * 0.15.` | money must be rounded | `set p to (10 dollars * 0.15) rounded.` |
 | `say f applied to x plus 1.` | compiles, but means `(f applied to x) plus 1` | `say f applied to (x plus 1).` |
 | `set n to 3 times n plus 1.` | two readings | `set n to (3 times n) plus 1.` |
+| `add a new order with code "A-" and then n, size 2 to orders.` | `and then` joins the whole new order | `… with code ("A-" and then n), size 2 to orders.` |
+| `say the count of orders.` | `the count of x` is a table named count | `say the number of items in orders.` |
 | `for every x in xs at the same time, say x.` | parallel work can't print | compute the values in parallel, then print |
 
 The full reference is `SPEC.md`; every synonym is in `lexicon.json`.

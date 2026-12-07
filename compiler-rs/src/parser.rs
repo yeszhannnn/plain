@@ -166,12 +166,18 @@ pub fn top_positions(toks: &[Tok], kinds: &[&str]) -> Vec<usize> {
     out
 }
 
+/// Parts between the given separators outside brackets. Splitting at commas and "and", a comma right before "and"
+/// is one separator with it: "A, B, and C" is three parts, as "A, B and C" is.
 pub fn split_top<'t>(toks: &'t [Tok], kinds: &[&str]) -> Vec<&'t [Tok]> {
     let mut parts = Vec::new();
     let mut start = 0;
+    let both = kinds.contains(&"COMMA") && kinds.contains(&"AND");
     for k in top_positions(toks, kinds) {
+        if k < start {
+            continue; // the "and" of ", and"
+        }
         parts.push(&toks[start..k]);
-        start = k + 1;
+        start = if both && toks[k].kind == "COMMA" && toks.get(k + 1).is_some_and(|t| t.kind == "AND") { k + 2 } else { k + 1 };
     }
     parts.push(&toks[start..]);
     parts
@@ -2182,10 +2188,76 @@ impl<'a> Parser<'a> {
         Ok(self.exprs(toks, 0)?.into_iter().filter(|(_, j)| *j == toks.len()).map(|(e, _)| e).collect())
     }
 
+    /// A way to write it, for words people use that the language reads otherwise: "the count of x" is a table named
+    /// count ("add 1 to the count of word"), and without one it means something else.
+    fn hint(&self, toks: &[Tok]) -> String {
+        let joined = self.joined_in_fields(toks);
+        if !joined.is_empty() {
+            return joined;
+        }
+        for i in 0..toks.len().saturating_sub(2) {
+            let t = &toks[i];
+            let how = match t.value.as_str() {
+                "count" => "To count the items of a list, write: the number of items in {0}.",
+                "total" => "To add up a list, write: the sum of {0}.",
+                _ => continue,
+            };
+            if t.kind == "WORD"
+                && is_word(toks.get(i + 1), &["of"])
+                && toks[i + 2].kind == "WORD"
+                && !self.tables.contains(&t.value)
+                && !self.lx.protected.contains(&t.value)
+                && self.scope_of(&t.value).is_none()
+            {
+                return format!(" {}", how.replace("{0}", &toks[i + 2].text));
+            }
+        }
+        String::new()
+    }
+
+    /// 'a new envelope with traceId "ZK-" and then n, tenant t': "and then" there joins everything before it, the
+    /// new envelope included, so text for one field needs brackets.
+    fn joined_in_fields(&self, toks: &[Tok]) -> String {
+        let tops = top_positions(toks, &["COMMA", "AND", "CONCAT"]);
+        let words = top_positions(toks, &["WORD"]);
+        for i in 0..toks.len().saturating_sub(2) {
+            if !(is_word(toks.get(i), &["new"])
+                && toks[i + 1].kind == "WORD"
+                && self.kinds.by_name.contains_key(&toks[i + 1].value)
+                && is_word(toks.get(i + 2), &["with"])
+                && words.contains(&i))
+            {
+                continue;
+            }
+            let Some(&c) = tops.iter().find(|&&c| c > i + 2 && toks[c].kind == "CONCAT") else { continue };
+            let start = tops
+                .iter()
+                .copied()
+                .filter(|&k| k > i + 2 && k < c && (toks[k].kind == "COMMA" || toks[k].kind == "AND"))
+                .max()
+                .unwrap_or(i + 2)
+                + 1;
+            let names = self.kinds.match_field(toks, start);
+            let Some(&(_, j)) = names.first() else { continue };
+            if j >= c {
+                continue;
+            }
+            let field = toks[start..j].iter().map(|x| x.text.clone()).collect::<Vec<_>>().join(" ");
+            return format!(
+                " \"and then\" joins everything before it, the new {} too. To join text for the {}, put brackets around it: {} ({} and then ...).",
+                toks[i + 1].text,
+                field,
+                field,
+                show(&toks[j..c])
+            );
+        }
+        String::new()
+    }
+
     fn choose<T>(&self, cands: Vec<T>, what: &str, toks: &[Tok], render: impl Fn(&T) -> String, key: impl Fn(&T) -> String) -> Res<T> {
         let mut cands = unique(cands, key);
         if cands.is_empty() {
-            return self.err(format!("I couldn't understand {}: \"{}\".", what, show(toks)));
+            return self.err(format!("I couldn't understand {}: \"{}\".{}", what, show(toks), self.hint(toks)));
         }
         if cands.len() > 1 {
             let readings: Vec<String> = cands.iter().map(render).collect();
@@ -2315,6 +2387,10 @@ impl<'a> Parser<'a> {
     fn one_cond(&mut self, toks: &[Tok]) -> Res<E> {
         let cands = self.conds(toks)?;
         if cands.is_empty() {
+            let hint = self.hint(toks);
+            if !hint.is_empty() {
+                return self.err(format!("I couldn't understand the condition \"{}\".{}", show(toks), hint));
+            }
             return self.err(format!(
                 "I couldn't understand the condition \"{}\". Try something like: if the score is more than 50.",
                 show(toks)
@@ -3019,7 +3095,7 @@ impl<'a> Parser<'a> {
             };
             return self.err(format!("I don't know the word \"{}\".{}", toks[0].text, hint));
         }
-        self.err(format!("I couldn't understand this sentence: \"{}\".", show(toks)))
+        self.err(format!("I couldn't understand this sentence: \"{}\".{}", show(toks), self.hint(toks)))
     }
 
     /// run the query "select ..." on "app.db" [with a, b and c] [and remember the rows as rows]
@@ -3078,7 +3154,8 @@ impl<'a> Parser<'a> {
                         head[0].text
                     ));
                 }
-                return self.err("Write it like: set age to 18.");
+                let hint = self.hint(toks);
+                return self.err(if hint.is_empty() { "Write it like: set age to 18.".to_string() } else { hint.trim().to_string() });
             }
             return Ok(None);
         }
@@ -3164,6 +3241,10 @@ impl<'a> Parser<'a> {
             }
         }
         if cands.is_empty() {
+            let joined = self.joined_in_fields(toks);
+            if !joined.is_empty() {
+                return self.err(joined.trim());
+            }
             return self.err("Write it like: add 5 to the score, or: add \"Eve\" to the guests.");
         }
         let c = self.choose(
@@ -3246,10 +3327,12 @@ impl<'a> Parser<'a> {
             cands.push(self.at(St::Print(vec![w])));
         }
         if cands.is_empty() {
+            let hint = self.hint(toks);
             return self.err(format!(
-                "I couldn't understand what to {}: \"{}\". Put text with several words in quotes.",
+                "I couldn't understand what to {}: \"{}\". {}",
                 toks[0].value,
-                show(toks)
+                show(toks),
+                if hint.is_empty() { "Put text with several words in quotes." } else { hint.trim() }
             ));
         }
         self.choose(cands, "this", toks, english_stmt, stmt_key)

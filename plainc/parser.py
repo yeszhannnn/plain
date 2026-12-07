@@ -84,10 +84,15 @@ def top_positions(toks, kinds):
 
 
 def split_top(toks, kinds):
+    """Parts between the given separators outside brackets. Splitting at commas and "and", a comma right before
+    "and" is one separator with it: "A, B, and C" is three parts, as "A, B and C" is."""
     parts, start = [], 0
+    both = "COMMA" in kinds and "AND" in kinds
     for k in top_positions(toks, kinds):
+        if k < start:   # the "and" of ", and"
+            continue
         parts.append(toks[start:k])
-        start = k + 1
+        start = k + 2 if both and toks[k].kind == "COMMA" and k + 1 < len(toks) and toks[k + 1].kind == "AND" else k + 1
     return parts + [toks[start:]]
 
 
@@ -1330,10 +1335,48 @@ class Parser:
     def expr_full(self, toks):
         return [e for e, j in self.exprs(toks, 0) if j == len(toks)]
 
+    # "the count of x" is a table named count ("add 1 to the count of word"); without one, it means something else
+    COUNT_HINTS = {"count": "To count the items of a list, write: the number of items in {0}.",
+                   "total": "To add up a list, write: the sum of {0}."}
+
+    def hint(self, toks):
+        """A way to write it, for words people use that the language reads otherwise."""
+        joined = self.joined_in_fields(toks)
+        if joined:
+            return joined
+        for i, t in enumerate(toks[:-2]):
+            if t.kind == "WORD" and t.value in self.COUNT_HINTS and is_word(toks[i + 1], "of") and \
+                    toks[i + 2].kind == "WORD" and t.value not in self.tables and t.value not in self.lx.protected \
+                    and self.scope_of(t.value) is None:
+                return " " + self.COUNT_HINTS[t.value].format(toks[i + 2].text)
+        return ""
+
+    def joined_in_fields(self, toks):
+        """'a new envelope with traceId "ZK-" and then n, tenant t': "and then" there joins everything before it,
+        the new envelope included, so text for one field needs brackets."""
+        tops = top_positions(toks, ("COMMA", "AND", "CONCAT"))
+        for i, t in enumerate(toks[:-2]):
+            if not (is_word(t, "new") and toks[i + 1].kind == "WORD" and toks[i + 1].value in self.kinds.by_name
+                    and is_word(toks[i + 2], "with") and i in top_positions(toks, ("WORD",))):
+                continue
+            joins = [c for c in tops if c > i + 2 and toks[c].kind == "CONCAT"]
+            if not joins:
+                continue
+            c = joins[0]
+            start = max([i + 2] + [k for k in tops if i + 2 < k < c and toks[k].kind in ("COMMA", "AND")]) + 1
+            names = self.kinds.match_field(toks, start)
+            if not names or names[0][1] >= c:
+                continue
+            j = names[0][1]
+            field = " ".join(x.text for x in toks[start:j])
+            return (f' "and then" joins everything before it, the new {toks[i + 1].text} too. To join text for the '
+                    f'{field}, put brackets around it: {field} ({show(toks[j:c])} and then ...).')
+        return ""
+
     def choose(self, cands, what, toks, render=english, key=str):
         cands = unique(cands, key)
         if not cands:
-            self.err(f'I couldn\'t understand {what}: "{show(toks)}".')
+            self.err(f'I couldn\'t understand {what}: "{show(toks)}".{self.hint(toks)}')
         if len(cands) > 1:
             raise AmbiguityError(ambiguity_text([render(c) for c in cands]), self.line, self.file)
         return cands[0]
@@ -1401,7 +1444,8 @@ class Parser:
     def one_cond(self, toks):
         cands = self.conds(toks)
         if not cands:
-            self.err(f'I couldn\'t understand the condition "{show(toks)}". '
+            self.err(self.hint(toks).strip() and f'I couldn\'t understand the condition "{show(toks)}".{self.hint(toks)}'
+                     or f'I couldn\'t understand the condition "{show(toks)}". '
                      'Try something like: if the score is more than 50.')
         if len(cands) > 1:
             raise AmbiguityError(ambiguity_text([english(c) for c in cands]), self.line, self.file)
@@ -1811,7 +1855,7 @@ class Parser:
             close = difflib.get_close_matches(toks[0].value, pool, n=1, cutoff=0.7)
             hint = f' Did you mean "{close[0]}"?' if close else ""
             self.err(f'I don\'t know the word "{toks[0].text}".{hint}')
-        self.err(f'I couldn\'t understand this sentence: "{show(toks)}".')
+        self.err(f'I couldn\'t understand this sentence: "{show(toks)}".{self.hint(toks)}')
 
     def query_stmt(self, toks):
         """run the query "select ..." on "app.db" [with a, b and c] [and remember the rows as rows]"""
@@ -1852,7 +1896,7 @@ class Parser:
                 if len(head) == 1 and head[0].kind not in ("WORD", "IT"):
                     self.err(f'"{head[0].text}" is a word the language already uses, so it can\'t be a name. '
                              f'Pick another name for this value.')
-                self.err('Write it like: set age to 18.')
+                self.err(self.hint(toks).strip() or 'Write it like: set age to 18.')
             return None
         target, v = self.choose(cands, "this", toks, key=lambda c: f"{describe(c[0])}|{c[1]}",
                                 render=lambda c: f"set {describe(c[0])} to {english(c[1])}")
@@ -1894,7 +1938,7 @@ class Parser:
             for target in self.targets(rest):
                 cands += [("add", target, v) for v in values]
         if not cands:
-            self.err('Write it like: add 5 to the score, or: add "Eve" to the guests.')
+            self.err(self.joined_in_fields(toks).strip() or 'Write it like: add 5 to the score, or: add "Eve" to the guests.')
         kind, a, v = self.choose(cands, "what to add to what", toks,
                                  key=lambda c: f"{c[0]}|{describe(c[1]) if c[0] == 'add' else c[1]}|{c[2]}",
                                  render=lambda c: f"add {english(c[2])} to "
@@ -1939,8 +1983,8 @@ class Parser:
                         cands.append(self.at(Repeat(cnt, [self.at(Print(parts))])))
         cands += [self.at(Print([w])) for w in self.whole_values(toks[1:])]
         if not cands:
-            self.err(f'I couldn\'t understand what to {toks[0].value}: "{show(toks)}". '
-                     'Put text with several words in quotes.')
+            self.err(f'I couldn\'t understand what to {toks[0].value}: "{show(toks)}". ' +
+                     (self.hint(toks).strip() or 'Put text with several words in quotes.'))
         return self.choose(cands, "this", toks, render=english_stmt, key=stmt_key)
 
     def reply_stmt(self, toks):

@@ -392,7 +392,11 @@
       "number of items in",
       "number of letters in",
       "number of characters in",
-      "number of things in"
+      "number of things in",
+      "how many items are in",
+      "how many things are in",
+      "how many letters are in",
+      "how many characters are in"
     ],
     "SUM": [
       "sum of"

@@ -385,6 +385,37 @@ class OwnWords(unittest.TestCase):
             self.assertIn(part, e.exception.message)
 
 
+class NaturalWording(unittest.TestCase):
+    """Ways people write that the language reads, and hints where it reads them otherwise."""
+
+    TEXT = ('set guests to "Ana", "Bob", and "Dana".\nsay guests.\nsay the sum of (1, 2, and 3).\n'
+            'for every g in ("a", "b", and "c"), say g.\nsay how many items are in guests.\n'
+            'if how many letters are in "abc" is 3, say "three".\n'
+            'a point has an x (number), a y (number), and a z (number).\n'
+            'set p to a new point with x 1, y 2, and z 3.\nsay the z of p.\n'
+            'set words to "a", "b" and "a".\nfor every w in words, add 1 to the count of w.\nsay the count of "a".\n')
+    EXPECTED = "Ana, Bob and Dana\n6\na\nb\nc\n3\nthree\n3\n2\n"
+
+    def test_comma_before_and_and_how_many(self):
+        self.assertEqual(run_text(self.TEXT), self.EXPECTED)
+        self.assertEqual(native(self.TEXT)[0], self.EXPECTED)
+        path = os.path.join(BUILD, "wording.eng")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.TEXT)
+        self.assertEqual(subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True).stdout, self.EXPECTED)
+
+    def test_hints(self):
+        for text, part in (("set xs to 1 and 2.\nsay the count of xs.\n", "write: the number of items in xs."),
+                           ("set xs to 1 and 2.\nif the count of xs is 2, say 1.\n", "the number of items in xs."),
+                           ("set xs to 1 and 2.\nset n to the total of xs.\n", "write: the sum of xs."),
+                           ('an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n', 'put brackets around it: traceId ("ZK-" and then ...).'),
+                           ('a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n', 'put brackets around it: merkleRoot ("0x" and then ...).')):
+            with self.subTest(text=text):
+                with self.assertRaises(EngError) as e:
+                    engc.compile_source(text)
+                self.assertIn(part, e.exception.message)
+
+
 def browse(command, steps, cwd, raw=False):
     """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers
     (the bodies as bytes when raw)."""
@@ -1789,6 +1820,11 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n',
+    'a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n',
+    'set xs to 1 and 2.\nsay the count of xs.\n',
+    'set xs to 1 and 2.\nif the count of xs is 2, say 1.\n',
+    'set xs to 1 and 2.\nset n to the total of xs.\n',
     'say "hi".\nprnit 5.\nif x is more than, say 1.\nwhile 1 is 1\n  pritn 3.\nthat\'s all.\nsay 1 plus 2 times 3.\n'
     'that\'s all.\nfor every n from 1 to 3\n  sya n.\nthat\'s all.\n',
     'a person has an age (number or nothing).\nset ana to a new person.\nsay (the age of ana) plus 1.\n',
