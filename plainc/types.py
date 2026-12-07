@@ -1054,15 +1054,16 @@ class Checker:
         if n == "password_hash":
             self.eq(a0, TEXT, lambda: f'Only text can be hashed as a password, and "{sub}" is {words(a0)}.')
             return TEXT
-        if n in NUMBER_FORMATS:          # a number; money too with thousands separators
-            def step(final, a0=a0, n=n):
+        if n in NUMBER_FORMATS or n == "chart_value":    # a number; money too with thousands separators and in a chart
+            msg = (lambda: f'A chart shows numbers, and "{sub}" is {words(a0)}.') if n == "chart_value" else num_msg
+            def step(final, a0=a0, n=n, msg=msg):
                 c = con(a0)
                 if c is None:
                     if final:
-                        self.eq(a0, INT, num_msg)
+                        self.eq(a0, INT, msg)
                     return final
-                if c.name not in NUMERIC and not (n == "thousands" and c.name.startswith("Money:")):
-                    self.fail(num_msg())
+                if c.name not in NUMERIC and not (n in ("thousands", "chart_value") and c.name.startswith("Money:")):
+                    self.fail(msg())
                 return True
             if not step(False):
                 self.defer(step)

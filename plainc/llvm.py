@@ -678,6 +678,8 @@ class Gen:
         if n.startswith("ui_"):
             kind = ["ui_heading", "ui_paragraph", "ui_button", "ui_field", "ui_password", "ui_link"].index(n)
             return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
+        if n == "chart_value":           # a chart's value is written with thousands separators
+            n = "thousands"
         if n in NUMBER_FORMATS and at.name.startswith("Money:"):
             text = self.call("ptr", "pl_to_text", f"i64 {self.to_slot(a, at)}, ptr {self.desc(at)}")
             return self.call("ptr", "pl_group_digits", f"ptr {text}")

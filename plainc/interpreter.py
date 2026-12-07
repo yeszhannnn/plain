@@ -584,11 +584,11 @@ class Interpreter:
             salt = os.urandom(16)
             key = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), salt, 600000)
             return f"pbkdf2-sha256$600000${salt.hex()}${key.hex()}"
-        if n in NUMBER_FORMATS:
+        if n in NUMBER_FORMATS or n == "chart_value":     # a chart's value is written with thousands separators
             at = self.T(e.args[0])
             if at.name.startswith("Money:"):           # 1,234,567.50 dollars
                 return group_digits(fmt(a, at))
-            return number_format(a, at.name == "Int", n)
+            return number_format(a, at.name == "Int", "thousands" if n == "chart_value" else n)
         if n == "upper":
             return upper(a)
         if n == "lower":

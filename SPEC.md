@@ -920,6 +920,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a progress ring of X out of Y with the label T` | a ring filled X / Y (empty below 0, full above Y), with X, "/ Y" and the label beside it |
 | `show T as a badge` | T in a small colored pill with a dot, colored as the app says (above); also a line of a card (`show a card with the name of s, the state of s as a badge`) and a column of a table (`state as a badge`) |
 | `show a stat T with V` | a name on the left and its value on the right |
+| `show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards` | a chart (below); the title in quotes is optional |
 | `show a picture "logo.png"` | a picture; a name without `/` or `http` is a file in the served folder |
 | `show a link T to U` | a link |
 | `show a text box "Label" as their name` | a box to type in; what is in `their name` is shown in it, and a tap puts what was typed there |
@@ -938,9 +939,24 @@ buttons keep a size made for reading. A group arranges the parts written in it, 
 
 A group on one line takes a comma: `side by side, for every s in their shards, show a card with the name of s.`
 
-What the compiler checks: a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+Charts. `show a bar chart of V by L for every s in X` (also `where …` after the list) works out a point for each
+thing: its value V, a number, decimal or money, and its label L, any text or number. Points with the same label are
+added up, so `show a pie chart of 1 by the state of s for every s in their shards` counts the shards in each state.
 
-How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (no script): tokens for colors, type, spacing, corners,
+| Chart | Drawn as |
+|---|---|
+| `show a bar chart …` | a bar for each label, in the order they come, from 0 to the value (none below 0), the value on the right |
+| `show a line chart …` | a line through the points in their order, over lines at round values (not from 0: a line shows change); the first, middle and last label under it; pointing at a point shows its label and value |
+| `show a pie chart …` | a ring of the labels with values above 0, largest first, with the total in the middle and a legend with each value and its share; past 8, the smallest are added up as "Other" |
+
+A chart is drawn on the server, in a card, its marks in the accent color (a pie in a palette that people with color
+blindness can tell apart, a step brighter on a dark theme), its words in the colors of text. Values are written with
+thousands separators (money with its places and name), the lines of a line chart in short form from 10,000 (`20K`).
+A chart with no points says "Nothing to show yet.". A line chart also has a table of its points for screen readers.
+
+What the compiler checks: a chart of values that are not numbers; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+
+How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
 ### 9.8 Databases

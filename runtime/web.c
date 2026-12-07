@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
+#include <math.h>
 #include <sys/socket.h>
 #include <signal.h>
 #include <sys/stat.h>
@@ -52,6 +53,8 @@ static int replies, status;
 static char *location, *cookie;
 
 char *pl_html(const char *s);
+char *pl_group_digits(const char *t);
+char *pl_format_number(double x, int64_t n, int32_t whole, int32_t mode);
 static const char *app = "site", *forced_type;
 static char *files_dir;                 /* serve the files in the folder "public" */
 static char *file_body;                 /* a file being sent: it may hold any bytes */
@@ -554,21 +557,58 @@ static const char APP_CSS[] =
     ".table th[aria-sort=descending] button::after{content:\" \\2193\"}.table td{border-bottom:1px solid var(--line)}."
     "table tbody tr:last-child td{border-bottom:0}.table tbody tr:hover td{background:var(--soft)}.table .num{text-"
     "align:right;font-variant-numeric:tabular-nums}.table .none{color:var(--muted);padding:var(--space-3) var(--spa"
-    "ce-4)}.row,.cols{display:grid;gap:var(--space-3);margin:0 0 var(--space-3)}.row{grid-template-columns:repeat(a"
-    "uto-fit,minmax(min(100%,150px),1fr))}.cols{grid-template-columns:minmax(0,1fr)}.row>*,.cols>*{margin:0;min-wid"
-    "th:0}.row>.stat{flex-direction:column;align-items:flex-start;gap:2px}.row>.stat b{font-size:26px;line-height:1"
-    ".2;text-align:left}.row>button{align-self:end}@media (min-width:600px){main{max-width:720px;padding:36px 28px "
-    "112px}.cols-2,.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:960px){body.has"
-    "-nav{padding-left:var(--sidebar)}main{max-width:var(--content);padding:48px 48px 64px}body.wide main{max-width"
-    ":none}h1{font-size:var(--text-2xl);margin-bottom:var(--space-6)}label{max-width:var(--field)}button{width:auto"
-    ";min-width:180px;padding:13px 28px}.row label,.cols label{max-width:none}.row>button,.cols>button{width:100%}."
-    "cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.ro"
-    "w,.cols{gap:var(--space-4)}nav.bar{top:0;right:auto;width:var(--sidebar);flex-direction:column;justify-content"
-    ":flex-start;gap:2px;padding:var(--space-6) var(--space-3);border-top:0;border-right:1px solid var(--line)}nav."
-    "bar .brand{display:block;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--fg);padding:0 14px v"
-    "ar(--space-5)}nav.bar a{flex:none;max-width:none;text-align:left;padding:10px 14px;font-size:15px}nav.bar a.he"
-    "re{background:var(--soft)}}@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms"
-    " !important}}";
+    "ce-4)}body.light{--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2;--"
+    "c8:#ec4647}body.dark{--c1:#338ced;--c2:#e76624;--c3:#00a888;--c4:#d28e05;--c5:#e24d8b;--c6:#0aac23;--c7:#9887e"
+    "f;--c8:#eb6263}.c1{--c:var(--c1)}.c2{--c:var(--c2)}.c3{--c:var(--c3)}.c4{--c:var(--c4)}.c5{--c:var(--c5)}.c6{-"
+    "-c:var(--c6)}.c7{--c:var(--c7)}.c8{--c:var(--c8)}.chart{margin:0 0 var(--space-4);padding:var(--space-5);backg"
+    "round:var(--card);border:1px solid var(--line);border-radius:var(--radius-l);box-shadow:var(--shadow-1);font-s"
+    "ize:var(--text-s)}.chart figcaption{margin:0 0 var(--space-4);font-size:15px;font-weight:650;color:var(--fg)}."
+    "chart-none{margin:0;padding:var(--space-6) 0;text-align:center;color:var(--muted)}.bars{display:grid;grid-temp"
+    "late-columns:fit-content(40%) minmax(0,1fr) max-content;gap:10px 14px;align-items:center}.bars>div{display:con"
+    "tents}.bars span:first-child{color:var(--muted);overflow-wrap:anywhere}.bars .track{display:flex;height:14px;b"
+    "order-left:1px solid var(--line)}.bars i{display:block;background:var(--accent);border-radius:0 4px 4px 0}.bar"
+    "s b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}.line .plot{position:relative;height:20"
+    "0px;margin-top:var(--space-4)}.line svg{display:block;width:100%;height:100%;overflow:visible}.line line{strok"
+    "e:var(--line);stroke-width:1;vector-effect:non-scaling-stroke}.line polyline{fill:none;stroke:var(--accent);st"
+    "roke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}.line .area{fill:var("
+    "--accent);opacity:.1}.marks{position:absolute;inset:0}.tick{position:absolute;left:0;transform:translateY(-100"
+    "%);padding-bottom:2px;font-size:var(--text-xs);line-height:1.3;color:var(--muted);font-variant-numeric:tabular"
+    "-nums}.end,.hit i{position:absolute;width:10px;height:10px;margin:-5px 0 0 -5px;border-radius:50%;background:v"
+    "ar(--accent);box-shadow:0 0 0 2px var(--card)}.hit{position:absolute;top:0;bottom:0;transform:translateX(-50%)"
+    "}.hit::before{content:\"\";position:absolute;left:50%;top:0;bottom:0;border-left:1px solid var(--muted);opacity:"
+    ".5}.hit i{left:50%;top:var(--y);z-index:1}.hit::before,.hit i,.tip{display:none}.hit:hover::before,.hit:hover "
+    "i,.hit:hover .tip{display:block}.tip{position:absolute;left:50%;top:var(--y);z-index:2;transform:translate(-50"
+    "%,calc(-100% - 12px));padding:5px 10px;border-radius:var(--radius-s);background:var(--fg);color:var(--bg);font"
+    "-size:var(--text-xs);white-space:nowrap;pointer-events:none;box-shadow:var(--shadow-2)}.end + .hit .tip{transf"
+    "orm:translate(-12px,calc(-100% - 12px))}.hit:last-child .tip{transform:translate(calc(-100% + 12px),calc(-100%"
+    " - 12px))}.xs{position:relative;height:18px;margin-top:var(--space-2);font-size:var(--text-xs);color:var(--mut"
+    "ed)}.xs span{position:absolute;top:0;transform:translateX(-50%);white-space:nowrap}.xs span:first-child:not(:l"
+    "ast-child){transform:none}.xs span:last-child:not(:first-child){transform:translateX(-100%)}.sr{position:absol"
+    "ute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.pie{display:flex;flex-wrap:w"
+    "rap;align-items:center;justify-content:center;gap:var(--space-4) var(--space-8)}.donut{position:relative;width"
+    ":148px;height:148px;flex:none}.donut svg{width:100%;height:100%;transform:rotate(-90deg)}.donut circle{fill:no"
+    "ne;stroke:var(--c);stroke-width:6}.total{position:absolute;inset:0;display:flex;flex-direction:column;align-it"
+    "ems:center;justify-content:center;padding:0 30px;text-align:center;line-height:1.2}.total b{font-size:17px;fon"
+    "t-weight:650}.total small{color:var(--muted);font-size:var(--text-xs);margin-top:2px}.legend{flex:1 1 220px;ma"
+    "x-width:420px;display:grid;gap:var(--space-2);margin:0;padding:0;list-style:none}.legend li{display:grid;grid-"
+    "template-columns:10px minmax(0,1fr) auto 3.2em;gap:10px;align-items:center}.legend i{width:10px;height:10px;bo"
+    "rder-radius:3px;background:var(--c)}.legend span{overflow-wrap:anywhere}.legend b{font-weight:600;font-variant"
+    "-numeric:tabular-nums}.legend small{color:var(--muted);text-align:right;font-variant-numeric:tabular-nums}.row"
+    ",.cols{display:grid;gap:var(--space-3);margin:0 0 var(--space-3)}.row{grid-template-columns:repeat(auto-fit,mi"
+    "nmax(min(100%,150px),1fr))}.cols{grid-template-columns:minmax(0,1fr)}.row>*,.cols>*{margin:0;min-width:0}.row>"
+    ".stat{flex-direction:column;align-items:flex-start;gap:2px}.row>.stat b{font-size:26px;line-height:1.2;text-al"
+    "ign:left}.row>button{align-self:end}@media (min-width:600px){main{max-width:720px;padding:36px 28px 112px}.col"
+    "s-2,.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:960px){body.has-nav{paddi"
+    "ng-left:var(--sidebar)}main{max-width:var(--content);padding:48px 48px 64px}body.wide main{max-width:none}h1{f"
+    "ont-size:var(--text-2xl);margin-bottom:var(--space-6)}label{max-width:var(--field)}button{width:auto;min-width"
+    ":180px;padding:13px 28px}.row label,.cols label{max-width:none}.row>button,.cols>button{width:100%}.cols-3{gri"
+    "d-template-columns:repeat(3,minmax(0,1fr))}.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.row,.cols{ga"
+    "p:var(--space-4)}nav.bar{top:0;right:auto;width:var(--sidebar);flex-direction:column;justify-content:flex-star"
+    "t;gap:2px;padding:var(--space-6) var(--space-3);border-top:0;border-right:1px solid var(--line)}nav.bar .brand"
+    "{display:block;font-size:17px;font-weight:700;letter-spacing:-.01em;color:var(--fg);padding:0 14px var(--space"
+    "-5)}nav.bar a{flex:none;max-width:none;text-align:left;padding:10px 14px;font-size:15px}nav.bar a.here{backgro"
+    "und:var(--soft)}}@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms !importan"
+    "t}}";
 
 static const char APP_JS[] =
     "(function () {\ndocument.querySelectorAll(\"[data-table]\").forEach(function (box) {\nvar table = box.querySelecto"
@@ -627,6 +667,265 @@ static int is_numeral(const char *s) {
         while (*s >= '0' && *s <= '9') s++;
     }
     return *s == 0;
+}
+
+/* ── charts (values.py: chart): each point is the text "label<tab>value"; points with the same label are added up ── */
+
+typedef struct {
+    const char *label, *tail;   /* the label, and the words after the number (the name of money) */
+    double v;
+    int places;                 /* the places the number was written with, to write sums of money the same way */
+} Point;
+
+/* the number a chart's value starts with, and the words after it: "1,999.50 dollars" -> 1999.5, " dollars" */
+static void chart_number(const char *text, Point *p) {
+    size_t n = strlen(text), k = 0;
+    char *t = pl_alloc_text(n + 1);
+    for (size_t i = 0; i < n; i++)
+        if (text[i] != ',') t[k++] = text[i];
+    t[k] = 0;
+    const char *q = t;
+    p->v = 0.0, p->tail = "", p->places = 0;
+    if (*q == '-') q++;
+    if (*q < '0' || *q > '9') return;
+    while (*q >= '0' && *q <= '9') q++;
+    if (*q == '.' && q[1] >= '0' && q[1] <= '9') {
+        const char *d = ++q;
+        while (*q >= '0' && *q <= '9') q++;
+        p->places = (int)(q - d);
+    }
+    if (*q == 'e' && (q[1] == '+' || q[1] == '-') && q[2] >= '0' && q[2] <= '9') {
+        q += 2;
+        while (*q >= '0' && *q <= '9') q++;
+    }
+    char *num = pl_alloc_text((size_t)(q - t) + 1);
+    memcpy(num, t, (size_t)(q - t));
+    num[q - t] = 0;
+    p->v = strtod(num, NULL);
+    p->tail = q;
+}
+
+/* a value as a chart writes it: 1,240, 2.5; money with its places and name: 19.90 dollars */
+static void put_chart_text(Buf *b, double v, const char *tail, int places) {
+    char tmp[512];
+    if (!*tail) {               /* 1,240.0 -> 1,240; -0 -> 0 */
+        char *s = pl_format_number(v, 0, 0, 0);
+        size_t n = strlen(s);
+        if (n >= 2 && !strcmp(s + n - 2, ".0")) s[n - 2] = 0;
+        put_html(b, strcmp(s, "-0") ? s : "0");
+        return;
+    }
+    snprintf(tmp, sizeof tmp, "%.*f", places, v);
+    char *s = tmp;
+    if (*s == '-' && strspn(s, "-0.") == strlen(s)) s++;       /* -0.00 -> 0.00 */
+    put_html(b, pl_group_digits(s));
+    put_html(b, tail);
+}
+
+static void put_num(Buf *b, const char *format, double v) {
+    char tmp[512];
+    snprintf(tmp, sizeof tmp, format, v);
+    buf_puts(b, tmp);
+}
+
+static int64_t chart_points(List *l, Point **out) {
+    Point *ps = pl_alloc((size_t)(l->len + 1) * sizeof(Point));
+    int64_t n = 0;
+    for (int64_t i = 0; i < l->len; i++) {
+        const char *text = part(l, i), *tab = strrchr(text, '\t');
+        char *label;
+        if (tab) {
+            label = pl_alloc_text((size_t)(tab - text) + 1);
+            memcpy(label, text, (size_t)(tab - text));
+            label[tab - text] = 0;
+        } else label = (char *)text;
+        Point p;
+        chart_number(tab ? tab + 1 : "", &p);
+        int64_t j = 0;
+        while (j < n && strcmp(ps[j].label, label)) j++;
+        if (j < n) ps[j].v += p.v;
+        else {
+            p.label = label;
+            ps[n++] = p;
+        }
+    }
+    *out = ps;
+    return n;
+}
+
+/* the step between the lines of a chart: 1, 2, 2.5 or 5 times a power of ten, at least raw */
+static double nice_step(double raw) {
+    double mag = 1.0;
+    while (mag * 10 <= raw && mag < 1e300) mag *= 10;
+    while (mag > raw && mag > 1e-300) mag /= 10;
+    static const double ms[] = {1, 2, 2.5, 5};
+    for (int i = 0; i < 4; i++)
+        if (ms[i] * mag >= raw) return ms[i] * mag;
+    return 10 * mag;
+}
+
+static void bar_chart(Buf *b, Point *ps, int64_t n) {
+    double top = ps[0].v;
+    for (int64_t i = 1; i < n; i++)
+        if (ps[i].v > top) top = ps[i].v;
+    buf_puts(b, "<div class=\"bars\">");
+    for (int64_t i = 0; i < n; i++) {
+        double w = top > 0 && ps[i].v > 0 ? ps[i].v / top * 100 : 0;
+        buf_puts(b, "<div><span>");
+        put_html(b, ps[i].label);
+        buf_puts(b, "</span><span class=\"track\">");
+        if (w > 0) put_num(b, "<i style=\"width:max(4px,%.2f%%)\"></i>", w);
+        buf_puts(b, "</span><b>");
+        put_chart_text(b, ps[i].v, ps[i].tail, ps[i].places);
+        buf_puts(b, "</b></div>");
+    }
+    buf_puts(b, "</div>");
+}
+
+static void line_chart(Buf *b, Point *ps, int64_t n) {
+    double lo = ps[0].v, hi = ps[0].v;     /* a line shows change, so it need not start at 0 (bars do) */
+    for (int64_t i = 1; i < n; i++) {
+        if (ps[i].v < lo) lo = ps[i].v;
+        if (ps[i].v > hi) hi = ps[i].v;
+    }
+    if (hi == lo) lo = lo - 1, hi = hi + 1;
+    double step = nice_step((hi - lo) / 4);
+    lo = floor(lo / step) * step, hi = ceil(hi / step) * step;
+    int compact = (lo < 0 ? -lo : lo) >= 10000 || (hi < 0 ? -hi : hi) >= 10000;
+    double *xs = pl_alloc((size_t)n * sizeof(double)), *ys = pl_alloc((size_t)n * sizeof(double));
+    for (int64_t i = 0; i < n; i++) {
+        xs[i] = n == 1 ? 300.0 : (double)(i * 600) / (double)(n - 1);
+        ys[i] = (hi - ps[i].v) / (hi - lo) * 200;
+    }
+    int64_t count = (int64_t)((hi - lo) / step + 0.5) + 1;
+    Buf line = {0};
+    buf_puts(&line, "");
+    for (int64_t i = 0; i < n; i++) {
+        if (i) buf_puts(&line, " ");
+        put_num(&line, "%.2f", xs[i]);
+        buf_puts(&line, ",");
+        put_num(&line, "%.2f", ys[i]);
+    }
+    buf_puts(b, "<div class=\"line\"><div class=\"plot\"><svg viewBox=\"0 0 600 200\" "
+                "preserveAspectRatio=\"none\" aria-hidden=\"true\">");
+    for (int64_t k = 0; k < count; k++) {
+        double y = (hi - (lo + (double)k * step)) / (hi - lo) * 200;
+        put_num(b, "<line x1=\"0\" x2=\"600\" y1=\"%.2f\"", y);
+        put_num(b, " y2=\"%.2f\"/>", y);
+    }
+    put_num(b, "<path class=\"area\" d=\"M%.2f,200.00", xs[0]);
+    for (int64_t i = 0; i < n; i++) {
+        put_num(b, "L%.2f", xs[i]);
+        put_num(b, ",%.2f", ys[i]);
+    }
+    put_num(b, "L%.2f,200.00Z\"/><polyline points=\"", xs[n - 1]);
+    buf_puts(b, line.p);
+    buf_puts(b, "\"/></svg><div class=\"marks\" aria-hidden=\"true\">");
+    for (int64_t k = 0; k < count; k++) {
+        double t = lo + (double)k * step;
+        put_num(b, "<span class=\"tick\" style=\"top:%.2f%%\">", (hi - t) / (hi - lo) * 100);
+        if (compact) put_html(b, pl_format_number(t, 0, 0, 3));
+        else put_chart_text(b, t, "", 0);
+        buf_puts(b, "</span>");
+    }
+    put_num(b, "<i class=\"end\" style=\"left:%.2f%%", xs[n - 1] / 6);
+    put_num(b, ";top:%.2f%%\"></i>", ys[n - 1] / 2);
+    double width = n == 1 ? 100.0 : 100.0 / (double)(n - 1);
+    for (int64_t i = 0; i < n; i++) {
+        put_num(b, "<span class=\"hit\" style=\"left:%.2f%%", xs[i] / 6);
+        put_num(b, ";width:%.2f%%", width);
+        put_num(b, ";--y:%.2f%%\"><i></i><span class=\"tip\">", ys[i] / 2);
+        put_html(b, ps[i].label);
+        buf_puts(b, " <b>");
+        put_chart_text(b, ps[i].v, ps[i].tail, ps[i].places);
+        buf_puts(b, "</b></span></span>");
+    }
+    buf_puts(b, "</div></div><div class=\"xs\" aria-hidden=\"true\">");
+    int64_t shown[3] = {0, (n - 1) / 2, n - 1}, m = n == 1 ? 1 : n >= 3 ? 3 : 2;
+    if (n == 2) shown[1] = 1;
+    for (int64_t j = 0; j < m; j++) {
+        put_num(b, "<span style=\"left:%.2f%%\">", xs[shown[j]] / 6);
+        put_html(b, ps[shown[j]].label);
+        buf_puts(b, "</span>");
+    }
+    buf_puts(b, "</div><table class=\"sr\">");
+    for (int64_t i = 0; i < n; i++) {
+        buf_puts(b, "<tr><th>");
+        put_html(b, ps[i].label);
+        buf_puts(b, "</th><td>");
+        put_chart_text(b, ps[i].v, ps[i].tail, ps[i].places);
+        buf_puts(b, "</td></tr>");
+    }
+    buf_puts(b, "</table></div>");
+}
+
+#define CHART_COLORS 8      /* a pie shows at most this many slices; the rest are added up as "Other" */
+
+static void pie_chart(Buf *b, Point *all, int64_t n) {
+    Point *ps = pl_alloc((size_t)(n + 1) * sizeof(Point));
+    int64_t k = 0;
+    for (int64_t i = 0; i < n; i++) {           /* the positive ones, largest first (in order when the same) */
+        if (!(all[i].v > 0)) continue;
+        int64_t j = k;
+        while (j > 0 && ps[j - 1].v < all[i].v) {
+            ps[j] = ps[j - 1];
+            j--;
+        }
+        ps[j] = all[i];
+        k++;
+    }
+    if (k == 0) {
+        buf_puts(b, "<p class=\"chart-none\">Nothing to show yet.</p>");
+        return;
+    }
+    if (k > CHART_COLORS) {
+        Point other = ps[CHART_COLORS - 1];
+        other.label = "Other";
+        other.v = 0;
+        for (int64_t i = CHART_COLORS - 1; i < k; i++) other.v += ps[i].v;
+        ps[CHART_COLORS - 1] = other;
+        k = CHART_COLORS;
+    }
+    double total = 0, at = 0, gap = k > 1 ? 0.6 : 0.0;
+    for (int64_t i = 0; i < k; i++) total += ps[i].v;
+    buf_puts(b, "<div class=\"pie\"><div class=\"donut\"><svg viewBox=\"0 0 42 42\" aria-hidden=\"true\">");
+    for (int64_t i = 0; i < k; i++) {
+        double share = ps[i].v / total * 100, dash = share - gap > 0.2 ? share - gap : 0.2;
+        char tmp[64];
+        snprintf(tmp, sizeof tmp, "<circle class=\"c%d\"", (int)i + 1);
+        buf_puts(b, tmp);
+        put_num(b, " cx=\"21\" cy=\"21\" r=\"15.915\" stroke-dasharray=\"%.2f", dash);
+        put_num(b, " %.2f\"", 100 - dash);
+        put_num(b, " stroke-dashoffset=\"%.2f\"/>", 100 - at);
+        at += share;
+    }
+    buf_puts(b, "</svg><div class=\"total\"><b>");
+    if ((total < 0 ? -total : total) >= 100000) {        /* in short form, to fit in the ring */
+        put_html(b, pl_format_number(total, 0, 0, 3));
+        put_html(b, ps[0].tail);
+    } else put_chart_text(b, total, ps[0].tail, ps[0].places);
+    buf_puts(b, "</b><small>Total</small></div></div><ul class=\"legend\">");
+    for (int64_t i = 0; i < k; i++) {
+        char tmp[64];
+        snprintf(tmp, sizeof tmp, "<li><i class=\"c%d\"></i><span>", (int)i + 1);
+        buf_puts(b, tmp);
+        put_html(b, ps[i].label);
+        buf_puts(b, "</span><b>");
+        put_chart_text(b, ps[i].v, ps[i].tail, ps[i].places);
+        put_num(b, "</b><small>%.0f%%</small></li>", ps[i].v / total * 100);
+    }
+    buf_puts(b, "</ul></div>");
+}
+
+static void chart(Buf *b, const char *kind, List *l) {
+    Point *ps;
+    int64_t n = chart_points(l, &ps), finite = 1;
+    for (int64_t i = 0; i < n; i++)
+        if (!isfinite(ps[i].v)) finite = 0;
+    if (n == 0 || !finite) buf_puts(b, "<p class=\"chart-none\">Nothing to show yet.</p>");
+    else if (kind[0] == 'b') bar_chart(b, ps, n);
+    else if (kind[0] == 'l') line_chart(b, ps, n);
+    else pie_chart(b, ps, n);
 }
 
 char *pl_app_piece(const char *kind, List *l) {
@@ -741,6 +1040,17 @@ char *pl_app_piece(const char *kind, List *l) {
         buf_puts(&b, "</div>");
     } else if (!strcmp(kind, "badge")) {
         put_badge(&b, part(l, 0));
+    } else if (!strcmp(kind, "bar chart") || !strcmp(kind, "line chart") || !strcmp(kind, "pie chart")) {
+        chart(&b, kind, l);
+    } else if (!strcmp(kind, "chart start")) {
+        buf_puts(&b, "<figure class=\"chart\">");
+        if (*part(l, 0)) {
+            buf_puts(&b, "<figcaption>");
+            put_html(&b, part(l, 0));
+            buf_puts(&b, "</figcaption>");
+        }
+    } else if (!strcmp(kind, "chart end")) {
+        buf_puts(&b, "</figure>");
     } else if (!strcmp(kind, "ring")) {
         double v = number_of(part(l, 0)), t = number_of(part(l, 1));
         int64_t done = t <= 0 ? 0 : (int64_t)(v / t * 1000);

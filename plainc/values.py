@@ -1565,6 +1565,148 @@ def number_of(text):
     return float(m.group(1)) if m else 0.0
 
 
+CHART_COLORS = 8         # a pie shows at most this many slices; the rest are added up as "Other"
+
+
+def chart_number(text):
+    """The number a chart's value starts with, and the words after it: "1,999.50 dollars" -> 1999.5, " dollars"
+    (with the 2 places it was written with, to write sums of money the same way)."""
+    text = text.replace(",", "")
+    m = re.match(r"-?[0-9]+(\.([0-9]+))?(e[+-][0-9]+)?", text)
+    if m is None:
+        return 0.0, "", 0
+    return float(m.group(0)), text[m.end():], len(m.group(2) or "")
+
+
+def chart_text(v, unit=("", 0)):
+    """A value as a chart writes it: 1,240, 2.5, 0.0035; money with its places and name: 19.90 dollars."""
+    tail, places = unit
+    if not tail:
+        return plain_number(number_format(v, False, "thousands"))
+    s = f"{v:.{places}f}"
+    if s.startswith("-") and s.strip("-0.") == "":       # -0.00 -> 0.00
+        s = s[1:]
+    return group_digits(s) + tail
+
+
+def chart_points(parts):
+    """The "label<tab>value" texts of a chart: [(label, value, unit)], those with the same label added up, in the
+    order they first come. The unit is the name after the number (money) and its places."""
+    order, sums = [], {}
+    for p in parts:
+        label, tab, value = p.rpartition("\t")
+        if not tab:
+            label, value = value, ""
+        v, tail, places = chart_number(value)
+        if label in sums:
+            sums[label][0] += v
+        else:
+            sums[label] = [v, (tail, places)]
+            order.append(label)
+    return [(l, sums[l][0], sums[l][1]) for l in order]
+
+
+def nice_step(raw):
+    """The step between the lines of a chart: 1, 2, 2.5 or 5 times a power of ten, at least raw."""
+    mag = 1.0
+    while mag * 10 <= raw and mag < 1e300:
+        mag *= 10
+    while mag > raw and mag > 1e-300:
+        mag /= 10
+    for m in (1, 2, 2.5, 5):
+        if m * mag >= raw:
+            return m * mag
+    return 10 * mag
+
+
+def bar_chart(points):
+    e = html_escape
+    top = max(v for _, v, _ in points)
+    out = '<div class="bars">'
+    for label, v, tail in points:
+        w = v / top * 100 if top > 0 and v > 0 else 0
+        out += (f'<div><span>{e(label)}</span><span class="track">'
+                + (f'<i style="width:max(4px,{w:.2f}%)"></i>' if w > 0 else "")
+                + f"</span><b>{e(chart_text(v, tail))}</b></div>")
+    return out + "</div>"
+
+
+def line_chart(points):
+    import math
+    e = html_escape
+    vals = [v for _, v, _ in points]
+    lo, hi = min(vals), max(vals)       # a line shows change, so it need not start at 0 (bars do)
+    if hi == lo:
+        lo, hi = lo - 1, hi + 1
+    step = nice_step((hi - lo) / 4)
+    lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
+    compact = max(abs(lo), abs(hi)) >= 10000
+    n = len(points)
+    xs = [300.0 if n == 1 else i * 600 / (n - 1) for i in range(n)]
+    ys = [(hi - v) / (hi - lo) * 200 for v in vals]
+    base = 200.0
+    ticks = [lo + k * step for k in range(int((hi - lo) / step + 0.5) + 1)]
+    line = " ".join(f"{x:.2f},{y:.2f}" for x, y in zip(xs, ys))
+    out = ('<div class="line"><div class="plot"><svg viewBox="0 0 600 200" preserveAspectRatio="none" '
+           'aria-hidden="true">'
+           + "".join(f'<line x1="0" x2="600" y1="{(hi - t) / (hi - lo) * 200:.2f}" y2="{(hi - t) / (hi - lo) * 200:.2f}"/>'
+                     for t in ticks)
+           + f'<path class="area" d="M{xs[0]:.2f},{base:.2f}L{line.replace(" ", "L")}L{xs[-1]:.2f},{base:.2f}Z"/>'
+           + f'<polyline points="{line}"/></svg><div class="marks" aria-hidden="true">'
+           + "".join(f'<span class="tick" style="top:{(hi - t) / (hi - lo) * 100:.2f}%">'
+                     f'{e(number_format(t, False, "compact") if compact else chart_text(t))}</span>' for t in ticks)
+           + f'<i class="end" style="left:{xs[-1] / 6:.2f}%;top:{ys[-1] / 2:.2f}%"></i>')
+    width = 100.0 if n == 1 else 100 / (n - 1)
+    for (label, v, tail), x, y in zip(points, xs, ys):
+        out += (f'<span class="hit" style="left:{x / 6:.2f}%;width:{width:.2f}%;--y:{y / 2:.2f}%"><i></i>'
+                f'<span class="tip">{e(label)} <b>{e(chart_text(v, tail))}</b></span></span>')
+    shown = [0] if n == 1 else [0, (n - 1) // 2, n - 1] if n >= 3 else [0, n - 1]
+    out += "</div></div><div class=\"xs\" aria-hidden=\"true\">" + "".join(
+        f'<span style="left:{xs[i] / 6:.2f}%">{e(points[i][0])}</span>' for i in shown) + "</div>"
+    out += ('<table class="sr">' + "".join(f"<tr><th>{e(l)}</th><td>{e(chart_text(v, t))}</td></tr>"
+                                           for l, v, t in points) + "</table>")
+    return out + "</div>"
+
+
+def pie_chart(points):
+    e = html_escape
+    points = sorted([p for p in points if p[1] > 0], key=lambda p: -p[1])
+    if not points:
+        return chart_none()
+    if len(points) > CHART_COLORS:
+        rest = points[CHART_COLORS - 1:]
+        points = points[:CHART_COLORS - 1] + [("Other", sum(v for _, v, _ in rest), rest[0][2])]
+    total = sum(v for _, v, _ in points)
+    gap = 0.6 if len(points) > 1 else 0.0
+    out, at = '<div class="pie"><div class="donut"><svg viewBox="0 0 42 42" aria-hidden="true">', 0.0
+    for i, (label, v, tail) in enumerate(points):
+        share = v / total * 100
+        dash = max(share - gap, 0.2)
+        out += (f'<circle class="c{i + 1}" cx="21" cy="21" r="15.915" stroke-dasharray="{dash:.2f} {100 - dash:.2f}" '
+                f'stroke-dashoffset="{100 - at:.2f}"/>')
+        at += share
+    big = abs(total) >= 100000          # in short form, to fit in the ring
+    shown = number_format(total, False, "compact") + points[0][2][0] if big else chart_text(total, points[0][2])
+    out += (f'</svg><div class="total"><b>{e(shown)}</b><small>Total</small></div></div>'
+            '<ul class="legend">')
+    for i, (label, v, tail) in enumerate(points):
+        out += (f'<li><i class="c{i + 1}"></i><span>{e(label)}</span><b>{e(chart_text(v, tail))}</b>'
+                f"<small>{v / total * 100:.0f}%</small></li>")
+    return out + "</ul></div>"
+
+
+def chart_none():
+    return '<p class="chart-none">Nothing to show yet.</p>'
+
+
+def chart(kind, parts):
+    import math
+    points = chart_points(parts)
+    if not points or not all(math.isfinite(v) for _, v, _ in points):
+        return chart_none()
+    return {"bar chart": bar_chart, "line chart": line_chart, "pie chart": pie_chart}[kind](points)
+
+
 def app_piece(kind, parts):
     e = html_escape
     if kind == "page start":
@@ -1617,6 +1759,12 @@ def app_piece(kind, parts):
                           for i, (k, x) in enumerate(zip(kinds.ljust(len(lines), "t"), lines))) + "</div>")
     if kind == "badge":
         return badge(parts[0])
+    if kind in ("bar chart", "line chart", "pie chart"):
+        return chart(kind, parts)
+    if kind == "chart start":
+        return '<figure class="chart">' + (f"<figcaption>{e(parts[0])}</figcaption>" if parts[0] else "")
+    if kind == "chart end":
+        return "</figure>"
     if kind == "ring":
         value, total, label = parts
         v, t = number_of(value), number_of(total)

@@ -675,6 +675,9 @@ fn resolve_field_specs(kinds: &Kinds) -> Res<()> {
                 }
             }
         }
+        if k.name == "moment" && k.line == 0 {
+            continue; // the time's own fields are numbers, even with a kind "day"
+        }
         for key in &k.fields {
             if !k.field_specs.borrow().contains_key(key) {
                 if let Some(other) = kinds.by_name.get(key) {
@@ -4428,6 +4431,10 @@ impl<'a> Parser<'a> {
             // "text" and "number" are dropped before reading, "decimal" is not
             return Ok(Some(Node::Stmt(self.app_piece(&toks[2..])?)));
         }
+        if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["bar", "line", "pie"]) && w(2, &["chart"]) {
+            let kind = toks[1].value.clone();
+            return Ok(Some(Node::Stmt(self.chart_piece(&kind, &toks[3..])?)));
+        }
         if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" && toks[1].kind == "WORD" && PIECES.contains(&toks[1].value.as_str()) {
             return Ok(Some(Node::Stmt(self.app_piece(&toks[1..])?)));
         }
@@ -4491,6 +4498,51 @@ impl<'a> Parser<'a> {
             near,
             names.join(", ")
         ))
+    }
+
+    /// show a bar chart of the iops of s by the zone of s for every s in their shards [where ...].
+    /// Each point is the text "label<tab>value"; the chart adds up the values of the same label (web.c: chart).
+    fn chart_piece(&mut self, kind: &str, rest: &[Tok]) -> Res<S> {
+        let bad = format!("Write it like: show a {} chart of the iops of s by the zone of s for every s in their shards.", kind);
+        let mut rest = rest;
+        let mut title = String::new();
+        if !rest.is_empty() && rest[0].kind == "STR" {
+            // show a bar chart "IOPS by zone" of ...
+            title = rest[0].value.clone();
+            rest = &rest[1..];
+        }
+        if rest.is_empty() || !rest[0].is_word(&["of"]) {
+            return self.err(bad);
+        }
+        let body = &rest[1..];
+        let fe = top_positions(body, &["FOREACH"]);
+        if fe.is_empty() {
+            return self.err(bad);
+        }
+        let by: Vec<usize> = top_positions(&body[..fe[0]], &["BY"]).into_iter().filter(|&i| i > 0 && i + 1 < fe[0]).collect();
+        let Some(&by) = by.last() else {
+            return self.err(format!(
+                "Write what each value is shown by: show a {} chart of the iops of s by the zone of s for every s in their shards.",
+                kind
+            ));
+        };
+        let mut joined = body[..by].to_vec();
+        joined.extend(body[fe[0]..].iter().cloned());
+        let joined = Rc::new(joined);
+        self.keep.push(joined.clone()); // memo keys point into it
+        let cands = self.whole_values(&joined[..])?;
+        let found = self.choose_e(cands, &format!("what the {} chart shows", kind), body)?;
+        let lab = self.text_of(&body[by + 1..fe[0]], &format!("what the {} chart shows each value by", kind))?;
+        let points = match &found.k {
+            Ex::Comprehension { var, items, expr: Some(e), cond } => ex(Ex::Comprehension {
+                var: var.clone(),
+                items: items.clone(),
+                expr: Some(ex(Ex::Concat(vec![lab, text("\t"), builtin("chart_value", vec![e.clone()])]))),
+                cond: cond.clone(),
+            }),
+            _ => return self.err(bad),
+        };
+        Ok(self.at(St::Eval(builtin("app_show", vec![text(&format!("{} chart", kind)), points, text(&title)]))))
     }
 
     /// show a table of their shards with the columns name, zone and iops as "IOPS".
@@ -4766,6 +4818,13 @@ impl<'a> Parser<'a> {
                         if place != "screen" {
                             let shown = if kind == "ring" { "progress ring" } else { kind.as_str() };
                             return Err(fail(format!("A {} is shown on a screen: put it in on the \"...\" screen.", shown), &s));
+                        }
+                        if kind.ends_with(" chart") {
+                            // the points of the chart are worked out on the screen
+                            out.push(at(St::Reply { parts: vec![piece("chart start", vec![args[1].clone()])], buttons: vec![] }, &s));
+                            out.push(at(St::Reply { parts: vec![builtin("app_piece", vec![text(&kind), args[0].clone()])], buttons: vec![] }, &s));
+                            out.push(at(St::Reply { parts: vec![piece("chart end", vec![])], buttons: vec![] }, &s));
+                            continue;
                         }
                         if kind == "table" {
                             let list_of = |e: &E| match &e.k {

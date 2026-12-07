@@ -955,6 +955,7 @@ impl<'a> Gen<'a> {
         let at = ts.first().cloned();
         let atn = at.as_ref().map(|t| t.name().to_string()).unwrap_or_default();
         let fl = float();
+        let n = if n == "chart_value" { "thousands" } else { n }; // a chart's value is written with thousands separators
         Ok(match n {
             "sum" | "average" if t.name() == "Ratio" => self.call("ptr", &format!("pl_ratio_{}", n), &format!("ptr {}", a)),
             "to_exact" => match atn.as_str() {

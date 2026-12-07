@@ -1977,6 +1977,13 @@ impl Checker {
                 self.numeric_or_money(a0, num_msg, n == "thousands")?;
                 Ok(text_t())
             }
+            "chart_value" => {
+                // a number or money, written with thousands separators
+                let (sub3, a03) = (sub.clone(), a0.clone());
+                let msg: Msg = Rc::new(move |c| format!("A chart shows numbers, and \"{}\" is {}.", sub3, c.words(&a03, false)));
+                self.numeric_or_money(a0, msg, true)?;
+                Ok(text_t())
+            }
             "upper" | "lower" | "trim" => {
                 self.eq(&a0, &text_t(), needs_text())?;
                 Ok(text_t())

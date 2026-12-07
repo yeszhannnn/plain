@@ -282,6 +282,13 @@ class KindsOfKinds(unittest.TestCase):
         self.assertEqual(run_text(text), expected)
         self.assertEqual(native(text)[0], expected)
 
+    def test_kind_named_like_a_part_of_time(self):
+        """A kind called "day" does not change the day of the current moment."""
+        text = ('a day has a date and a weight (decimal).\nset d to a new day with date "x" and weight 1.5.\n'
+                "say the weight of d.\n")
+        self.assertEqual(run_text(text), "1.5\n")
+        self.assertEqual(native(text)[0], "1.5\n")
+
     def test_kind_errors(self):
         for text in ("a dog is a kind of beast.\n", "a dog is a kind of cat.\na cat is a kind of dog.\n",
                      "an animal has a name.\na dog is a kind of animal that has a name.\n",
@@ -649,6 +656,53 @@ class Apps(unittest.TestCase):
             exe2 = os.path.join(BUILD, "stratus-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
             self.assertEqual(browse([exe2], steps, self.FOLDER), got)
+
+    def test_charts(self):
+        """Bars, a line and a pie, drawn on the server: values of the same label added up, money kept as money,
+        many slices folded into "Other"; the same page from every compiler."""
+        program = os.path.join(BUILD, "charts.eng")
+        with open(program, "w") as f:
+            f.write('a point has a name and a size (decimal).\na sale has a label and an amount.\n'
+                    'when someone opens the app\n'
+                    '  add a new point with name "<b>" and size -3.25 to their points.\n'
+                    '  add a new point with name "b" and size 0.1 to their points.\n'
+                    '  add a new point with name "c" and size 123456789.125 to their points.\n'
+                    '  add a new point with name "b" and size 0.2 to their points.\n'
+                    '  for every n from 1 to 12, add a new point with name ("p" and then n) and size n * 1.5 to their more.\n'
+                    '  add a new sale with label "x" and amount (19.99 dollars) to their sales.\n'
+                    '  add a new sale with label "y" and amount (0.01 dollars) to their sales.\n'
+                    '  add a new sale with label "x" and amount (5.00 dollars) to their sales.\n'
+                    "that's all.\n"
+                    'on the "Home" screen\n'
+                    '  show a bar chart "Sizes" of the size of p by the name of p for every p in their points.\n'
+                    '  show a line chart of the size of p by the name of p for every p in their points.\n'
+                    '  show a pie chart of the size of p by the name of p for every p in their more.\n'
+                    '  show a line chart of x by x for every x in (0.001, 0.002 and 0.0035).\n'
+                    '  show a line chart of n by n for every n in (5 and 5).\n'
+                    '  show a pie chart of the amount of s by the label of s for every s in their sales.\n'
+                    '  show a bar chart of the size of p by the name of p for every p in their points where the size of p is more than 1000000000.\n'
+                    "that's all.\n")
+        steps = [("GET", "/home", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        page = got[0][2]
+        self.assertIn('<figure class="chart"><figcaption>Sizes</figcaption>\n<div class="bars"><div><span>&lt;b&gt;</span>'
+                      '<span class="track"></span><b>-3.25</b></div><div><span>b</span><span class="track">'
+                      '<i style="width:max(4px,0.00%)"></i></span><b>0.3</b></div>', page)
+        self.assertIn('<b>123,456,789.125</b>', page)
+        self.assertIn('<span class="tip">c <b>123,456,789.125</b></span>', page)
+        self.assertIn('<span class="tick" style="top:0.00%">150M</span>', page)
+        self.assertIn('<li><i class="c8"></i><span>Other</span><b>22.5</b><small>19%</small></li>', page)
+        self.assertIn('<span class="tick" style="top:0.00%">0.004</span>', page)
+        self.assertIn('<div class="total"><b>25.00 dollars</b>', page)
+        self.assertIn('<li><i class="c1"></i><span>x</span><b>24.99 dollars</b><small>100%</small></li>', page)
+        self.assertIn('<figure class="chart">\n<p class="chart-none">Nothing to show yet.</p>\n</figure>', page)
+        exe = os.path.join(BUILD, "charts")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            exe2 = os.path.join(BUILD, "charts-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
+            self.assertEqual(browse([exe2], steps, BUILD), got)
 
     def test_one_stylesheet(self):
         """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_files.py."""
@@ -1848,7 +1902,18 @@ class Bridge(unittest.TestCase):
 
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
+CHART_SHARDS = ('a shard has a zone and iops (number).\n'
+                'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
+
 APP_ERRORS = [
+    (CHART_SHARDS + 'on the "A" screen\n  show a bar chart of the zone of s by the zone of s for every s in their shards.\n'
+     'that\'s all.\n', 'A chart shows numbers, and "the zone of s" is text.'),
+    (CHART_SHARDS + 'on the "A" screen\n  show a pie chart of the iops of s for every s in their shards.\nthat\'s all.\n',
+     'Write what each value is shown by: show a pie chart of the iops of s by the zone of s for every s'),
+    (CHART_SHARDS + 'on the "A" screen\n  show a line chart of the iops of s by the zone of s.\nthat\'s all.\n',
+     'Write it like: show a line chart of the iops of s by the zone of s for every s in their shards.'),
+    (CHART_SHARDS + 'to draw\n  show a bar chart of the iops of s by the zone of s for every s in their shards.\n'
+     'that\'s all.\non the "A" screen\n  draw.\nthat\'s all.\n', 'A bar chart is shown on a screen'),
     ('a shard has a name and a zone.\non the "A" screen\n  show a table of their shards with the columns name and zon.\nthat\'s all.\n',
      'There is no field "zon". Did you mean "zone"?'),
     ('a shard has a name.\non the "A" screen\n  show a table of their shards.\nthat\'s all.\n', "with the columns name, zone and iops"),

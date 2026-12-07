@@ -416,6 +416,8 @@ that's all.
   `show a table of their shards with the columns name, zone and iops as "IOPS"` (sorts by a column, searches),
   `show the state of shard as a badge` (also a card's line or a table's column `state as a badge`; colors from
   `a badge saying "Healthy" is green, "Degraded" is red.`),
+  `show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards` (also `line chart`,
+  `pie chart`; the same labels are added up, so `a pie chart of 1 by the state of s …` counts),
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.

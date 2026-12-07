@@ -450,6 +450,8 @@ def resolve_field_specs(kinds):
                 raise EngError(f'I don\'t know the type "{show(raw)}". Use number, decimal, text, yes/no, '
                                f'the name of a kind, or "a list of ..." and "a table of ...".', k.line, k.file)
             k.field_specs[key] = spec
+        if k.name == "moment" and k.line == 0:      # the time's own fields are numbers, even with a kind "day"
+            continue
         for key in k.fields:
             if key not in k.field_specs and key in kinds.by_name:
                 k.field_specs[key] = ("kind", kinds.by_name[key])

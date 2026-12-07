@@ -19,7 +19,7 @@ The app section of compiler-rs/src/parser.rs does exactly the same."""
 import difflib
 import re
 
-from .core import (Assign, Builtin, Cmp, Concat, Dec, Eval, ForEach, ForRange, FuncDef, Handler, If, ListLit, Num, Print, Repeat,
+from .core import (Assign, Builtin, Cmp, Comprehension, Concat, Dec, Eval, ForEach, ForRange, FuncDef, Handler, If, ListLit, Num, Print, Repeat,
                    Reply, Text, Try, While)
 from .errors import EngError
 
@@ -191,6 +191,9 @@ def app_sentence(p, toks):
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
             is_word(toks[2], "box"):              # "text" and "number" are dropped before reading, "decimal" is not
         return app_piece(p, toks[2:])
+    if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "bar", "line", "pie") and \
+            is_word(toks[2], "chart"):
+        return chart_piece(p, toks[1].value, toks[3:])
     if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show" and toks[1].kind == "WORD" and \
             toks[1].value in PIECES:
         return app_piece(p, toks[1:])
@@ -240,6 +243,33 @@ def table_piece(p, rest, show):
             cells.append(Concat([p.one_expr(col[:j] + [Tok("WORD", "of", "of"), row_tok] + col[j:],
                                             "a column of the table")]))
     return show("table", row, items, ListLit(heads), ListLit(cells))
+
+
+def chart_piece(p, kind, rest):
+    """show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards [where ...].
+    Each point is the text "label<tab>value"; the chart adds up the values of the same label (values.chart)."""
+    from .parser import is_word, top_positions
+    bad = f"Write it like: show a {kind} chart of the iops of s by the zone of s for every s in their shards."
+    title = ""
+    if rest and rest[0].kind == "STR":           # show a bar chart "IOPS by zone" of ...
+        title, rest = rest[0].value, rest[1:]
+    if not rest or not is_word(rest[0], "of"):
+        p.err(bad)
+    body = rest[1:]
+    fe = top_positions(body, ("FOREACH",))
+    if not fe:
+        p.err(bad)
+    by = [i for i in top_positions(body[:fe[0]], ("BY",)) if 0 < i < fe[0] - 1]
+    if not by:
+        p.err(f"Write what each value is shown by: show a {kind} chart of the iops of s by the zone of s for every s "
+              f"in their shards.")
+    value, label = body[:by[-1]], body[by[-1] + 1:fe[0]]
+    found = p.choose(p.whole_values(value + body[fe[0]:]), f"what the {kind} chart shows", body)
+    lab = text_of(p, label, f"what the {kind} chart shows each value by")
+    if not isinstance(found, Comprehension) or found.expr is None:
+        p.err(bad)
+    found.expr = Concat([lab, Text("\t"), Builtin("chart_value", [found.expr])])
+    return p.at(Eval(Builtin("app_show", [Text(kind + " chart"), found, Text(title)])))
 
 
 def color_of(p, color):
@@ -426,6 +456,11 @@ def lower(root, p):
                 if where != "screen":
                     shown = "progress ring" if kind == "ring" else kind
                     fail(f'A {shown} is shown on a screen: put it in on the "..." screen.', s)
+                if kind.endswith(" chart"):       # the points of the chart are worked out on the screen
+                    out.append(at(Reply([piece("chart start", [args[1]])]), s))
+                    out.append(at(Reply([Builtin("app_piece", [Text(kind), args[0]])]), s))
+                    out.append(at(Reply([piece("chart end", [])]), s))
+                    continue
                 if kind == "table":
                     row, items, heads, cells = args
                     out.append(at(Reply([piece("table start", heads.items)]), s))

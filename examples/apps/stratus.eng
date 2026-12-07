@@ -7,6 +7,7 @@ the navigation bar has "Overview", "Shards" and "New shard".
 a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.
 
 a shard has a name, a zone, a state and iops (number).
+a reading has a time and iops (number).
 
 when someone opens the app
   add a new shard with name "SHD-EU-01", zone "eu-west", state "Healthy" and iops 1240 to their shards.
@@ -15,6 +16,8 @@ when someone opens the app
   add a new shard with name "SHD-EU-04", zone "eu-north", state "Healthy" and iops 2210 to their shards.
   add a new shard with name "SHD-US-05", zone "us-west", state "Degraded" and iops 95 to their shards.
   add a new shard with name "SHD-AP-06", zone "ap-east", state "Healthy" and iops 1730 to their shards.
+  set loads to 5200, 4800, 5600, 6900, 8100, 7400 and 6505.
+  for every n from 1 to 7, add a new reading with time ((n * 3) and then ":00") and iops item n of loads to their readings.
 that's all.
 
 on the "Overview" screen
@@ -23,6 +26,12 @@ on the "Overview" screen
     show a stat "Shards" with the number of items in their shards.
     show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards) with thousands separators.
     show a stat "Rebalancing" with the number of items in (every s in their shards where the state of s is "Rebalancing").
+  that's all.
+  show a title "IOPS today".
+  show a line chart of the iops of r by the time of r for every r in their readings.
+  in two columns
+    show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards.
+    show a pie chart "Shards by state" of 1 by the state of s for every s in their shards.
   that's all.
   show a title "Busiest shards".
   in two columns
