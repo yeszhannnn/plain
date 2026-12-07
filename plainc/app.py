@@ -210,13 +210,34 @@ def app_sentence(p, toks):
         if k[1] != "NUM" or str(toks[1].value) not in ("2", "3", "4"):
             p.err("Write it like: in two columns (two, three or four).")
         layout, cut = f"cols cols-{toks[1].value}", 3               # in two columns
+    elif len(toks) >= 3 and is_word(toks[0], "in") and k[1] == "STR" and is_word(toks[2], "tab"):
+        layout, cut = "tab", 3                                      # in the "List" tab
+    elif len(toks) >= 3 and is_word(toks[0], "in") and is_word(toks[1], "section") and k[2] == "STR":
+        end = next((i for i in range(3, len(toks)) if k[i] == "COMMA"), len(toks))
+        if [t.value for t in toks[3:end]] != ["that", "opens", "and", "closes"]:
+            p.err('Write it like: in a section "Advanced" that opens and closes, with the parts on the next lines and '
+                  'then that\'s all.')
+        layout, cut = "fold", end                                   # in a section "Advanced" that opens and closes
+    elif len(toks) >= 3 and is_word(toks[0], "in") and is_word(toks[1], "dialog") and k[2] == "STR":
+        end = next((i for i in range(3, len(toks)) if k[i] == "COMMA"), len(toks))
+        head, sign = icon_of(p, toks[2:end])
+        if len(head) != 1:
+            p.err('Write it like: in a dialog "New shard", with the parts on the next lines and then that\'s all.')
+        layout, cut = "dialog", end                                 # in a dialog "New shard" (with the icon "plus")
     if layout is not None:
-        cond = Builtin("app_layout", [Text(layout)])
+        if layout in ("tab", "fold"):
+            cond = Builtin("app_layout", [Text(layout), Text(toks[1 if layout == "tab" else 2].value)])
+        elif layout == "dialog":
+            cond = Builtin("app_layout", [Text(layout), Text(toks[2].value), Text(sign)])
+        else:
+            cond = Builtin("app_layout", [Text(layout)])
         if len(toks) == cut:
             return p.at(Handler(cond))
         if k[cut] != "COMMA":
             p.err("Write it like: side by side, show ... , or with the parts on the next lines and then that's all.")
         return p.at(Handler(cond, [p.sentence(strip_commas(toks[cut + 1:]))]))
+    if k[0] == "ASK" and len(toks) >= 3 and is_word(toks[-1], "first"):          # ask "Delete every shard?" first
+        return p.at(Eval(Builtin("app_ask", [text_of(p, toks[1:-1], "the question")])))
     if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
         return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
@@ -544,6 +565,14 @@ def lower(root, p):
     started = lambda: var("__started", "their start")
     piece = lambda kind, parts: Builtin("app_piece", [Text(kind), ListLit(parts)])
 
+    asks = {}          # label -> the question asked before its tap (ask "..." first)
+    for s in taps:
+        if s.body and isinstance(s.body[0], Eval) and is_app_marker(s.body[0].expr, "app_ask"):
+            label = s.cond.args[0].value
+            if label in asks:
+                fail(f'Two rules for "{label}" ask a question first: keep one.', s)
+            asks[label] = s.body[0].expr.args[0]
+            s.body = s.body[1:]
     buttons = {}       # label -> screens it is on, in order
     inputs = {}        # screen -> [(kind, var, field name)]
 
@@ -551,9 +580,12 @@ def lower(root, p):
         node.line, node.file = src.line, src.file
         return node
 
+    def is_tab(s):
+        return isinstance(s, Handler) and is_app_marker(s.cond, "app_layout") and s.cond.args[0].value == "tab"
+
     def convert(stmts, where, screen):
         out = []
-        for s in stmts:
+        for i, s in enumerate(stmts):
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_show"):
                 kind, args = s.expr.args[0].value, s.expr.args[1:]
                 if kind == "popup":
@@ -581,6 +613,8 @@ def lower(root, p):
                     if screen not in buttons[label]:
                         buttons[label].append(screen)
                     parts = [Text(label), Text("/tap/" + slug(label))] + list(args[1:])     # and its icon
+                    if label in asks:                     # the question asked before the tap: when the screen is made
+                        parts = parts[:3] + [Text("")] * (3 - len(parts)) + [asks[label]]
                 elif kind.endswith(" box") or kind == "choice":
                     v = args[1]
                     field = "f-" + slug(v.name[len(USER):])
@@ -590,6 +624,9 @@ def lower(root, p):
                     parts = list(args)
                 out.append(at(Reply([piece(kind, parts)]), s))
                 continue
+            if isinstance(s, Eval) and is_app_marker(s.expr, "app_ask"):
+                fail('Ask "..." first goes at the start of when someone taps "...": the question is asked before the '
+                     'tap does anything.', s)
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_goto"):
                 name = s.expr.args[0].value
                 if name not in names:
@@ -599,11 +636,40 @@ def lower(root, p):
                 out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
                 continue
             if isinstance(s, Handler) and is_app_marker(s.cond, "app_layout"):
+                kind = s.cond.args[0].value
                 if where != "screen":
-                    fail('Side by side and columns arrange the parts of a screen: put them in on the "..." screen.', s)
-                out.append(at(Reply([piece("group start", [s.cond.args[0]])]), s))
+                    what = {"tab": "Tabs are shown on a screen: put them",
+                            "fold": "A section that opens and closes is shown on a screen: put it",
+                            "dialog": "A dialog is shown on a screen: put it"}.get(
+                        kind, "Side by side and columns arrange the parts of a screen: put them")
+                    fail(f'{what} in on the "..." screen.', s)
+                if kind == "tab":
+                    first, last = i == 0 or not is_tab(stmts[i - 1]), i + 1 == len(stmts) or not is_tab(stmts[i + 1])
+                    if first:
+                        run = []
+                        for t in stmts[i:]:
+                            if not is_tab(t):
+                                break
+                            label = t.cond.args[1].value
+                            if label in run:
+                                fail(f'The "{label}" tab is written twice in these tabs.', t)
+                            run.append(label)
+                        if len(run) < 2:
+                            fail(f'Tabs come in twos or more: after in the "{run[0]}" tab ... that\'s all, write the '
+                                 f'next one, like in the "Settings" tab ... that\'s all.', s)
+                        out.append(at(Reply([piece("tabs start", [Text(x) for x in run])]), s))
+                    out.append(at(Reply([piece("tab start", [Text("first" if first else "")])]), s))
+                    out += convert(s.body, where, screen)
+                    out.append(at(Reply([piece("tab end", [])]), s))
+                    if last:
+                        out.append(at(Reply([piece("tabs end", [])]), s))
+                    continue
+                start, end, args = {"fold": ("fold start", "fold end", s.cond.args[1:]),
+                                    "dialog": ("dialog start", "dialog end", s.cond.args[1:])}.get(
+                    kind, ("group start", "group end", s.cond.args[:1]))
+                out.append(at(Reply([piece(start, list(args))]), s))
                 out += convert(s.body, where, screen)
-                out.append(at(Reply([piece("group end", [])]), s))
+                out.append(at(Reply([piece(end, [])]), s))
                 continue
             if isinstance(s, If) and where == "screen" and is_empty_test(s.cond):
                 # when their shards are empty, say "No shards yet": what a screen shows when there is nothing yet

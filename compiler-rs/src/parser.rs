@@ -3677,8 +3677,31 @@ const GROUP_STARTS: [&str; 7] = ["if", "while", "for", "repeat", "try", "when", 
 fn opens_group(text: &str) -> bool {
     let words: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
     let first = words.first().cloned().unwrap_or_default();
+    // in the "List" tab, in a section "Advanced" that opens and closes, in a dialog "New shard"
+    let mut marked_text = String::new();
+    let (mut quoted, mut escaped) = (false, false);
+    for c in text.chars() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                quoted = false;
+                marked_text.push_str(" \"q\" ");
+            }
+        } else if c == '"' {
+            quoted = true;
+        } else {
+            marked_text.push(c);
+        }
+    }
+    let marked: Vec<String> =
+        marked_text.to_lowercase().split_whitespace().filter(|w| !["the", "a", "an"].contains(w)).map(String::from).collect();
+    let three: Vec<&str> = marked.iter().take(3).map(String::as_str).collect();
     let layout = (words.len() >= 2 && words[0] == "side" && words[1] == "by")
-        || (words.len() >= 3 && words[0] == "in" && words[2].starts_with("column"));
+        || (words.len() >= 3 && words[0] == "in" && words[2].starts_with("column"))
+        || [["in", "\"q\"", "tab"], ["in", "section", "\"q\""], ["in", "dialog", "\"q\""]].iter().any(|p| three == p);
     if !GROUP_STARTS.contains(&first.as_str()) && !layout {
         return false;
     }
@@ -4517,9 +4540,40 @@ impl<'a> Parser<'a> {
             }
             layout = Some(format!("cols cols-{}", cols)); // in two columns
         }
+        let bad = "Write it like: side by side, show ... , or with the parts on the next lines and then that's all.";
         if let Some(layout) = layout {
             let cond = builtin("app_layout", vec![text(&layout)]);
-            return header(self, cond, 3, "Write it like: side by side, show ... , or with the parts on the next lines and then that's all.");
+            return header(self, cond, 3, bad);
+        }
+        if n >= 3 && w(0, &["in"]) && k[1] == "STR" && w(2, &["tab"]) {
+            // in the "List" tab
+            let cond = builtin("app_layout", vec![text("tab"), text(&toks[1].value)]);
+            return header(self, cond, 3, bad);
+        }
+        if n >= 3 && w(0, &["in"]) && w(1, &["section"]) && k[2] == "STR" {
+            // in a section "Advanced" that opens and closes
+            let end = (3..n).find(|&i| k[i] == "COMMA").unwrap_or(n);
+            let words: Vec<&str> = toks[3..end].iter().map(|t| t.value.as_str()).collect();
+            if words != ["that", "opens", "and", "closes"] {
+                return self.err("Write it like: in a section \"Advanced\" that opens and closes, with the parts on the next lines and then that's all.");
+            }
+            let cond = builtin("app_layout", vec![text("fold"), text(&toks[2].value)]);
+            return header(self, cond, end, bad);
+        }
+        if n >= 3 && w(0, &["in"]) && w(1, &["dialog"]) && k[2] == "STR" {
+            // in a dialog "New shard" (with the icon "plus")
+            let end = (3..n).find(|&i| k[i] == "COMMA").unwrap_or(n);
+            let (head, sign) = self.icon_of(&toks[2..end])?;
+            if head.len() != 1 {
+                return self.err("Write it like: in a dialog \"New shard\", with the parts on the next lines and then that's all.");
+            }
+            let cond = builtin("app_layout", vec![text("dialog"), text(&toks[2].value), text(&sign)]);
+            return header(self, cond, end, bad);
+        }
+        if k[0] == "ASK" && n >= 3 && w(n - 1, &["first"]) {
+            // ask "Delete every shard?" first
+            let q = self.text_of(&toks[1..n - 1], "the question")?;
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_ask", vec![q]))))));
         }
         if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
@@ -4977,6 +5031,19 @@ impl<'a> Parser<'a> {
 
         struct Ctx<'n> {
             names: &'n IndexMap<String, String>,
+            asks: &'n IndexMap<String, E>, // label -> the question asked before its tap (ask "..." first)
+        }
+        fn is_tab(s: &S) -> bool {
+            match &s.k {
+                St::Handler { cond, .. } => app_marker(cond, "app_layout").is_some_and(|a| matches!(&a[0].k, Ex::Text(t) if t == "tab")),
+                _ => false,
+            }
+        }
+        fn text_value(e: &E) -> String {
+            match &e.k {
+                Ex::Text(t) => t.clone(),
+                _ => String::new(),
+            }
         }
         fn convert(
             p: &mut Parser,
@@ -4991,8 +5058,12 @@ impl<'a> Parser<'a> {
             let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
             let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
             let mut out = Vec::new();
-            for s in stmts {
+            let all = stmts.clone();
+            for (i, s) in stmts.into_iter().enumerate() {
                 if let St::Eval(e) = &s.k {
+                    if app_marker(e, "app_ask").is_some() {
+                        return Err(fail("Ask \"...\" first goes at the start of when someone taps \"...\": the question is asked before the tap does anything.".into(), &s));
+                    }
                     if let Some(args) = app_marker(e, "app_show") {
                         let kind = match &args[0].k {
                             Ex::Text(t) => t.clone(),
@@ -5043,6 +5114,13 @@ impl<'a> Parser<'a> {
                             }
                             let mut parts = vec![text(&label), text(&format!("/tap/{}", app_slug(&label)))];
                             parts.extend(args[1..].iter().cloned()); // and its icon
+                            if let Some(q) = ctx.asks.get(&label) {
+                                // the question asked before the tap: worked out when the screen is made
+                                while parts.len() < 3 {
+                                    parts.push(text(""));
+                                }
+                                parts.push(q.clone());
+                            }
                             parts
                         } else if kind.ends_with(" box") || kind == "choice" {
                             let v = args[1].clone();
@@ -5080,13 +5158,60 @@ impl<'a> Parser<'a> {
                 }
                 if let St::Handler { cond, body } = &s.k {
                     if let Some(args) = app_marker(cond, "app_layout") {
+                        let kind = text_value(&args[0]);
                         if place != "screen" {
-                            return Err(fail("Side by side and columns arrange the parts of a screen: put them in on the \"...\" screen.".into(), &s));
+                            let what = match kind.as_str() {
+                                "tab" => "Tabs are shown on a screen: put them",
+                                "fold" => "A section that opens and closes is shown on a screen: put it",
+                                "dialog" => "A dialog is shown on a screen: put it",
+                                _ => "Side by side and columns arrange the parts of a screen: put them",
+                            };
+                            return Err(fail(format!("{} in on the \"...\" screen.", what), &s));
                         }
-                        out.push(at(St::Reply { parts: vec![piece("group start", vec![args[0].clone()])], buttons: vec![] }, &s));
+                        let reply = |kind: &str, parts: Vec<E>| at(St::Reply { parts: vec![piece(kind, parts)], buttons: vec![] }, &s);
                         let b = body.borrow().clone();
+                        if kind == "tab" {
+                            let first = i == 0 || !is_tab(&all[i - 1]);
+                            let last = i + 1 == all.len() || !is_tab(&all[i + 1]);
+                            if first {
+                                let mut run: Vec<String> = Vec::new();
+                                for t in &all[i..] {
+                                    if !is_tab(t) {
+                                        break;
+                                    }
+                                    let label = match &t.k {
+                                        St::Handler { cond, .. } => text_value(&app_marker(cond, "app_layout").unwrap()[1]),
+                                        _ => String::new(),
+                                    };
+                                    if run.contains(&label) {
+                                        return Err(fail(format!("The \"{}\" tab is written twice in these tabs.", label), t));
+                                    }
+                                    run.push(label);
+                                }
+                                if run.len() < 2 {
+                                    return Err(fail(
+                                        format!("Tabs come in twos or more: after in the \"{}\" tab ... that's all, write the next one, like in the \"Settings\" tab ... that's all.", run[0]),
+                                        &s,
+                                    ));
+                                }
+                                out.push(reply("tabs start", run.iter().map(|x| text(x)).collect()));
+                            }
+                            out.push(reply("tab start", vec![text(if first { "first" } else { "" })]));
+                            out.extend(convert(p, ctx, b, place, screen, buttons, inputs)?);
+                            out.push(reply("tab end", vec![]));
+                            if last {
+                                out.push(reply("tabs end", vec![]));
+                            }
+                            continue;
+                        }
+                        let (start, end, parts) = match kind.as_str() {
+                            "fold" => ("fold start", "fold end", args[1..].to_vec()),
+                            "dialog" => ("dialog start", "dialog end", args[1..].to_vec()),
+                            _ => ("group start", "group end", vec![args[0].clone()]),
+                        };
+                        out.push(reply(start, parts));
                         out.extend(convert(p, ctx, b, place, screen, buttons, inputs)?);
-                        out.push(at(St::Reply { parts: vec![piece("group end", vec![])], buttons: vec![] }, &s));
+                        out.push(reply(end, vec![]));
                         continue;
                     }
                 }
@@ -5140,13 +5265,29 @@ impl<'a> Parser<'a> {
             Ok(out)
         }
 
-        let ctx = Ctx { names: &names };
         let body_of = |s: &S| -> Vec<S> {
             match &s.k {
                 St::Handler { body, .. } => body.borrow().clone(),
                 _ => vec![],
             }
         };
+        let ask_of = |s: &S| -> Option<E> {
+            match body_of(s).first().map(|f| &f.k) {
+                Some(St::Eval(e)) => app_marker(e, "app_ask").map(|a| a[0].clone()),
+                _ => None,
+            }
+        };
+        let mut asks: IndexMap<String, E> = IndexMap::new();
+        for s in &taps {
+            if let Some(q) = ask_of(s) {
+                let label = cond_of(s);
+                if asks.contains_key(&label) {
+                    return Err(fail(format!("Two rules for \"{}\" ask a question first: keep one.", label), s));
+                }
+                asks.insert(label, q);
+            }
+        }
+        let ctx = Ctx { names: &names, asks: &asks };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {
@@ -5254,7 +5395,11 @@ impl<'a> Parser<'a> {
                     ));
                 }
             }
-            let b = convert(self, &ctx, body_of(s), "tap", "", &mut buttons, &mut inputs)?;
+            let mut tb = body_of(s);
+            if ask_of(s).is_some() {
+                tb.remove(0); // asked on the screen, before the tap
+            }
+            let b = convert(self, &ctx, tb, "tap", "", &mut buttons, &mut inputs)?;
             let mut all = first;
             all.extend(b);
             made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));

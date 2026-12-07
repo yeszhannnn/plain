@@ -39,4 +39,82 @@
       });
     }
   });
+  // Tabs: a click or the arrow keys pick one; the choice is kept while the visitor stays (also after a tap).
+  document.querySelectorAll(".tabs").forEach(function (box, n) {
+    var tabs = [].slice.call(box.querySelector(".tablist").children);
+    var panels = [].slice.call(box.children).filter(function (c) { return c.getAttribute("role") == "tabpanel"; });
+    var key = "tab " + location.pathname + " " + n;
+    var pick = function (i, focus) {
+      tabs.forEach(function (t, j) {
+        t.setAttribute("aria-selected", i == j ? "true" : "false");
+        t.tabIndex = i == j ? 0 : -1;
+        panels[j].hidden = i != j;
+      });
+      if (focus) tabs[i].focus();
+      try { sessionStorage.setItem(key, i); } catch (e) {}
+    };
+    tabs.forEach(function (t, i) {
+      t.id = "tab-" + n + "-" + i;
+      panels[i].id = "panel-" + n + "-" + i;
+      panels[i].tabIndex = 0;
+      t.setAttribute("aria-controls", panels[i].id);
+      panels[i].setAttribute("aria-labelledby", t.id);
+      t.addEventListener("click", function () { pick(i); });
+      t.addEventListener("keydown", function (e) {
+        var to = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1}[e.key];
+        if (to === undefined) return;
+        e.preventDefault();
+        pick((to + tabs.length) % tabs.length, true);
+      });
+    });
+    var kept = null;
+    try { kept = sessionStorage.getItem(key); } catch (e) {}
+    if (kept !== null && tabs[+kept]) pick(+kept);
+  });
+  // Dialogs: the button before a dialog opens it; Close, Escape or a click outside it closes it.
+  var outside = function (d, e) {
+    var r = d.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  document.querySelectorAll("dialog.dialog").forEach(function (d) {
+    d.previousElementSibling.addEventListener("click", function () { d.showModal(); });
+    d.querySelector(".close").addEventListener("click", function () { d.close(); });
+    d.addEventListener("click", function (e) { if (e.target == d && outside(d, e)) d.close(); });
+  });
+  // Asking first (ask "..." first): the question in a dialog; only its second button sends the form.
+  var ask = null, asking = null;
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button[data-ask]");
+    if (!b || b.dataset.asked) return;
+    e.preventDefault();
+    if (!ask) {
+      ask = document.createElement("dialog");
+      ask.className = "dialog ask";
+      ask.setAttribute("role", "alertdialog");
+      ask.appendChild(document.createElement("p")).id = "ask-text";
+      ask.setAttribute("aria-describedby", "ask-text");
+      var row = ask.appendChild(document.createElement("div")), no = document.createElement("button");
+      row.className = "actions";
+      no.type = "button";
+      no.className = "quiet";
+      no.textContent = "Cancel";
+      no.addEventListener("click", function () { ask.close(); });
+      row.appendChild(no);
+      var yes = row.appendChild(document.createElement("button"));
+      yes.type = "button";
+      yes.addEventListener("click", function () {
+        ask.close();
+        asking.dataset.asked = "1";
+        asking.click();
+        delete asking.dataset.asked;
+      });
+      ask.addEventListener("click", function (e) { if (e.target == ask && outside(ask, e)) ask.close(); });
+      document.body.appendChild(ask);
+    }
+    asking = b;
+    ask.querySelector("p").textContent = b.dataset.ask;
+    ask.querySelector(".actions button:last-child").textContent = b.textContent;
+    ask.showModal();
+    ask.querySelector(".quiet").focus();
+  });
 })();

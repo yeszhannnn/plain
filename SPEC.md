@@ -911,6 +911,7 @@ Screens and taps:
 - `when someone opens the app … that's all.` runs once for each visitor, before their first screen: the place to give `their …` values to start with.
 - `when someone taps "Save Workout" … that's all.` runs when the button is pressed (also `presses`, `clicks`). First the boxes and choices of the screen the button is on are read into their names; then the sentences run; then the next screen is shown: the one named by `go to the "X" screen`, or else the same screen again.
 - `show a popup "…"` in a tap (or in `when someone opens the app`) shows the text on the next screen, once.
+- `ask "Delete every shard?" first.` as the first sentence of a tap asks the question before the tap is sent: a dialog with the question, Cancel and the button's words; only the second sends it. The question may be made of values (`ask "Delete " and then the number of items in their shards and then " shards?" first.`); it is worked out when the screen is shown.
 - `their …` is the memory of each visitor (9.7): their own workouts, their own goal. `remember everything in "app.json".` keeps it between runs.
 
 Parts of a screen (`show a …`); each text may be joined with `and then` from any values:
@@ -941,6 +942,9 @@ buttons keep a size made for reading. A group arranges the parts written in it, 
 |---|---|
 | `side by side … that's all.` | in a row, as many as fit (at least 150 pixels each), on the next line if they don't; stats become tiles with the value large under the name |
 | `in two columns … that's all.` (`three`, `four`) | in a grid: one column on a phone, two on a tablet, the number written on a computer |
+| `in the "List" tab … that's all.` | a tab: tabs written one after another are one row of tabs over a line, and only the chosen tab's parts are shown (the first at first). A click or the arrow keys pick another; the choice is kept while the visitor stays, also after a tap. Two or more, each name once |
+| `in a section "Advanced" that opens and closes … that's all.` | a card with the name, closed at first; a click opens it to show the parts (and closes it again) |
+| `in a dialog "New shard" … that's all.` (`with the icon "plus"`) | a button with the name that opens a dialog with the name and the parts: in the middle of a computer's screen, at the bottom of a phone's. Close, Escape or a click outside it closes it; a button in it works as on the screen |
 
 A group on one line takes a comma: `side by side, for every s in their shards, show a card with the name of s.`
 
@@ -982,7 +986,7 @@ blindness can tell apart, a step brighter on a dark theme), its words in the col
 thousands separators (money with its places and name), the lines of a line chart in short form from 10,000 (`20K`).
 A chart with no points says "Nothing to show yet.". A line chart also has a table of its points for screen readers.
 
-What the compiler checks: a chart of values that are not numbers; an icon not in the set; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+What the compiler checks: a chart of values that are not numbers; an icon not in the set; a lone tab or a tab named twice in one row; `ask … first` anywhere but at the start of a tap; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
 
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.

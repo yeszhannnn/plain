@@ -2140,6 +2140,8 @@ def opens_group(text):
     """Whether a sentence would open a group (no comma or colon outside quotes), judged by its words only."""
     words = [w.lower() for w in text.split()]
     layout = words[:2] == ["side", "by"] or (len(words) >= 3 and words[0] == "in" and words[2].startswith("column"))
+    marked = [w for w in re.sub(r'"(?:[^"\\]|\\.)*"', ' "q" ', text).lower().split() if w not in ("the", "a", "an")]
+    layout = layout or marked[:3] in (["in", '"q"', "tab"], ["in", "section", '"q"'], ["in", "dialog", '"q"'])
     if not words or (words[0] not in GROUP_STARTS and not layout):
         return False
     outside = re.sub(r'"(?:[^"\\]|\\.)*"', "", text)

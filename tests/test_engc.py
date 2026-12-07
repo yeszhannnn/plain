@@ -801,6 +801,44 @@ class Apps(unittest.TestCase):
             subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
             self.assertEqual(browse([exe], steps, BUILD), got)
 
+    def test_tabs_sections_dialogs(self):
+        """Tabs, a section that opens and closes, a dialog, and a question asked before a tap; the same page from
+        every compiler."""
+        program = os.path.join(BUILD, "tabs.eng")
+        with open(program, "w") as f:
+            f.write('on the "Home" screen\n  in a dialog "New note" with the icon "plus"\n'
+                    '    show a text box "Note" as their note.\n    show a button "Save".\n  that\'s all.\n'
+                    '  in the "Notes" tab\n    for every n in their notes, say n.\n  that\'s all.\n'
+                    '  in the "Settings" tab\n    in a section "Danger zone" that opens and closes\n'
+                    '      show a button "Delete all".\n    that\'s all.\n  that\'s all.\nthat\'s all.\n'
+                    'when someone taps "Save", add their note to their notes.\n'
+                    'when someone taps "Delete all"\n'
+                    '  ask "Delete " and then the number of items in their notes and then " notes?" first.\n'
+                    '  set their notes to an empty list.\nthat\'s all.\n')
+        steps = [("GET", "/home", {}), ("POST", "/tap/save", {"_back": "/home", "f-note": "milk"}),
+                 ("GET", "/home", {}), ("POST", "/tap/delete-all", {"_back": "/home"}), ("GET", "/home", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        page = got[0][2]
+        self.assertIn('<div class="tabs"><div class="tablist" role="tablist"><button type="button" role="tab" '
+                      'aria-selected="true">Notes</button><button type="button" role="tab" aria-selected="false" '
+                      'tabindex="-1">Settings</button></div>', page)
+        self.assertIn('<section class="panel" role="tabpanel">\n</section>\n<section class="panel" role="tabpanel" '
+                      'hidden>\n<details class="fold"><summary>Danger zone</summary><div class="fold-body">', page)
+        self.assertIn('</svg>New note</button><dialog class="dialog" aria-label="New note"><header><h2>New note</h2>'
+                      '<button type="button" class="close" aria-label="Close">', page)
+        self.assertIn('<button type="submit" formaction="/tap/delete-all" data-ask="Delete 0 notes?">Delete all</button>',
+                      page)
+        self.assertIn('data-ask="Delete 1 notes?"', got[2][2])
+        self.assertIn("<p>milk</p>", got[2][2])
+        self.assertNotIn("<p>milk</p>", got[4][2])
+        exe = os.path.join(BUILD, "tabs")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            exe = os.path.join(BUILD, "tabs-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, BUILD), got)
+
     def test_one_stylesheet(self):
         """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_files.py."""
         p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_files.py"), "--check"],
@@ -2003,6 +2041,15 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('on the "A" screen\n  in the "One" tab, say 1.\nthat\'s all.\n', 'Tabs come in twos or more'),
+    ('on the "A" screen\n  in the "X" tab, say 1.\n  in the "X" tab, say 2.\nthat\'s all.\n',
+     'The "X" tab is written twice in these tabs.'),
+    ('on the "A" screen\n  show a button "Go".\nthat\'s all.\nwhen someone taps "Go"\n  say 1.\n'
+     '  ask "Sure?" first.\nthat\'s all.\n', 'Ask "..." first goes at the start of when someone taps'),
+    ('to helper, in a dialog "D", say 1.\non the "A" screen\n  say 1.\nthat\'s all.\n',
+     'A dialog is shown on a screen'),
+    ('on the "A" screen\n  in a section "More" that opens, say 1.\nthat\'s all.\n',
+     'in a section "Advanced" that opens and closes'),
     ('on the "A" screen\n  show a heading "X" with the icon "sheild".\nthat\'s all.\n',
      'There is no icon "sheild". Did you mean "shield"? The icons are: activity, alert,'),
     ('on the "A" screen\n  show a title "X" with the icon 5.\nthat\'s all.\n',

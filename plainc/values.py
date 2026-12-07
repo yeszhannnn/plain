@@ -1770,6 +1770,27 @@ def app_piece(kind, parts):
         return f'<div class="{e(parts[0])}">'
     if kind == "group end":
         return "</div>"
+    if kind == "tabs start":                   # app.js moves between the tabs (arrow keys too) and keeps the choice
+        return ('<div class="tabs"><div class="tablist" role="tablist">'
+                + "".join(f'<button type="button" role="tab" aria-selected="{"true" if i == 0 else "false"}"'
+                          f'{"" if i == 0 else " tabindex=\"-1\""}>{e(t)}</button>' for i, t in enumerate(parts))
+                + "</div>")
+    if kind == "tab start":
+        return '<section class="panel" role="tabpanel"' + ("" if parts[0] else " hidden") + ">"
+    if kind == "tab end":
+        return "</section>"
+    if kind == "tabs end":
+        return "</div>"
+    if kind == "fold start":
+        return f'<details class="fold"><summary>{e(parts[0])}</summary><div class="fold-body">'
+    if kind == "fold end":
+        return "</div></details>"
+    if kind == "dialog start":                 # the button that opens it, then the dialog (app.js opens it)
+        return (f'<button type="button" class="opens">{icon(parts[1])}{e(parts[0])}</button>'
+                f'<dialog class="dialog" aria-label="{e(parts[0])}"><header><h2>{e(parts[0])}</h2>'
+                f'<button type="button" class="close" aria-label="Close">{icon("close")}</button></header>')
+    if kind == "dialog end":
+        return "</dialog>"
     if kind == "heading":
         return f"<h1>{icon(nth(parts, 1))}{e(parts[0])}</h1>"
     if kind == "title":
@@ -1810,7 +1831,8 @@ def app_piece(kind, parts):
     if kind == "link":
         return f'<a class="link" href="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</a>'
     if kind == "button":
-        return f'<button type="submit" formaction="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</button>'
+        ask = f' data-ask="{e(parts[3])}"' if len(parts) > 3 and parts[3] else ""     # app.js asks before sending
+        return f'<button type="submit" formaction="{e(parts[1])}"{ask}>{icon(nth(parts, 2))}{e(parts[0])}</button>'
     if kind in ("text box", "number box", "decimal box"):
         label, name, value = parts
         typ = {"text box": "", "number box": ' type="number" inputmode="numeric"',

@@ -135,6 +135,66 @@ nav.bar .icon { width: 22px; height: 22px; vertical-align: 0 }
 .empty button, .empty a.link { width: auto; min-width: 0; margin: 12px 0 0; padding: 11px 22px }
 .empty a.link { padding: 0 }
 
+/* tabs (in the "List" tab ...): a row of names over a line, the chosen one marked in the accent color */
+.tabs { margin: 0 0 var(--space-3) }
+.tablist {
+  display: flex; gap: 2px; margin: 0 0 var(--space-4); border-bottom: 1px solid var(--line); overflow-x: auto;
+  scrollbar-width: none
+}
+.tablist button {
+  width: auto; min-width: 0; margin: 0 0 -1px; padding: 10px 14px; border-radius: 0; background: none; color: var(--muted);
+  font-weight: 600; white-space: nowrap; border-bottom: 2px solid transparent;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease)
+}
+.tablist button:hover { color: var(--fg); filter: none }
+.tablist button:active { transform: none }
+.tablist button[aria-selected=true] { color: var(--fg); border-bottom-color: var(--accent) }
+.panel:focus-visible { outline-offset: 6px; border-radius: 4px }
+
+/* a section that opens and closes: its title in a card with a chevron that turns */
+.fold {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-1);
+  margin: 0 0 var(--space-3)
+}
+.fold summary {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px var(--space-4);
+  font-weight: 650; cursor: pointer; list-style: none; border-radius: inherit
+}
+.fold summary::-webkit-details-marker { display: none }
+.fold summary::after {
+  content: ""; width: 7px; height: 7px; margin-right: 4px; border: solid var(--muted); border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg); transition: transform var(--fast) var(--ease)
+}
+.fold[open] summary::after { transform: translateY(2px) rotate(-135deg) }
+.fold-body { padding: 2px var(--space-4) var(--space-4) }
+.fold-body > :last-child { margin-bottom: 0 }
+
+/* dialogs: in the middle of a computer's screen, at the bottom of a phone's; the question of ask "..." first */
+dialog.dialog {
+  width: min(520px, calc(100vw - 32px)); max-height: calc(100vh - 64px); padding: var(--space-5); color: var(--fg);
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-l); box-shadow: var(--shadow-2)
+}
+dialog.dialog[open] { animation: rise var(--fast) var(--ease) }
+dialog.dialog::backdrop { background: rgb(0 0 0 / .45); backdrop-filter: blur(2px) }
+@keyframes rise { from { opacity: 0; transform: translateY(10px) scale(.98) } }
+dialog.dialog header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 var(--space-4) }
+dialog.dialog header h2 { margin: 0; color: var(--fg); font-size: 18px; letter-spacing: -.01em; text-transform: none }
+dialog .close {
+  display: grid; place-items: center; width: 36px; height: 36px; min-width: 0; margin: 0 -8px 0 0; padding: 0;
+  color: var(--muted); background: transparent; border-radius: var(--radius-m)
+}
+dialog .close:hover { color: var(--fg); background: var(--soft); filter: none }
+dialog .close .icon { width: 18px; height: 18px; vertical-align: 0 }
+dialog.ask { width: min(420px, calc(100vw - 32px)) }
+dialog.ask p { margin: 0 0 var(--space-5); font-size: 16px; line-height: 1.5 }
+.actions { display: flex; justify-content: flex-end; gap: 10px }
+.actions button { width: auto; min-width: 0; margin: 0; padding: 11px 20px }
+.actions .quiet { color: var(--fg); background: var(--soft) }
+@media (max-width: 599px) {
+  dialog.dialog { width: 100%; max-width: 100%; margin: auto 0 0; border-radius: var(--radius-l) var(--radius-l) 0 0 }
+  .actions button { flex: 1 }
+}
+
 /* badges: a word in a colored pill with a dot; "a badge saying "Healthy" is green" sets --b for that word */
 .badge {
   --b: var(--muted); display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px;
@@ -250,15 +310,16 @@ body.cards-glass {
   background-attachment: fixed
 }
 .cards-glass .card, .cards-glass .stat, .cards-glass .ring, .cards-glass .chart, .cards-glass .table .scroll,
-.cards-glass nav.bar, .cards-glass input, .cards-glass select {
+.cards-glass .fold, .cards-glass nav.bar, .cards-glass input, .cards-glass select {
   background-color: color-mix(in srgb, var(--card) 58%, transparent);
   border-color: color-mix(in srgb, var(--fg) 11%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5)
 }
 .cards-glass .table th { background: color-mix(in srgb, var(--soft) 50%, transparent) }
 .cards-outlined .card, .cards-outlined .stat, .cards-outlined .ring, .cards-outlined .chart,
-.cards-outlined .table .scroll { background: transparent; box-shadow: none }
-.cards-flat .card, .cards-flat .stat, .cards-flat .ring, .cards-flat .chart, .cards-flat .table .scroll {
+.cards-outlined .table .scroll, .cards-outlined .fold { background: transparent; box-shadow: none }
+.cards-flat .card, .cards-flat .stat, .cards-flat .ring, .cards-flat .chart, .cards-flat .table .scroll,
+.cards-flat .fold {
   background: var(--soft); border-color: transparent; box-shadow: none
 }
 body.sharp { --radius-s: 4px; --radius-m: 6px; --radius-l: 8px }

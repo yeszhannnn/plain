@@ -423,6 +423,9 @@ that's all.
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
+- Tabs: `in the "List" tab … that's all.` written one after another; `in a section "Advanced" that opens and closes …
+  that's all.`; `in a dialog "New shard" … that's all.` (a button that opens it). `ask "Delete every shard?" first.`
+  at the start of a tap asks before the tap is sent.
 - Empty states: `when their shards are empty, say "No shards yet".` (or a group with a title, its icon and a button)
   shows those parts centered in a dashed frame while the list is empty.
 - Icons: a heading, title, card, stat, link or button ends with `with the icon "shield"`; a screen in the navigation
