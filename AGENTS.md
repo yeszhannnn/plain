@@ -172,7 +172,8 @@ say every n in (1, 2, 3 and 4) where n is even.
   are the fixed part of the phrase; a call is the same phrase with values.
 - `to find …` gives back a value with `give back`. A function whose body does not need a certain
   type is generic: each use gets its own copy.
-- The first word of a definition must be your own word (`to show …` is not allowed: `show` prints).
+- The first word of a definition must be your own word (`to show …` is not allowed: `show` prints), except a part
+  of an app's screens: `to show a shard tile for a shard … that's all.`
 
 ## Patterns
 
@@ -369,7 +370,8 @@ brings in a file by its address: run `plain get program.eng` once to download it
 into `plain-packages/` and record its hash in `plain.lock`. Compiling never uses the network and
 refuses a downloaded file whose hash is not the one in `plain.lock`. Named packages come from a registry:
 `use the package "geometry" version "1.2".` (`plain search WORD` finds them; `plain get` locks the version).
-Starter packages: `stats` (median, mode, variance), `geometry`, `validate` (`if x is an email`), `csv`, `calendar`.
+Starter packages: `stats` (median, mode, variance), `geometry`, `validate` (`if x is an email`), `csv`, `calendar`,
+`parts` (ready parts for app screens).
 
 ## Apps: describe the product
 
@@ -442,7 +444,10 @@ that's all.
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.
 - `for every shard in their shards where the state of shard is "Healthy", show a card with …` shows only some.
-- Parts are shown only in a screen (not in your own commands); a popup and `go to` only in a tap. Every button needs
+- Parts of your own: `to show a shard tile for a shard` with parts in it (boxes and buttons too), then on any screen
+  `show a shard tile for shard.` Ready ones: `use the package "parts".` (`show a page top with …`,
+  `show a number summary of …`, `show a fact list of … and …`, `show a step list of …`, `show a tally of …`).
+- Parts are shown only in a screen or in a part of your own; a popup and `go to` only in a tap. Every button needs
   a tap rule and every tap rule a button: the compiler checks.
 - Pictures, CSS and fonts: `serve the files in the folder "public".` Keep things between runs:
   `remember everything in "app.json".`

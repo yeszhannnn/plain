@@ -303,6 +303,7 @@ pub struct FuncSig {
     pub member_of: RefCell<String>, // one version of a family ("to describe a dog"): the family's function
     pub dispatch: Option<(usize, Vec<(Sig, Kind)>, Kind)>, // the family's function: what decides, versions in order
     pub adjective: bool, // "a number is even if ...": used only as "n is even"
+    pub part: bool,      // "to show a shard tile for a shard": a part of an app's screens, of one's own
 }
 
 // ───────────── statements ─────────────

@@ -2,6 +2,7 @@ import glob
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -883,6 +884,46 @@ class Apps(unittest.TestCase):
             subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
             self.assertEqual(browse([exe], steps, BUILD), got)
 
+    def test_parts_of_your_own(self):
+        """to show a notes block ... that's all: a part of your own, used on two screens, with a part, a box and a
+        button in it; a version for each kind; the same page from every compiler."""
+        program = os.path.join(BUILD, "own-parts.eng")
+        with open(program, "w") as f:
+            f.write('the navigation bar has "One" and "Two".\n'
+                    'an animal has a name.\na dog is a kind of animal that has a breed.\na cat is a kind of animal.\n'
+                    'to show a pet tile for an animal, show a card with the name of the animal.\n'
+                    'to show a pet tile for a dog, show a card with the name of the dog and the breed of the dog.\n'
+                    'to show a note form\n  show a text box "Note" as their note, required.\n'
+                    '  show a button "Keep" with the icon "plus".\nthat\'s all.\n'
+                    'to show a notes block\n  show a title "Notes".\n  for every n in their notes, say n.\n'
+                    '  when their notes are empty, say "Nothing yet".\n  show a note form.\nthat\'s all.\n'
+                    'when someone opens the app\n  add a new dog with name "Rex" and breed "beagle" to their pets.\n'
+                    '  add a new cat with name "Tom" to their pets.\nthat\'s all.\n'
+                    'on the "One" screen\n  for every pet in their pets, show a pet tile for pet.\n'
+                    '  show a notes block.\nthat\'s all.\n'
+                    'on the "Two" screen\n  show a text box "Other" as their other, required.\n  show a notes block.\n'
+                    'that\'s all.\n'
+                    'when someone taps "Keep", add their note to their notes.\n')
+        steps = [("GET", "/one", {}), ("POST", "/tap/keep", {"_back": "/two", "f-note": "", "f-other": ""}),
+                 ("GET", "/two", {}), ("POST", "/tap/keep", {"_back": "/one", "f-note": "hi"}), ("GET", "/one", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        self.assertIn('<div class="card"><strong>Rex</strong><span>beagle</span></div>\n'
+                      '<div class="card"><strong>Tom</strong></div>\n<h2>Notes</h2>\n<div class="empty">\n'
+                      '<p>Nothing yet</p>\n</div>\n<label>Note<input name="f-note" required', got[0][2])
+        self.assertIn('formaction="/tap/keep" data-checks="f-note"><svg', got[0][2])
+        self.assertEqual(got[1][:2], (303, "/two"))
+        self.assertIn('aria-invalid="true" value=""></label><small class="problem" id="m-f-note" aria-live="polite">'
+                      'Note is needed.</small>', got[2][2])
+        self.assertIn('id="m-f-other" aria-live="polite"></small>', got[2][2])     # the tap doesn't use it
+        self.assertEqual(got[3][:2], (303, "/one"))
+        self.assertIn("<h2>Notes</h2>\n<p>hi</p>\n<label>", got[4][2])
+        exe = os.path.join(BUILD, "own-parts")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(browse([exe + "-rs"], steps, BUILD), got)
+
     def test_one_stylesheet(self):
         """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_files.py."""
         p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_files.py"), "--check"],
@@ -1690,6 +1731,20 @@ class StarterPackages(unittest.TestCase):
                 path = os.path.join(tests, name + ".eng")
                 with open(os.path.join(tests, name + ".expected"), encoding="utf-8") as f:
                     expected = f.read()
+                with open(path, encoding="utf-8") as f:
+                    screen = re.search(r'^on the "([^"]+)" screen', f.read(), re.MULTILINE)
+                if screen:              # a package of parts: what the app's first screen shows
+                    steps = [("GET", "/" + screen.group(1).lower(), {})]
+                    shown = lambda command: re.search(r"<main>.*</main>", browse(command, steps, tests)[0][2],
+                                                      re.S).group(0) + "\n"
+                    self.assertEqual(shown([sys.executable, os.path.join(ROOT, "engc.py"), "run", path]), expected)
+                    exe = os.path.join(BUILD, "package-" + name)
+                    engc.build(engc.compile_file(path), exe)
+                    self.assertEqual(shown([exe]), expected)
+                    if os.path.exists(PLAIN_RS):
+                        subprocess.run([PLAIN_RS, "build", path, "-o", exe + "-rs"], check=True, capture_output=True)
+                        self.assertEqual(shown([exe + "-rs"]), expected)
+                    continue
                 p = subprocess.run([sys.executable, os.path.join(ROOT, "engc.py"), "run", path], capture_output=True,
                                    text=True, cwd=tests)
                 self.assertEqual(p.stdout, expected, p.stderr)
@@ -2166,6 +2221,22 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('to show a tile, say "x".\non the "A" screen\n  say "a".\nthat\'s all.\nshow a tile.\n',
+     '"show a tile" is a part of your own: it is shown on a screen'),
+    ('to show a tile, say "x".\nto greet someone, show a tile.\non the "A" screen\n  show a tile.\nthat\'s all.\n',
+     '"show a tile" is a part of your own: it is shown on a screen'),
+    ('to show a tile, say "x".\non the "A" screen\n  show a button "Go".\nthat\'s all.\n'
+     'when someone taps "Go", show a tile.\n', '"show a tile" is a part of your own'),
+    ('to show a card for a shard, say "x".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'A card is a part the language has. Give yours a name of its own, for example: to show a shard card for a shard.'),
+    ('to show a progress ring of a thing, say "x".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'A progress ring is a part the language has.'),
+    ('to show, say "x".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'A part of your own has a name after show, for example: to show a shard tile for a shard.'),
+    ('to show a tile, show a popup "x".\non the "A" screen\n  show a tile.\nthat\'s all.\n',
+     'A popup is shown after a tap'),
+    ('to greet someone, show a heading "x".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'A heading is shown on a screen: put it in on the "..." screen, or in a part of your own'),
     ('on the "A" screen\n  show a text box "N" as their n, required, required.\nthat\'s all.\n',
      'This box has required twice: keep one.'),
     ('on the "A" screen\n  show a text box "N" as their n, like "[a-".\nthat\'s all.\n',

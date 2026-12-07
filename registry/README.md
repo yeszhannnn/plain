@@ -9,6 +9,7 @@
 | `geometry` | points, `the distance from p to q`; circles, rectangles and triangles (one kind `figure`) with `the area of …` and `the perimeter of …` |
 | `validate` | `if x is an email`, `a phone`, `an integer`, `numeric`, `a link`, `a postcode`, `a date`, `blank` |
 | `csv` | `the fields of a line` (quotes and `""` inside them), `the csv line of a list`, `the rows of a text` |
+| `parts` | parts for app screens: `show a page top with …`, `a number summary of …`, `a fact list of … and …`, `a step list of …`, `a bullet list of …`, `a tally of …`, `a share of … out of … titled …` |
 | `calendar` | `if day is a weekend`, `the month start of …`, `the month end of …`, `the days in the month of …`, `the age on a day of someone born on a birthday`, `the working days from … to …` |
 
 ```text

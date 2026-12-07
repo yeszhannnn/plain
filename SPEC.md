@@ -527,7 +527,7 @@ say 21 doubled.                                 a function that starts with a pa
 - Inside a definition its parameters are visible, its own names, and the shared names set above the definition. A new name inside a definition is its own.
 - The types of parameters come from the body and the calls. If the body does not need a certain type, the function is generic: `to find the first of some things, give back item 1 of the things.` works with a list of numbers and with a list of books. For each set of types the compiler makes its own copy of the function, like templates in C++.
 - A parameter named like a kind (`to describe a book`) has that kind.
-- The first word of a definition must be your own word, not a word of the language: `to show …` is not allowed, because `show` already prints.
+- The first word of a definition must be your own word, not a word of the language: `to show …` is not allowed, because `show` already prints. The one exception is a part of an app's screens (9.7.4): `to show a shard tile for a shard`.
 - If a call fits two phrases, it is an ambiguity error.
 
 ### 6.3.1 Your own adjectives
@@ -936,6 +936,33 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a button "Save"` | a button; one with the same words on several screens is one button |
 | `show a popup T` | see above; only in a tap |
 
+Parts of your own. A command that starts with `show` is a part of your own: the words after `show` (up to `for`, `of`,
+`with`, `about`, `from`, `in`, `on`, `to`, `by` or a value) are its name, and a screen shows it with the same phrase.
+Its sentences are those of a screen: any part (a box and a button too), groups, `say`, `when … are empty`, and other
+parts of your own. It can be shown on several screens; its boxes belong to each of them and its buttons are on each.
+
+```plain
+to show a shard tile for a shard
+  show a card with the name of the shard, the state of the shard as a badge and the iops of the shard.
+that's all.
+
+on the "Shards" screen
+  for every shard in their shards, show a shard tile for shard.
+that's all.
+```
+
+- Versions for different kinds work as for commands (`to show a pet tile for a dog`), and a part whose values have no
+  set type is generic.
+- Its name can't start with a part the language has (`to show a card for a shard`: "A card is a part the language
+  has."). It is shown on a screen or in another part of your own, never in a tap or a command; a popup and `go to`
+  are not in it.
+- Outside an app, `to show …` is still not allowed.
+
+Ready parts: the package `parts` (`use the package "parts".`) has `show a page top with "Shards" and "A note."`,
+`show a number summary of numbers` (count, total, average, lowest, highest; an empty state for none),
+`show a fact list of names and values`, `show a step list of steps`, `show a bullet list of entries`,
+`show a tally of values` (how many times each comes) and `show a share of 3 out of 8 titled "Healthy"`.
+
 Boxes that check themselves. After a box's name, a comma and the checks it makes (joined with `,` or `and`):
 
 | Check | Means | Message under the box |
@@ -1226,7 +1253,7 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - a debugger in `plain` (the reference `engc.py debug` runs a program sentence by sentence in its interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
-- apps (9.7.4): parts of your own (beyond a stylesheet of your own), screens that change without being loaded again, parts shown from your own commands, screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);
+- apps (9.7.4): screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);
 - HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
 - rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7);
 - inline buttons under a message and sending a message to everyone.

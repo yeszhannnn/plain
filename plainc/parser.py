@@ -466,13 +466,33 @@ def header_split(text, line, file):
     return raw[1:cut] if cut is not None else raw[1:], (raw[cut + 1:] if cut is not None else None)
 
 
-def parse_header(sentence, lx, number, kinds=None):
+PART_JOINS = {"for", "of", "with", "about", "from", "in", "on", "to", "by"}
+
+
+def parse_header(sentence, lx, number, kinds=None, app=False):
     words, _ = header_split(sentence.text, sentence.line, sentence.file)
 
     def fail(msg):
         raise EngError(msg, sentence.line, sentence.file)
 
     params, parts, k = [], [], 0
+    part = app and bool(words) and words[0].kind == "WORD" and words[0].value == "show"
+    if part:        # to show a shard tile for a shard: the words after "show" name the part, its values come after
+        from .app import PIECES
+        k = 2 if len(words) > 1 and words[1].kind == "WORD" and words[1].value in ("a", "an", "the") else 1
+        name = []
+        while k < len(words) and words[k].kind == "WORD" and words[k].value not in PARAM_INTRO | PARAM_SELF | PART_JOINS:
+            name.append(words[k])
+            k += 1
+        if not name:
+            fail("A part of your own has a name after show, for example: to show a shard tile for a shard.")
+        two = " ".join(w.value for w in name[:2])
+        own = two in ("progress ring", "decimal box", "bar chart", "line chart", "pie chart")
+        if name[0].value in PIECES or own:
+            what = two if own else name[0].value
+            fail(f'A {what} is a part the language has. Give yours a name of its own, for example: '
+                 f'to show a shard {what} for a shard.')
+        parts = [words[0]] + name
     while k < len(words):
         w = words[k]
         if w.kind == "WORD" and w.value in PARAM_INTRO and k + 1 < len(words) and words[k + 1].kind == "WORD":
@@ -507,7 +527,7 @@ def parse_header(sentence, lx, number, kinds=None):
     if not lits:
         fail("A definition needs at least one word besides its values, for example: to greet someone.")
     lead = pattern[0] if pattern[0][0] == "lit" else (pattern[1] if len(pattern) > 1 else None)
-    if lead is None or lead[0] != "lit" or lead[1] != "WORD":
+    if (lead is None or lead[0] != "lit" or lead[1] != "WORD") and not part:
         what = lead[2] if lead and lead[0] == "lit" else "?"
         fail(f'This definition starts with "{what}", which is already part of the language. '
              'Start it with a word of your own, for example: to find the area of a width and a height.')
@@ -517,6 +537,7 @@ def parse_header(sentence, lx, number, kinds=None):
     name = "".join(ch if ch.isalnum() else "_" for ch in name) + f"_{number}"
     display = " ".join(w.text for w in words)
     sig = FuncSig(name, display, pattern, params, returns, sentence.line, sentence.file)
+    sig.part = part
     if kinds is not None:
         sig.param_kinds = {p: kinds.by_name[p] for p in params if p in kinds.by_name}
     return sig
@@ -600,6 +621,7 @@ def make_families(funcs, kinds):
         name = "".join(ch if ch.isalnum() else "_" for ch in "_".join(str(el[2]) for el in lits)) + \
             f"_{len(funcs.sigs)}"
         family = FuncSig(name, base.display, base.pattern, list(base.params), base.returns, base.line, base.file)
+        family.part = base.part
         family.param_kinds = {base.params[pos]: root}
         for k, p in enumerate(base.params):
             if k != pos and all(m.param_kinds.get(m.params[k]) is base.param_kinds.get(p) for m in members) and \
@@ -2165,9 +2187,10 @@ def parse_program(src, file="", lx=None, as_written=False):
     resolve_field_specs(kinds)
     lx.protected = {w for words in kinds.fields.values() for w in words}
     funcs = Funcs()
+    app = any(is_screen_header(s.text) for s in sentences)
     for s in sentences:
         if starts_with_word(s.text, "to"):
-            funcs.add(parse_header(s, lx, len(funcs.sigs), kinds))
+            funcs.add(parse_header(s, lx, len(funcs.sigs), kinds, app))
     for s in sentences:
         if is_adjective_decl(s.text) and not is_kind_decl(s.text):
             funcs.add(adjective_header(s, lx, len(funcs.sigs), kinds))

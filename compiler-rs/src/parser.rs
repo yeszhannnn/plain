@@ -702,12 +702,43 @@ fn header_split(text: &str, line: u32, file: &str) -> Res<(Vec<Tok>, Option<Vec<
     })
 }
 
-fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds) -> Res<FuncSig> {
+const PART_JOINS: [&str; 9] = ["for", "of", "with", "about", "from", "in", "on", "to", "by"];
+
+fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds, app: bool) -> Res<FuncSig> {
     let (words, _) = header_split(&sentence.text, sentence.line, &sentence.file)?;
     let fail = |msg: String| Err(EngError::new(msg, sentence.line, &sentence.file));
     let mut params: Vec<String> = Vec::new();
     let mut parts: Vec<Tok> = Vec::new();
     let mut k = 0usize;
+    let part = app && !words.is_empty() && words[0].kind == "WORD" && words[0].value == "show";
+    if part {
+        // to show a shard tile for a shard: the words after "show" name the part, its values come after
+        k = if words.len() > 1 && words[1].kind == "WORD" && ["a", "an", "the"].contains(&words[1].value.as_str()) { 2 } else { 1 };
+        let mut name: Vec<Tok> = Vec::new();
+        while k < words.len()
+            && words[k].kind == "WORD"
+            && !PARAM_INTRO.contains(&words[k].value.as_str())
+            && !PARAM_SELF.contains(&words[k].value.as_str())
+            && !PART_JOINS.contains(&words[k].value.as_str())
+        {
+            name.push(words[k].clone());
+            k += 1;
+        }
+        if name.is_empty() {
+            return fail("A part of your own has a name after show, for example: to show a shard tile for a shard.".into());
+        }
+        let two = name.iter().take(2).map(|w| w.value.clone()).collect::<Vec<_>>().join(" ");
+        let own = ["progress ring", "decimal box", "bar chart", "line chart", "pie chart"].contains(&two.as_str());
+        if PIECES.contains(&name[0].value.as_str()) || own {
+            let what = if own { two } else { name[0].value.clone() };
+            return fail(format!(
+                "A {} is a part the language has. Give yours a name of its own, for example: to show a shard {} for a shard.",
+                what, what
+            ));
+        }
+        parts.push(words[0].clone());
+        parts.extend(name);
+    }
     while k < words.len() {
         let w = &words[k];
         let (name, step) = if w.kind == "WORD" && PARAM_INTRO.contains(&w.value.as_str()) && k + 1 < words.len() && words[k + 1].kind == "WORD" {
@@ -753,7 +784,7 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds)
         return fail("A definition needs at least one word besides its values, for example: to greet someone.".into());
     }
     let lead = if matches!(pattern[0], Pat::Lit { .. }) { Some(&pattern[0]) } else { pattern.get(1) };
-    let ok = matches!(lead, Some(Pat::Lit { kind, .. }) if kind == "WORD");
+    let ok = matches!(lead, Some(Pat::Lit { kind, .. }) if kind == "WORD") || part;
     if !ok {
         let what = match lead {
             Some(Pat::Lit { value, .. }) => value.clone(),
@@ -793,6 +824,7 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds)
         member_of: RefCell::new(String::new()),
         dispatch: None,
         adjective: false,
+        part,
     })
 }
 
@@ -842,6 +874,7 @@ fn adjective_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Ki
         member_of: RefCell::new(String::new()),
         dispatch: None,
         adjective: true,
+        part: false,
     })
 }
 
@@ -1024,6 +1057,7 @@ fn make_families(funcs: &mut Funcs, kinds: &Kinds) -> Res<()> {
             member_of: RefCell::new(String::new()),
             dispatch: Some((pos, order, root.clone())),
             adjective: base.adjective,
+            part: base.part,
         });
         if let Some(choice) = missing {
             // every choice must have a version
@@ -3776,9 +3810,10 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
     lx.protected = kinds.fields.values().flatten().cloned().collect();
     let lx: &Lexicon = lx;
     let mut funcs = Funcs::default();
+    let app = sentences.iter().any(|s| is_screen_header(&s.text));
     for s in &sentences {
         if starts_with_word(&s.text, &["to"]) {
-            let sig = parse_header(s, lx, funcs.sigs.len(), &kinds)?;
+            let sig = parse_header(s, lx, funcs.sigs.len(), &kinds, app)?;
             funcs.add(sig);
         }
     }
@@ -4656,6 +4691,23 @@ impl<'a> Parser<'a> {
         if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
         }
+        if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" {
+            // show a shard tile for shard
+            let mut calls = Vec::new();
+            for sig in self.funcs.commands(&toks[0]) {
+                if !sig.part {
+                    continue;
+                }
+                for (args, j) in self.matches(&sig.pattern, toks, 0, vec![], false)? {
+                    if j == n {
+                        calls.push(self.at(St::CallStmt(call(sig.clone(), args))));
+                    }
+                }
+            }
+            if !calls.is_empty() {
+                return Ok(Some(Node::Stmt(self.choose(calls, "this part", toks, english_stmt, stmt_key)?)));
+            }
+        }
         if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["decimal"]) && w(2, &["box"]) {
             // "text" and "number" are dropped before reading, "decimal" is not
             return Ok(Some(Node::Stmt(self.app_piece(&toks[2..])?)));
@@ -5210,6 +5262,14 @@ impl<'a> Parser<'a> {
             asks: &'n IndexMap<String, E>, // label -> the question asked before its tap (ask "..." first)
             checked: &'n IndexMap<String, IndexMap<String, String>>, // screen -> its boxes that check: name -> field
             used: &'n IndexMap<String, HashSet<String>>, // label -> the names its tap reads or changes
+            shown_on: &'n IndexMap<String, Vec<String>>, // a part of one's own -> the screens it is shown on
+        }
+        // the screens a part is on: its own screen, or those that show a part of one's own ("\0" and its name)
+        fn screens_of(ctx: &Ctx, screen: &str) -> Vec<String> {
+            match screen.strip_prefix('\0') {
+                Some(part) => ctx.shown_on.get(part).cloned().unwrap_or_default(),
+                None => vec![screen.to_string()],
+            }
         }
         fn field_of(v: &E) -> String {
             let vname = match &v.k {
@@ -5245,6 +5305,17 @@ impl<'a> Parser<'a> {
             let mut out = Vec::new();
             let all = stmts.clone();
             for (i, s) in stmts.into_iter().enumerate() {
+                if let St::CallStmt(c) = &s.k {
+                    if let Ex::Call { func, .. } = &c.k {
+                        let sig = func.borrow().clone();
+                        if sig.part && place != "screen" && place != "part" {
+                            return Err(fail(
+                                format!("\"{}\" is a part of your own: it is shown on a screen, so put it in on the \"...\" screen (or in another part of your own).", sig.display),
+                                &s,
+                            ));
+                        }
+                    }
+                }
                 if let St::Eval(e) = &s.k {
                     if app_marker(e, "app_ask").is_some() {
                         return Err(fail("Ask \"...\" first goes at the start of when someone taps \"...\": the question is asked before the tap does anything.".into(), &s));
@@ -5256,16 +5327,19 @@ impl<'a> Parser<'a> {
                         };
                         let args = &args[1..];
                         if kind == "popup" {
-                            if place == "screen" || place == "top" {
+                            if place == "screen" || place == "top" || place == "part" {
                                 return Err(fail("A popup is shown after a tap: put \"show a popup\" in when someone taps \"...\".".into(), &s));
                             }
                             let v = p.app_var("__popup", "their popup");
                             out.push(at(St::Assign { target: v, expr: args[0].clone() }, &s));
                             continue;
                         }
-                        if place != "screen" {
+                        if place != "screen" && place != "part" {
                             let shown = if kind == "ring" { "progress ring" } else { kind.as_str() };
-                            return Err(fail(format!("A {} is shown on a screen: put it in on the \"...\" screen.", shown), &s));
+                            return Err(fail(
+                                format!("A {} is shown on a screen: put it in on the \"...\" screen, or in a part of your own (to show a shard tile for a shard ... that's all).", shown),
+                                &s,
+                            ));
                         }
                         if kind.ends_with(" chart") {
                             // the points of the chart are worked out on the screen
@@ -5294,8 +5368,10 @@ impl<'a> Parser<'a> {
                                 _ => String::new(),
                             };
                             let on = buttons.entry(label.clone()).or_default();
-                            if !on.contains(&screen.to_string()) {
-                                on.push(screen.to_string());
+                            for sc in screens_of(ctx, screen) {
+                                if !on.contains(&sc) {
+                                    on.push(sc);
+                                }
                             }
                             let mut parts = vec![text(&label), text(&format!("/tap/{}", app_slug(&label)))];
                             parts.extend(args[1..].iter().cloned()); // and its icon
@@ -5306,8 +5382,14 @@ impl<'a> Parser<'a> {
                                 }
                                 parts.push(q.clone());
                             }
-                            if let Some(boxes) = ctx.checked.get(screen).filter(|b| !b.is_empty()) {
-                                // the boxes of this screen its tap uses, checked first
+                            let mut boxes: IndexMap<String, String> = IndexMap::new();
+                            for sc in screens_of(ctx, screen) {
+                                for (n, f) in ctx.checked.get(&sc).into_iter().flatten() {
+                                    boxes.insert(n.clone(), f.clone());
+                                }
+                            }
+                            if !boxes.is_empty() {
+                                // the boxes of its screens its tap uses, checked first
                                 let used = ctx.used.get(&label);
                                 let fields: Vec<String> = boxes.iter().filter(|(n, _)| used.is_some_and(|u| u.contains(*n))).map(|(_, f)| f.clone()).collect();
                                 while parts.len() < 4 {
@@ -5322,7 +5404,9 @@ impl<'a> Parser<'a> {
                             let field = field_of(&v);
                             let problem = p.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                             let rules: Vec<String> = args[2..].iter().map(text_value).collect();
-                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone(), rules));
+                            for sc in screens_of(ctx, screen) {
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), rules.clone()));
+                            }
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v])), ex(Ex::Concat(vec![problem.clone()]))];
                             parts.extend(args[2..].iter().cloned());
                             out.push(at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s));
@@ -5331,7 +5415,9 @@ impl<'a> Parser<'a> {
                         } else if kind.ends_with(" box") || kind == "choice" {
                             let v = args[1].clone();
                             let field = field_of(&v);
-                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone(), vec![]));
+                            for sc in screens_of(ctx, screen) {
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), vec![]));
+                            }
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v]))];
                             parts.extend(args[2..].iter().cloned());
                             parts
@@ -5351,7 +5437,7 @@ impl<'a> Parser<'a> {
                             let near = did_you_mean(&name, all.iter());
                             return Err(fail(format!("There is no \"{}\" screen.{} The screens are: {}.", name, near, all.join(", ")), &s));
                         };
-                        if place == "top" {
+                        if place == "top" || place == "part" {
                             return Err(fail(format!("Going to a screen works after a tap: put go to the \"{}\" screen in when someone taps \"...\".", name), &s));
                         }
                         out.push(at(St::Eval(builtin("redirect", vec![text(path)])), &s));
@@ -5361,7 +5447,7 @@ impl<'a> Parser<'a> {
                 if let St::Handler { cond, body } = &s.k {
                     if let Some(args) = app_marker(cond, "app_layout") {
                         let kind = text_value(&args[0]);
-                        if place != "screen" {
+                        if place != "screen" && place != "part" {
                             let what = match kind.as_str() {
                                 "tab" => "Tabs are shown on a screen: put them",
                                 "fold" => "A section that opens and closes is shown on a screen: put it",
@@ -5418,16 +5504,20 @@ impl<'a> Parser<'a> {
                     }
                 }
                 if let St::Print(parts) = &s.k {
-                    if place == "screen" {
+                    if place == "screen" || place == "part" {
                         out.push(at(St::Reply { parts: vec![piece("text", vec![ex(Ex::Concat(parts.clone()))])], buttons: vec![] }, &s));
                         continue;
                     }
                 }
                 match &s.k {
                     St::FuncDef(sig) => {
-                        // a part in a command of one's own has no screen to go on
+                        // only a part of one's own shows parts; it is on the screens that show it
                         let b = sig.body.borrow().clone();
-                        let nb = convert(p, ctx, b, "top", "", buttons, inputs)?;
+                        let nb = if sig.part {
+                            convert(p, ctx, b, "part", &format!("\0{}", sig.name), buttons, inputs)?
+                        } else {
+                            convert(p, ctx, b, "top", "", buttons, inputs)?
+                        };
                         *sig.body.borrow_mut() = nb;
                     }
                     St::Repeat { body, .. } | St::While { body, .. } | St::ForEach { body, .. } | St::ForRange { body, .. } | St::Handler { body, .. } => {
@@ -5438,7 +5528,7 @@ impl<'a> Parser<'a> {
                     St::If { cond, then, else_ } => {
                         let t = then.borrow().clone();
                         let mut nt = convert(p, ctx, t, place, screen, buttons, inputs)?;
-                        if place == "screen" && is_empty_test(cond) {
+                        if (place == "screen" || place == "part") && is_empty_test(cond) {
                             // when their shards are empty, say "No shards yet": what a screen shows when there is nothing yet
                             nt.insert(0, at(St::Reply { parts: vec![piece("group start", vec![text("empty")])], buttons: vec![] }, &s));
                             nt.push(at(St::Reply { parts: vec![piece("group end", vec![])], buttons: vec![] }, &s));
@@ -5489,14 +5579,59 @@ impl<'a> Parser<'a> {
                 asks.insert(label, q);
             }
         }
+        // the parts of one's own these sentences show, and those they show in turn
+        fn parts_in(stmts: &[S]) -> IndexMap<String, Sig> {
+            let mut found: IndexMap<String, Sig> = IndexMap::new();
+            let mut todo: Vec<Vec<S>> = vec![stmts.to_vec()];
+            while let Some(next) = todo.pop() {
+                for st in walk(&next) {
+                    if let St::CallStmt(c) = &st.k {
+                        if let Ex::Call { func, .. } = &c.k {
+                            let sig = func.borrow().clone();
+                            if !sig.part || found.contains_key(&sig.name) {
+                                continue;
+                            }
+                            found.insert(sig.name.clone(), sig.clone());
+                            match &sig.dispatch {
+                                Some((_, order, _)) => {
+                                    for (m, _) in order {
+                                        todo.push(m.body.borrow().clone());
+                                    }
+                                    for (m, _) in order {
+                                        found.entry(m.name.clone()).or_insert_with(|| m.clone());
+                                    }
+                                }
+                                None => todo.push(sig.body.borrow().clone()),
+                            }
+                        }
+                    }
+                }
+            }
+            found
+        }
+        let mut shown_on: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut screen_parts: IndexMap<String, IndexMap<String, Sig>> = IndexMap::new();
+        for s in &screens {
+            let name = cond_of(s);
+            let found = parts_in(&body_of(s));
+            for part in found.keys() {
+                shown_on.entry(part.clone()).or_default().push(name.clone());
+            }
+            screen_parts.insert(name, found);
+        }
         let mut checked: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
         for s in &screens {
-            for st in walk(&body_of(s)) {
-                if let St::Eval(e) = &st.k {
-                    if let Some(args) = app_marker(e, "app_show") {
-                        if text_value(&args[0]).ends_with(" box") && args.len() > 3 {
-                            if let Ex::Var(r) = &args[2].k {
-                                checked.entry(cond_of(s)).or_default().insert(r.name.clone(), field_of(&args[2]));
+            let name = cond_of(s);
+            let mut all = vec![body_of(s)];
+            all.extend(screen_parts[&name].values().map(|sig| sig.body.borrow().clone()));
+            for b in &all {
+                for st in walk(b) {
+                    if let St::Eval(e) = &st.k {
+                        if let Some(args) = app_marker(e, "app_show") {
+                            if text_value(&args[0]).ends_with(" box") && args.len() > 3 {
+                                if let Ex::Var(r) = &args[2].k {
+                                    checked.entry(name.clone()).or_default().insert(r.name.clone(), field_of(&args[2]));
+                                }
                             }
                         }
                     }
@@ -5507,7 +5642,7 @@ impl<'a> Parser<'a> {
         for s in &taps {
             used.insert(cond_of(s), names_used(&body_of(s)));
         }
-        let ctx = Ctx { names: &names, asks: &asks, checked: &checked, used: &used };
+        let ctx = Ctx { names: &names, asks: &asks, checked: &checked, used: &used, shown_on: &shown_on };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {

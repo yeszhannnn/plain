@@ -27,6 +27,15 @@
         }
       }
     },
+    "parts": {
+      "description": "ready parts for the screens of an app: a page top, a summary of numbers, facts, steps, a list, a tally and a share.",
+      "versions": {
+        "1.0.0": {
+          "url": "https://raw.githubusercontent.com/yeszhannnn/plain/main/registry/packages/parts/1.0.0/parts.eng",
+          "sha256": "7cd9f907dc9bb514f2bfe76777f8552f816ef7eba5a4e43df27b4f842796a61f"
+        }
+      }
+    },
     "stats": {
       "description": "the median, the mode, the range, the variance and the standard deviation of a list of numbers.",
       "versions": {

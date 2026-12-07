@@ -241,6 +241,12 @@ def app_sentence(p, toks):
         return p.at(Eval(Builtin("app_ask", [text_of(p, toks[1:-1], "the question")])))
     if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
         return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
+    if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show":       # show a shard tile for shard
+        from .parser import english_stmt, stmt_key
+        calls = [CallStmt(Call(sig, args)) for sig in p.funcs.commands(toks[0]) if sig.part
+                 for args, j in p.match(sig.pattern, toks, 0, None, False) if j == len(toks)]
+        if calls:
+            return p.at(p.choose(calls, "this part", toks, render=english_stmt, key=stmt_key))
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
             is_word(toks[2], "box"):              # "text" and "number" are dropped before reading, "decimal" is not
         return app_piece(p, toks[2:])
@@ -705,13 +711,38 @@ def lower(root, p):
             asks[label] = s.body[0].expr.args[0]
             s.body = s.body[1:]
     field_of = lambda v: "f-" + slug(v.name[len(USER):])
+
+    def bodies(sig):                   # what a command runs: its own sentences, or those of each version
+        return [m.body for m, _ in sig.dispatch[1]] if sig.dispatch else [sig.body]
+
+    def parts_in(stmts):               # the parts of one's own these sentences show, and those they show in turn
+        found, todo = {}, [stmts]
+        while todo:
+            for st in walk_stmts(todo.pop()):
+                if isinstance(st, CallStmt) and st.call.func.part and st.call.func.name not in found:
+                    found[st.call.func.name] = st.call.func
+                    for b in bodies(st.call.func):
+                        todo.append(b)
+                    if st.call.func.dispatch:
+                        for m, _ in st.call.func.dispatch[1]:
+                            found.setdefault(m.name, m)
+        return found
+    shown_on = {}      # a part of one's own -> the screens it is shown on, in order
+    screen_parts = {}  # screen -> the parts of one's own it shows
+    for s in screens:
+        name = s.cond.args[0].value
+        screen_parts[name] = parts_in(s.body)
+        for part in screen_parts[name]:
+            shown_on.setdefault(part, []).append(name)
     checked = {}       # screen -> {name of the visitor's value: field} of its boxes that check what is typed
     for s in screens:
-        for st in walk_stmts(s.body):
-            if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and \
-                    st.expr.args[0].value.endswith(" box") and len(st.expr.args) > 3:
-                v = st.expr.args[2]
-                checked.setdefault(s.cond.args[0].value, {})[v.name] = field_of(v)
+        name = s.cond.args[0].value
+        for body in [s.body] + [b for sig in screen_parts[name].values() for b in [sig.body]]:
+            for st in walk_stmts(body):
+                if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and \
+                        st.expr.args[0].value.endswith(" box") and len(st.expr.args) > 3:
+                    v = st.expr.args[2]
+                    checked.setdefault(name, {})[v.name] = field_of(v)
     used = {s.cond.args[0].value: names_used(s.body) for s in taps}       # what each tap reads or changes
     buttons = {}       # label -> screens it is on, in order
     inputs = {}        # screen -> [(kind, var, field name)]
@@ -723,19 +754,26 @@ def lower(root, p):
     def is_tab(s):
         return isinstance(s, Handler) and is_app_marker(s.cond, "app_layout") and s.cond.args[0].value == "tab"
 
+    def screens_of(screen):            # the screens a part is on: its own screen, or those that show a part of one's own
+        return shown_on.get(screen[1], []) if isinstance(screen, tuple) else [screen]
+
     def convert(stmts, where, screen):
         out = []
         for i, s in enumerate(stmts):
+            if isinstance(s, CallStmt) and s.call.func.part and where not in ("screen", "part"):
+                fail(f'"{s.call.func.display}" is a part of your own: it is shown on a screen, so put it in on the '
+                     f'"..." screen (or in another part of your own).', s)
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_show"):
                 kind, args = s.expr.args[0].value, s.expr.args[1:]
                 if kind == "popup":
-                    if where in ("screen", "top"):
+                    if where in ("screen", "top", "part"):
                         fail('A popup is shown after a tap: put "show a popup" in when someone taps "...".', s)
                     out.append(at(Assign(popup(), args[0]), s))
                     continue
-                if where != "screen":
+                if where not in ("screen", "part"):
                     shown = "progress ring" if kind == "ring" else kind
-                    fail(f'A {shown} is shown on a screen: put it in on the "..." screen.', s)
+                    fail(f'A {shown} is shown on a screen: put it in on the "..." screen, or in a part of your own '
+                         f'(to show a shard tile for a shard ... that\'s all).', s)
                 if kind.endswith(" chart"):       # the points of the chart are worked out on the screen
                     out.append(at(Reply([piece("chart start", [args[1]])]), s))
                     out.append(at(Reply([Builtin("app_piece", [Text(kind), args[0]])]), s))
@@ -750,19 +788,22 @@ def lower(root, p):
                 if kind == "button":
                     label = args[0].value
                     buttons.setdefault(label, [])
-                    if screen not in buttons[label]:
-                        buttons[label].append(screen)
+                    for sc in screens_of(screen):
+                        if sc not in buttons[label]:
+                            buttons[label].append(sc)
                     parts = [Text(label), Text("/tap/" + slug(label))] + list(args[1:])     # and its icon
                     if label in asks:                     # the question asked before the tap: when the screen is made
                         parts = parts[:3] + [Text("")] * (3 - len(parts)) + [asks[label]]
-                    if checked.get(screen):               # the boxes of this screen its tap uses, checked first
-                        fields = [f for n, f in checked[screen].items() if n in used.get(label, ())]
+                    boxes = {n: f for sc in screens_of(screen) for n, f in checked.get(sc, {}).items()}
+                    if boxes:                             # the boxes of its screens its tap uses, checked first
+                        fields = [f for n, f in boxes.items() if n in used.get(label, ())]
                         parts = parts + [Text("")] * (4 - len(parts)) + [Text(" ".join(fields) or "none")]
                 elif kind.endswith(" box") and len(args) > 2:          # a box that checks what is typed
                     v = args[1]
                     field = field_of(v)
                     problem = problem_of(field)
-                    inputs.setdefault(screen, []).append((kind, v, field, [a.value for a in args[2:]]))
+                    for sc in screens_of(screen):
+                        inputs.setdefault(sc, []).append((kind, v, field, [a.value for a in args[2:]]))
                     out.append(at(Reply([piece(kind, [args[0], Text(field), Concat([v]), Concat([problem])]
                                                + list(args[2:]))]), s))
                     out.append(at(Assign(problem, Text("")), s))      # the message is shown once
@@ -770,7 +811,8 @@ def lower(root, p):
                 elif kind.endswith(" box") or kind == "choice":
                     v = args[1]
                     field = field_of(v)
-                    inputs.setdefault(screen, []).append((kind, v, field, []))
+                    for sc in screens_of(screen):
+                        inputs.setdefault(sc, []).append((kind, v, field, []))
                     parts = [args[0], Text(field), Concat([v])] + list(args[2:])
                 else:
                     parts = list(args)
@@ -783,13 +825,13 @@ def lower(root, p):
                 name = s.expr.args[0].value
                 if name not in names:
                     fail(f'There is no "{name}" screen.{did_you_mean(name, names)} The screens are: {", ".join(names)}.', s)
-                if where == "top":
+                if where in ("top", "part"):
                     fail(f'Going to a screen works after a tap: put go to the "{name}" screen in when someone taps "...".', s)
                 out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
                 continue
             if isinstance(s, Handler) and is_app_marker(s.cond, "app_layout"):
                 kind = s.cond.args[0].value
-                if where != "screen":
+                if where not in ("screen", "part"):
                     what = {"tab": "Tabs are shown on a screen: put them",
                             "fold": "A section that opens and closes is shown on a screen: put it",
                             "dialog": "A dialog is shown on a screen: put it"}.get(
@@ -823,7 +865,7 @@ def lower(root, p):
                 out += convert(s.body, where, screen)
                 out.append(at(Reply([piece(end, [])]), s))
                 continue
-            if isinstance(s, If) and where == "screen" and is_empty_test(s.cond):
+            if isinstance(s, If) and where in ("screen", "part") and is_empty_test(s.cond):
                 # when their shards are empty, say "No shards yet": what a screen shows when there is nothing yet
                 s.then = ([at(Reply([piece("group start", [Text("empty")])]), s)] + convert(s.then, where, screen)
                           + [at(Reply([piece("group end", [])]), s)])
@@ -831,11 +873,12 @@ def lower(root, p):
                     s.else_ = convert(s.else_, where, screen)
                 out.append(s)
                 continue
-            if isinstance(s, Print) and where == "screen":
+            if isinstance(s, Print) and where in ("screen", "part"):
                 out.append(at(Reply([piece("text", [Concat(s.parts)])]), s))
                 continue
-            if isinstance(s, FuncDef):           # a part in a command of one's own has no screen to go on
-                s.sig.body = convert(s.sig.body, "top", None)
+            if isinstance(s, FuncDef):           # only a part of one's own shows parts; it is on the screens that show it
+                s.sig.body = convert(s.sig.body, "part", ("part", s.sig.name)) if s.sig.part else \
+                    convert(s.sig.body, "top", None)
             for attr in ("then", "else_", "body", "handler"):
                 sub = getattr(s, attr, None)
                 if isinstance(sub, list):

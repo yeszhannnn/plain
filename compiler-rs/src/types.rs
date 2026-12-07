@@ -1769,6 +1769,7 @@ impl Checker {
             member_of: RefCell::new(String::new()),
             dispatch: None,
             adjective: sig.adjective,
+            part: sig.part,
         });
         self.signature(&inst);
         self.instances.push(inst.clone());

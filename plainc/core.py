@@ -514,6 +514,7 @@ class FuncSig:
     member_of: str = ""       # one version of a family ("to describe a dog"): the name of the family's function
     adjective: bool = False   # "a number is even if ...": used only as "n is even"
     dispatch: object = None   # the family's function: (place of the value that decides, versions in order)
+    part: bool = False        # "to show a shard tile for a shard": a part of an app's screens, of one's own
 
 
 # Markers produced by the sentence parser while building blocks.
