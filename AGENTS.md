@@ -448,6 +448,11 @@ that's all.
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.
 - `for every shard in their shards where the state of shard is "Healthy", show a card with …` shows only some.
+- One thing at its own address: `on the "Shard" screen for a shard in their shards by its code … that's all.` is
+  `/shard/SHD-12`; open it with `show a card with the name of shard, opening the "Shard" screen for shard.`, a table's
+  `…, opening the "Shard" screen.`, `show a link "Open" to the "Shard" screen for shard` or `go to the "Shard" screen for
+  shard`. On it `show a text box "Name" as the name of the shard` changes the shard when a button is tapped (checked
+  first); `remove the shard from their shards.` in a tap deletes it. A missing one is a 404 page.
 - Parts of your own: `to show a shard tile for a shard` with parts in it (boxes and buttons too), then on any screen
   `show a shard tile for shard.` Ready ones: `use the package "parts".` (`show a page top with …`,
   `show a number summary of …`, `show a fact list of … and …`, `show a step list of …`, `show a tally of …`).

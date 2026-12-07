@@ -39,18 +39,40 @@ on the "Overview" screen
   show a title "Busiest shards".
   in two columns
     for every shard in their shards where the iops of shard is at least 800
-      show a card with the name of shard, the zone of shard and the iops of shard and then " IOPS".
+      show a card with the name of shard, the zone of shard and the iops of shard and then " IOPS",
+        opening the "Shard" screen for shard.
     that's all.
   that's all.
 that's all.
 
 on the "Shards" screen
   show a heading "Shards".
-  show a table of their shards with the columns name, zone, state as a badge and iops with thousands separators as "IOPS".
+  show a table of their shards with the columns name, zone, state as a badge and iops with thousands separators as "IOPS",
+    opening the "Shard" screen.
   show a title "By zone".
   in three columns
-    for every shard in their shards, show a card with the zone of shard, the state of shard as a badge and the name of shard.
+    for every shard in their shards, show a card with the zone of shard, the state of shard as a badge and the name of shard,
+      opening the "Shard" screen for shard.
   that's all.
+that's all.
+
+on the "Shard" screen for a shard in their shards by its name
+  show a heading the name of the shard with the icon "database".
+  show the state of the shard as a badge.
+  side by side
+    show a stat "Zone" with the zone of the shard with the icon "globe".
+    show a stat "IOPS" with the iops of the shard with thousands separators with the icon "activity".
+  that's all.
+  show a title "Settings".
+  in two columns
+    show a choice "State" of "Healthy", "Rebalancing" and "Degraded" as the state of the shard.
+    show a number box "IOPS" as the iops of the shard, from 100 to 100000.
+  that's all.
+  side by side
+    show a button "Save changes" with the icon "check".
+    show a button "Delete shard" with the icon "trash".
+  that's all.
+  show a link "All shards" to the "Shards" screen.
 that's all.
 
 on the "New shard" screen
@@ -68,4 +90,12 @@ when someone taps "Create shard"
   set their name to "".
   show a popup "Shard created".
   go to the "Shards" screen.
+that's all.
+
+when someone taps "Save changes", show a popup "Changes saved".
+
+when someone taps "Delete shard"
+  ask "Delete this shard? It can't be brought back." first.
+  remove the shard from their shards.
+  show a popup "Shard deleted".
 that's all.

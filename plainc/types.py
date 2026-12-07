@@ -1068,7 +1068,7 @@ class Checker:
             if not step(False):
                 self.defer(step)
             return TEXT
-        if n in ("upper", "lower", "trim"):
+        if n in ("upper", "lower", "trim", "path_part"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
             return TEXT
         if n in ("words", "lines", "letters", "split"):

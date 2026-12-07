@@ -72,6 +72,23 @@ static char *map_case(const char *s, uint32_t (*f)(uint32_t)) {
 char *pl_lower(const char *s) { return map_case(s, to_lower); }
 char *pl_upper(const char *s) { return map_case(s, to_upper); }
 
+/* a value in an address: every byte but letters, digits and -._~ written as %XX */
+char *pl_path_part(const char *s) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    for (const unsigned char *p = (const unsigned char *)nz(s); *p; p++) {
+        if ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '-' || *p == '.' ||
+            *p == '_' || *p == '~')
+            buf_put(&b, (const char *)p, 1);
+        else {
+            char hex[4];
+            snprintf(hex, sizeof hex, "%%%02X", *p);
+            buf_puts(&b, hex);
+        }
+    }
+    return buf_take(&b);
+}
+
 int64_t pl_text_len(const char *s) {
     int64_t n = 0;
     s = nz(s);

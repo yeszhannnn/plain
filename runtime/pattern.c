@@ -359,7 +359,7 @@ static void alt(Prog *g) {
 
 typedef struct {
     Prog g;
-    char *key;
+    const char *key;
     int whole;
 } Cached;
 

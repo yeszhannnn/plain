@@ -1004,6 +1004,53 @@ right. The program checks them again (also without JavaScript): when a box is wr
 same screen is shown with what was typed kept and the messages under the boxes (`aria-invalid` and `aria-describedby`,
 so screen readers say them).
 
+Screens for one thing. `on the "Shard" screen for a shard in their shards by its code` is a screen for one thing of
+a list, at an address of its own made from the field after `by its`: `/shard/SHD-EU-07` (the field's value made safe
+for an address, so `"s 2/x"` is `/shard/s%202%2Fx`). The field must be different for each thing: the first one with
+the value is shown. In the screen's sentences `the shard` is that thing:
+
+```plain
+a shard has a code, a name and a state.
+when someone opens the app, add a new shard with code "SHD-1", name "alpha" and state "Healthy" to their shards.
+
+on the "Shards" screen
+  show a heading "Shards".
+  show a table of their shards with the columns name and state as a badge, opening the "Shard" screen.
+  for every shard in their shards, show a card with the name of shard, opening the "Shard" screen for shard.
+that's all.
+
+on the "Shard" screen for a shard in their shards by its code
+  show a heading the name of the shard.
+  show a text box "Name" as the name of the shard, required.
+  show a choice "State" of "Healthy" and "Degraded" as the state of the shard.
+  show a button "Save".
+  show a button "Delete".
+  show a link "All shards" to the "Shards" screen.
+that's all.
+
+when someone taps "Save", show a popup "Saved".
+when someone taps "Delete"
+  ask "Delete this shard?" first.
+  remove the shard from their shards.
+that's all.
+```
+
+| Written | Means |
+|---|---|
+| `…, opening the "Shard" screen for shard` | at the end of a card: the whole card is a link to the screen for that thing |
+| `…, opening the "Shard" screen` | at the end of a table: each row opens the screen for its own thing (its first cell is the link; the whole row can be clicked) |
+| `show a link "Open" to the "Shard" screen for shard` | a link to it (also `to the "Shards" screen`, any screen) |
+| `go to the "Shard" screen for shard` | in a tap: that thing's screen is shown next |
+| `show a text box "Name" as the name of the shard` | a box (or a `choice`) that changes a field of the screen's thing; its checks work as on any box |
+
+Every tap on that screen first finds the thing by the screen's address, then keeps what was typed in its boxes and
+checks them; when they are right it changes the thing's fields and then runs its own sentences (the address follows a
+changed field). When a box is wrong nothing is changed and the same screen shows what was typed with the messages. A
+tap that removes the screen's thing (`remove the shard from their shards`) changes none of its fields, goes to the first
+screen of the app (unless it goes somewhere itself), and its button is drawn as one that removes something. An address
+with no such thing is a page that says so, with a link to the first screen, and the answer `404 Not Found`. A screen for
+one thing can't be in the navigation bar, and every link to it says which thing; the compiler checks both.
+
 Arranging parts. On a phone a screen is one column; on a computer (960 pixels and wider) it is wider and its boxes and
 buttons keep a size made for reading. A group arranges the parts written in it, and groups can be inside each other:
 
@@ -1055,7 +1102,7 @@ blindness can tell apart, a step brighter on a dark theme), its words in the col
 thousands separators (money with its places and name), the lines of a line chart in short form from 10,000 (`20K`).
 A chart with no points says "Nothing to show yet.". A line chart also has a table of its points for screen readers.
 
-What the compiler checks: a chart of values that are not numbers; an icon not in the set; a lone tab or a tab named twice in one row; `ask … first` anywhere but at the start of a tap; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+What the compiler checks: a screen for one thing without `by its …` or with a field its kind doesn't have, in the navigation bar, or linked to without saying which thing (and a link that names a thing for a screen that is not for one); a box that changes a field anywhere but on the screen for its thing, and such boxes with no button; a chart of values that are not numbers; an icon not in the set; a lone tab or a tab named twice in one row; `ask … first` anywhere but at the start of a tap; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
 
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.

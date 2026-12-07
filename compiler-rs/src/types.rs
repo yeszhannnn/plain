@@ -1985,7 +1985,7 @@ impl Checker {
                 self.numeric_or_money(a0, msg, true)?;
                 Ok(text_t())
             }
-            "upper" | "lower" | "trim" => {
+            "upper" | "lower" | "trim" | "path_part" => {
                 self.eq(&a0, &text_t(), needs_text())?;
                 Ok(text_t())
             }

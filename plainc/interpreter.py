@@ -591,6 +591,9 @@ class Interpreter:
             return number_format(a, at.name == "Int", "thousands" if n == "chart_value" else n)
         if n == "upper":
             return upper(a)
+        if n == "path_part":                 # a value in an address: every byte but letters, digits and -._~ as %XX
+            from urllib.parse import quote
+            return quote(a, safe="")
         if n == "lower":
             return lower(a)
         if n == "trim":
@@ -677,6 +680,8 @@ class Interpreter:
         if n == "request_path":
             return self.ctx["path"]
         if n == "app_piece":
+            if a == "not found":                      # the screen for a thing that is not there
+                self.ctx["status"] = 404
             return app_piece(a, args[1])
         if n == "serve_files":
             self.files_dir = a
@@ -1175,7 +1180,7 @@ class Interpreter:
         if self.ctx["redirect"] is not None:
             return 303, headers + [("Location", self.ctx["redirect"])], ""
         text = "\n".join(self.ctx["reply"])
-        return 200, headers + [("Content-Type", content_type(text))], text
+        return self.ctx.get("status", 200), headers + [("Content-Type", content_type(text))], text
 
     def serve(self, handlers):
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)

@@ -19,8 +19,8 @@ The app section of compiler-rs/src/parser.rs does exactly the same."""
 import difflib
 import re
 
-from .core import (Assign, Builtin, Call, CallStmt, Cmp, Comprehension, Concat, Dec, Eval, ForEach, ForRange, FuncDef,
-                   Handler, If, ListLit, Logic, Num, Print, Repeat, Reply, Text, Try, Var, While, stmt_exprs, walk_expr,
+from .core import (Assign, Break, Builtin, Call, CallStmt, Cmp, Comprehension, Concat, Dec, Eval, Field, ForEach,
+                   ForRange, FuncDef, Handler, If, RemoveValue, ListLit, Logic, Num, Print, Repeat, Reply, Text, Try, Var, While, stmt_exprs, walk_expr,
                    walk_stmts)
 from .errors import EngError
 
@@ -192,6 +192,8 @@ def app_sentence(p, toks):
         cond = Builtin("app_screen", [Text(toks[1].value)])
         if len(toks) == 3:
             return p.at(Handler(cond))
+        if is_word(toks[3], "for"):              # on the "Shard" screen for a shard in their shards by its code
+            return p.at(Handler(record_screen(p, toks)))
         if k[3] != "COMMA":
             p.err('Write it like: on the "Dashboard" screen, show a heading "Hello".')
         return p.at(Handler(cond, [p.sentence(strip_commas(toks[4:]))]))
@@ -239,8 +241,8 @@ def app_sentence(p, toks):
         return p.at(Handler(cond, [p.sentence(strip_commas(toks[cut + 1:]))]))
     if k[0] == "ASK" and len(toks) >= 3 and is_word(toks[-1], "first"):          # ask "Delete every shard?" first
         return p.at(Eval(Builtin("app_ask", [text_of(p, toks[1:-1], "the question")])))
-    if k[0] == "REDIRECT" and len(toks) == 3 and k[1] == "STR" and is_word(toks[2], "screen"):
-        return p.at(Eval(Builtin("app_goto", [Text(toks[1].value)])))
+    if k[0] == "REDIRECT" and len(toks) >= 3 and k[1] == "STR" and is_word(toks[2], "screen"):
+        return p.at(Eval(Builtin("app_goto", screen_ref(p, toks[1:]).args)))   # (for shard)
     if k[0] == "PRINT" and len(toks) >= 2 and toks[0].value == "show":       # show a shard tile for shard
         from .parser import english_stmt, stmt_key
         calls = [CallStmt(Call(sig, args)) for sig in p.funcs.commands(toks[0]) if sig.part
@@ -258,6 +260,58 @@ def app_sentence(p, toks):
         return app_piece(p, toks[1:])
     if k[0] == "PRINT" and toks[0].value == "show" and as_badge(toks)[1]:      # show the state of shard as a badge
         return p.at(Eval(Builtin("app_show", [Text("badge"), text_of(p, toks[1:-2], "the badge")])))
+    return None
+
+
+def record_screen(p, toks):
+    """on the "Shard" screen for a shard in their shards by its code: a screen for one thing of a list, at its own
+    address (/shard/SHD-12). The marker keeps the name, the thing, the list and the field that makes the address."""
+    from .parser import Tok
+    from .syntax import show as show_toks
+    name = toks[1].value
+    bad = (f'Write it like: on the "{name}" screen for a shard in their shards by its code (the field that is '
+           f'different for each one makes its address).')
+    j = next((i for i in range(5, len(toks)) if is_word_tok(toks[i], "in")), None)
+    if j is None or j != 5 or toks[4].kind != "WORD":
+        p.err(bad)
+    by = next((i for i in range(j + 1, len(toks)) if toks[i].kind == "BY"), None)
+    thing = toks[4].text.lower()
+    if by is None:
+        p.err(f'A screen for one {thing} needs an address: on the "{name}" screen for a {thing} in '
+              f'{show_toks(toks[j + 1:])} by its code (a field that is different for each {thing}).')
+    if by == j + 1 or by + 2 > len(toks) or not is_word_tok(toks[by + 1], "its"):
+        p.err(bad)
+    field = toks[by + 2:]
+    names = p.kinds.match_field(field, 0)
+    if not names or names[0][1] != len(field):
+        near = did_you_mean(field[0].value, [f for f in p.kinds.fields if "_" not in f]) if field else ""
+        p.err(f'There is no field "{show_toks(field)}".{near} The address of a {thing} is made from one of its fields: '
+              f'by its code.')
+    items = p.one_expr(toks[j + 1:by], f"the list the {thing} is in")
+    rec = p.define(Tok("WORD", toks[4].value, toks[4].text))
+    return Builtin("app_screen", [Text(name), rec, items, Text(names[0][0])])
+
+
+def is_word_tok(tok, *words):
+    return tok.kind == "WORD" and tok.value in words
+
+
+def screen_ref(p, toks):
+    """"Shard" screen for shard, or "Shards" screen: where a link, a card, a table's rows or a tap go. Lowering
+    makes it the address (app_href)."""
+    if len(toks) < 2 or toks[0].kind != "STR" or not is_word_tok(toks[1], "screen"):
+        p.err('Write it like: the "Shards" screen, or for a screen of one thing: the "Shard" screen for shard.')
+    if len(toks) == 2:
+        return Builtin("app_href", [Text(toks[0].value)])
+    if not is_word_tok(toks[2], "for") or len(toks) == 3:
+        p.err(f'Write it like: the "{toks[0].value}" screen for shard (the thing it shows).')
+    return Builtin("app_href", [Text(toks[0].value), p.one_expr(toks[3:], "the thing the screen shows")])
+
+
+def opening(p, part):
+    """The end of a card or a table: opening the "Shard" screen for shard. Its address, or None."""
+    if part and is_word_tok(part[0], "opening"):
+        return screen_ref(p, part[1:])
     return None
 
 
@@ -371,8 +425,16 @@ def table_piece(p, rest, show):
     if not cut or cut + 2 >= len(body):
         p.err(bad)
     items = p.one_expr(body[:cut], "what the table shows")
-    heads, cols, kinds = [], [], ""
+    heads, cols, kinds, opens = [], [], "", None
     for col in split_top(body[cut + 2:], ("COMMA", "AND")):
+        if cols and col and is_word(col[0], "opening"):       # , opening the "Shard" screen: a row opens its screen
+            if len(col) != 3 or col[1].kind != "STR" or not is_word(col[2], "screen"):
+                p.err(f'Write it like: show a table of their shards with the columns name and zone, opening the '
+                      f'"Shard" screen (each row opens the screen for its own shard).')
+            opens = col[1].value
+            continue
+        if opens is not None:
+            p.err('Opening a screen goes at the end of the table: ..., opening the "Shard" screen.')
         col, badge = as_badge(col)
         kinds += "b" if badge else "t"
         names = p.kinds.match_field(col, 0)
@@ -397,6 +459,8 @@ def table_piece(p, rest, show):
         else:       # iops with thousands separators: the field of the row, then the rest
             cells.append(Concat([p.one_expr(col[:j] + [Tok("WORD", "of", "of"), row_tok] + col[j:],
                                             "a column of the table")]))
+    if opens is not None:
+        return show("table", row, items, ListLit(heads), ListLit(cells), Builtin("app_href", [Text(opens), row]))
     return show("table", row, items, ListLit(heads), ListLit(cells))
 
 
@@ -627,11 +691,11 @@ def their_var(p, tok, piece):
 
 def app_piece(p, toks):
     """show a heading ..., show a card with ..., show a text box "Name" as their name, ..."""
-    from .parser import is_word, split_top
+    from .parser import USER, is_word, split_top
     w = toks[0].value
     rest, sign = icon_of(p, toks[1:]) if w in ICON_PIECES else (toks[1:], "")
     sign_part = [Text(sign)] if sign else []         # the icon goes last (a card keeps it with the kinds of its lines)
-    show = lambda kind, *args: p.at(Eval(Builtin("app_show", [Text(kind), *args] + (sign_part if kind != "card" else []))))
+    show = lambda kind, *args: p.at(Eval(Builtin("app_show", [Text(kind), *args] + (sign_part if kind not in ("card", "link card") else []))))
     if w in ("heading", "title"):
         return show(w, text_of(p, rest, f"the {w}"))
     if w == "popup":
@@ -639,11 +703,19 @@ def app_piece(p, toks):
     if w == "card":
         if not rest or not is_word(rest[0], "with"):
             p.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.")
-        kinds, lines = "", []
+        kinds, lines, href = "", [], None
         for part in split_top(rest[1:], ("COMMA", "AND")):
+            if href is None and lines and opening(p, part) is not None:    # , opening the "Shard" screen for shard
+                href = opening(p, part)
+                continue
+            if href is not None:
+                p.err('Opening a screen goes at the end of the card: show a card with the name of shard, opening the '
+                      '"Shard" screen for shard.')
             part, badge = as_badge(part)
             kinds += "b" if badge else "t"
             lines.append(text_of(p, part, "a line of the card"))
+        if href is not None:
+            return show("link card", href, Text(kinds + ("|" + sign if sign else "")), *lines)
         return show("card", Text(kinds + ("|" + sign if sign else "")), *lines)
     if w == "table":
         return table_piece(p, rest, show)
@@ -686,7 +758,10 @@ def app_piece(p, toks):
         to = next((i for i, t in enumerate(rest) if t.kind == "TO"), None)
         if to is None or to == 0:
             p.err('Write it like: show a link "Help" to "/help".')
-        return show("link", text_of(p, rest[:to], "the words of the link"), text_of(p, rest[to + 1:], "the address"))
+        words = text_of(p, rest[:to], "the words of the link")
+        if len(rest) > to + 2 and rest[to + 1].kind == "STR" and is_word(rest[to + 2], "screen"):   # to the "X" screen
+            return show("link", words, screen_ref(p, rest[to + 1:]))
+        return show("link", words, text_of(p, rest[to + 1:], "the address"))
     if w == "button":
         if len(rest) != 1 or rest[0].kind != "STR":
             p.err('Write it like: show a button "Save Workout".')
@@ -695,20 +770,36 @@ def app_piece(p, toks):
         m = re.search(r"\b(text|number|decimal)\s+box\b", p.raw_text, re.IGNORECASE)
         if m is None:
             p.err('Write it like: show a text box "Name" as their name, or: show a number box "Age" as their age.')
-        if len(rest) < 3 or rest[0].kind != "STR" or not is_word(rest[1], "as") or \
-                len(rest) > 3 and (rest[3].kind != "COMMA" or len(rest) == 4):
+        if len(rest) < 3 or rest[0].kind != "STR" or not is_word(rest[1], "as") or len(rest) > 3 and \
+                rest[2].value.startswith(USER) and (rest[3].kind != "COMMA" or len(rest) == 4):
             p.err(f'Write it like: show a {m.group(1).lower()} box "Label" as their value.')
         kind = m.group(1).lower() + " box"
+        cut = next((i for i in range(2, len(rest)) if rest[i].kind == "COMMA"), len(rest))
+        if not rest[2].value.startswith(USER):                               # show a text box "Name" as the name of the shard: it changes the shard
+            from .core import Field
+            v = p.one_expr(rest[2:cut], "what the box changes")
+            if not isinstance(v, Field):
+                p.err(f'Write it like: show a {m.group(1).lower()} box "{rest[0].value}" as their value, or on a screen '
+                      f'for one shard: show a {m.group(1).lower()} box "{rest[0].value}" as the name of the shard.')
+            return show(kind, Text(rest[0].value), v, *box_rules(p, kind, rest[0].value, rest[cut + 1:]))
         v = their_var(p, rest[2], kind)
         return show(kind, Text(rest[0].value), v, *box_rules(p, kind, rest[0].value, rest[4:]))
     if w == "choice":
         bad = 'Write it like: show a choice "Category" of "Cardio", "Strength" and "Yoga" as their category.'
-        if len(rest) < 5 or rest[0].kind != "STR" or not is_word(rest[1], "of") or not is_word(rest[-2], "as"):
+        at = next((i for i in range(2, len(rest) - 1) if is_word(rest[i], "as")), None)
+        if len(rest) < 5 or rest[0].kind != "STR" or not is_word(rest[1], "of") or at is None:
             p.err(bad)
-        opts = [t for t in rest[2:-2] if t.kind not in ("COMMA", "AND", "OR")]
+        opts = [t for t in rest[2:at] if t.kind not in ("COMMA", "AND", "OR")]
         if not opts or any(t.kind != "STR" for t in opts):
             p.err(bad)
-        return show("choice", Text(rest[0].value), their_var(p, rest[-1], "choice"), *[Text(t.value) for t in opts])
+        if at + 2 == len(rest):
+            v = their_var(p, rest[-1], "choice")
+        else:                                     # as the state of the shard: it changes the shard
+            from .core import Field
+            v = p.one_expr(rest[at + 1:], "what the choice changes")
+            if not isinstance(v, Field):
+                p.err(bad)
+        return show("choice", Text(rest[0].value), v, *[Text(t.value) for t in opts])
     p.err(f"I don't know how to show that. The parts of a screen are: {PIECE_LIST}.")
 
 
@@ -766,10 +857,22 @@ def lower(root, p):
         if path in paths:
             fail(f'The screens "{paths[path]}" and "{name}" would have the same address {path}: rename one.', s)
         paths[path], names[name] = name, path
+    records = {s.cond.args[0].value: (s.cond.args[1], s.cond.args[2], s.cond.args[3].value)
+               for s in screens if len(s.cond.args) == 4}      # screen -> (the thing, its list, the field of its address)
     for item in app["nav"]:
         if item not in names:
             p.line = app["line"]
             p.err(f'The navigation bar has "{item}", but there is no "{item}" screen.{did_you_mean(item, names)}')
+        if item in records:
+            p.line = app["line"]
+            thing = records[item][0].display
+            p.err(f'The "{item}" screen shows one {thing}, so it can\'t be in the navigation bar: open it from a card, '
+                  f'a table or a link, like show a card with ..., opening the "{item}" screen for {thing}.')
+    homes = [s for s in screens if s.cond.args[0].value not in records]
+    if not homes:
+        fail('Every screen shows one thing: an app needs a screen to start on, like on the "Shards" screen ... that\'s all.',
+             screens[0])
+    home_name = homes[0].cond.args[0].value
 
     def var(name, display):
         p.user_vars.setdefault(USER + name, display)
@@ -790,6 +893,32 @@ def lower(root, p):
             asks[label] = s.body[0].expr.args[0]
             s.body = s.body[1:]
     field_of = lambda v: "f-" + slug(v.name[len(USER):])
+    editing = lambda sc: var("__editing " + slug(sc), f"their changes on {sc}")      # the address a wrong tap was on
+
+    def href(name, thing):             # the address of the screen for one thing: /shard/SHD-12
+        key = records[name][2]
+        return Builtin("join", [ListLit([Text(names[name] + "/"),
+                                         Builtin("path_part", [Concat([Field(thing, key, p.kinds.display_of(key))])])]),
+                                Text("")])
+
+    def resolve(e, node):              # the "Shard" screen for shard -> its address
+        name = e.args[0].value
+        if name not in names:
+            fail(f'There is no "{name}" screen.{did_you_mean(name, names)} The screens are: {", ".join(names)}.', node)
+        if name in records:
+            thing = records[name][0].display
+            if len(e.args) < 2:
+                fail(f'The "{name}" screen shows one {thing}: say which, like the "{name}" screen for {thing}.', node)
+            return href(name, e.args[1])
+        if len(e.args) > 1:
+            fail(f'The "{name}" screen is not for one thing: write the "{name}" screen.', node)
+        return Text(names[name])
+
+    def edit_of(sc, f):                # a box that changes a field of the screen's thing keeps what is typed here first
+        return var(f"__edit {slug(sc)} {f.field}", f"their change to the {p.kinds.display_of(f.field)}")
+    record_vars = {rec.name for rec, _, _ in records.values()}
+    removing = {s.cond.args[0].value for s in taps for st in walk_stmts(s.body)
+                if isinstance(st, RemoveValue) and isinstance(st.value, Var) and st.value.name in record_vars}
 
     def bodies(sig):                   # what a command runs: its own sentences, or those of each version
         return [m.body for m, _ in sig.dispatch[1]] if sig.dispatch else [sig.body]
@@ -821,7 +950,17 @@ def lower(root, p):
                 if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and \
                         st.expr.args[0].value.endswith(" box") and len(st.expr.args) > 3:
                     v = st.expr.args[2]
+                    if isinstance(v, Field):
+                        v = edit_of(name, v)
                     checked.setdefault(name, {})[v.name] = field_of(v)
+    edits = {}         # screen -> the visitor's values of the boxes that change a field of its thing
+    for s in screens:
+        name = s.cond.args[0].value
+        for st in walk_stmts(s.body):
+            if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and len(st.expr.args) > 2 and \
+                    isinstance(st.expr.args[2], Field) and \
+                    (st.expr.args[0].value.endswith(" box") or st.expr.args[0].value == "choice"):
+                edits.setdefault(name, []).append(edit_of(name, st.expr.args[2]).name)
     used = {s.cond.args[0].value: names_used(s.body) for s in taps}       # what each tap reads or changes
     buttons = {}       # label -> screens it is on, in order
     inputs = {}        # screen -> [(kind, var, field name)]
@@ -865,9 +1004,11 @@ def lower(root, p):
                     out.append(at(Reply([piece("chart end", [])]), s))
                     continue
                 if kind == "table":
-                    row, items, heads, cells = args
+                    row, items, heads, cells = args[:4]
+                    line = piece("table row", cells.items) if len(args) == 4 else \
+                        piece("table link row", [resolve(args[4], s)] + cells.items)     # each row opens its screen
                     out.append(at(Reply([piece("table start", heads.items)]), s))
-                    out.append(at(ForEach(row, items, [at(Reply([piece("table row", cells.items)]), s)]), s))
+                    out.append(at(ForEach(row, items, [at(Reply([line]), s)]), s))
                     out.append(at(Reply([piece("table end", [])]), s))
                     continue
                 if kind == "button":
@@ -880,15 +1021,44 @@ def lower(root, p):
                     if label in asks:                     # the question asked before the tap: when the screen is made
                         parts = parts[:3] + [Text("")] * (3 - len(parts)) + [asks[label]]
                     boxes = {n: f for sc in screens_of(screen) for n, f in checked.get(sc, {}).items()}
+                    saved = set() if label in removing else {n for sc in screens_of(screen) for n in edits.get(sc, [])}
                     if boxes:                             # the boxes of its screens its tap uses, checked first
-                        fields = [f for n, f in boxes.items() if n in used.get(label, ())]
+                        fields = [f for n, f in boxes.items() if n in used.get(label, ()) or n in saved]
                         parts = parts + [Text("")] * (4 - len(parts)) + [Text(" ".join(fields) or "none")]
+                    if label in removing:                 # its tap removes the thing of its screen
+                        parts = parts + [Text("")] * (5 - len(parts)) + [Text("danger")]
+                elif (kind.endswith(" box") or kind == "choice") and isinstance(args[1], Field):
+                    # a box (or a choice) that changes the thing of the screen
+                    f = args[1]
+                    rec = records[screen][0] if where == "screen" and screen in records else None
+                    if rec is None or not isinstance(f.obj, Var) or f.obj.name != rec.name:
+                        if rec is None:
+                            fail(f'A box changes a field of the thing a screen is for: on the "Shard" screen for a shard '
+                                 f'in their shards by its code, show a {kind} "{args[0].value}" as the name of the '
+                                 f'shard. Elsewhere a box keeps a value of the visitor: as their name.', s)
+                        fail(f'A box on the "{screen}" screen changes the {rec.display} it shows: show a {kind} '
+                             f'"{args[0].value}" as the {p.kinds.display_of(f.field)} of the {rec.display}.', s)
+                    temp = edit_of(screen, f)
+                    field = field_of(temp)
+                    rules = list(args[2:]) if kind != "choice" else []
+                    opts = list(args[2:]) if kind == "choice" else []
+                    inputs.setdefault(screen, []).append((kind, temp, field, [a.value for a in rules], f))
+                    if rules:
+                        problem = problem_of(field)
+                        made_box = lambda value: at(Reply([piece(kind, [args[0], Text(field), Concat([value]),
+                                                                        Concat([problem])] + rules)]), s)
+                    else:
+                        made_box = lambda value: at(Reply([piece(kind, [args[0], Text(field), Concat([value])] + opts)]), s)
+                    out.append(at(If(Cmp("==", editing(screen), href(screen, rec)), [made_box(temp)], [made_box(f)]), s))
+                    if rules:
+                        out.append(at(Assign(problem, Text("")), s))
+                    continue
                 elif kind.endswith(" box") and len(args) > 2:          # a box that checks what is typed
                     v = args[1]
                     field = field_of(v)
                     problem = problem_of(field)
                     for sc in screens_of(screen):
-                        inputs.setdefault(sc, []).append((kind, v, field, [a.value for a in args[2:]]))
+                        inputs.setdefault(sc, []).append((kind, v, field, [a.value for a in args[2:]], None))
                     out.append(at(Reply([piece(kind, [args[0], Text(field), Concat([v]), Concat([problem])]
                                                + list(args[2:]))]), s))
                     out.append(at(Assign(problem, Text("")), s))      # the message is shown once
@@ -897,10 +1067,10 @@ def lower(root, p):
                     v = args[1]
                     field = field_of(v)
                     for sc in screens_of(screen):
-                        inputs.setdefault(sc, []).append((kind, v, field, []))
+                        inputs.setdefault(sc, []).append((kind, v, field, [], None))
                     parts = [args[0], Text(field), Concat([v])] + list(args[2:])
-                else:
-                    parts = list(args)
+                else:                                     # the "Shard" screen for shard -> its address
+                    parts = [resolve(a, s) if is_app_marker(a, "app_href") else a for a in args]
                 out.append(at(Reply([piece(kind, parts)]), s))
                 continue
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_ask"):
@@ -912,7 +1082,7 @@ def lower(root, p):
                     fail(f'There is no "{name}" screen.{did_you_mean(name, names)} The screens are: {", ".join(names)}.', s)
                 if where in ("top", "part"):
                     fail(f'Going to a screen works after a tap: put go to the "{name}" screen in when someone taps "...".', s)
-                out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
+                out.append(at(Eval(Builtin("redirect", [resolve(Builtin("app_href", s.expr.args), s)])), s))
                 continue
             if isinstance(s, Handler) and is_app_marker(s.cond, "app_layout"):
                 kind = s.cond.args[0].value
@@ -988,12 +1158,34 @@ def lower(root, p):
         if starts:
             first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
                             starts[0]))
-        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(look_classes(app)),
-                                                    Text(app["accent"]), Text(app["ink"]), Text(path), popup(),
-                                                    Text(app["style"]), Text(look_css(app))])]), s))
-        first.append(at(Assign(popup(), Text("")), s))
+        top = lambda here: [at(Reply([piece("page start", [Text(app["name"] or name), Text(name),
+                                                          Text(look_classes(app)), Text(app["accent"]), Text(app["ink"]),
+                                                          here, popup(), Text(app["style"]), Text(look_css(app))])]), s),
+                            at(Assign(popup(), Text("")), s)]
         end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
-        made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + body + [end]), s))
+        if name not in records:
+            made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + top(Text(path)) + body + [end]), s))
+            continue
+        # the screen for one thing: find it by its address, or say it is not here
+        rec, items, key = records[name]
+        if edits.get(name) and not any(sc == name and label not in removing for label, scs in buttons.items()
+                                       for sc in scs):
+            fail(f'The boxes on the "{name}" screen change the {rec.display} when a button is tapped: add one, like '
+                 f'show a button "Save".', s)
+        found = var("__found", "their found")
+        after = [at(Assign(editing(name), Text("")), s)] if edits.get(name) else []
+        page = [at(Assign(found, Num(1)), s)] + top(href(name, rec)) + body + after + [end, at(Break(), s)]
+        same = Cmp("==", Concat([Field(rec, key, p.kinds.display_of(key))]), Builtin("form_value", [Text("_record")]))
+        home = names[home_name]
+        missing = top(Builtin("request_path", [])) + [
+            at(Reply([piece("group start", [Text("empty")])]), s),
+            at(Reply([piece("heading", [Text("Not found")])]), s),
+            at(Reply([piece("text", [Text(f"There is no {name.lower()} at this address. It may have been removed.")])]), s),
+            at(Reply([piece("link", [Text(f"Back to {home_name}"), Text(home)])]), s),
+            at(Reply([piece("group end", [])]), s), end, at(Reply([piece("not found", [])]), s)]
+        made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path + "/{_record}")]),
+                               first + [at(Assign(found, Num(0)), s), at(ForEach(rec, items, [at(If(same, page), s)]), s),
+                                        at(If(Cmp("==", found, Num(0)), missing), s)]), s))
     for s in taps:
         label = s.cond.args[0].value
         if label not in buttons:
@@ -1009,20 +1201,62 @@ def lower(root, p):
                 if sc.cond.args[0].value == where[0]:
                     p.line, p.file = sc.line, sc.file
             p.err(f'The button "{label}" does nothing: add when someone taps "{label}".')
+    def fill(kind, v, field, s):          # what was typed in a box, into the value it is kept in
+        got = Builtin("form_value", [Text(field)])
+        if kind == "number box" or kind == "decimal box":
+            conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
+            return at(If(Builtin("is_number", [got]), [at(Assign(v, Builtin(conv, [got])), s)], [at(Assign(v, zero), s)]), s)
+        return at(Assign(v, got), s)
+
+    def record_tap(s, label, sc):
+        """A tap on the screen for one thing: find the thing by the address the tap was sent from, keep what was
+        typed, check it, change the thing's fields and then do the tap's own work. A tap that removes the thing
+        changes none of its fields and goes back to the first screen."""
+        rec, items, key = records[sc]
+        gone = label in removing
+        boxes = [b for b in inputs.get(sc, []) if b[4] is None or not gone]
+        fills = [fill(kind, v, field, s) for kind, v, field, _, _ in boxes]
+        tests = [box_check(kind, v, field, rules, problem_of(field), wrong()) for kind, v, field, rules, f in boxes
+                 if rules and (f is not None or v.name in used[label])]
+        for st in walk_stmts(tests):
+            at(st, s)
+        saves = [at(Assign(f, v), s) for _, v, _, _, f in boxes if f is not None]
+        here = lambda: at(Eval(Builtin("redirect", [href(sc, rec)])), s)     # the address again: the key may change
+        body = convert(s.body, "tap", None)
+        if saves:
+            body = saves + [at(Assign(editing(sc), Text("")), s), here()] + body
+        if tests:                             # the tap does its work only when every box it uses is right
+            body = [at(Assign(wrong(), Num(0)), s)] + tests + [
+                at(If(Cmp("==", wrong(), Num(0)), body, [at(Assign(editing(sc), href(sc, rec)), s)] if saves else []), s)]
+        back = names[home_name] if gone else None
+        go = at(Eval(Builtin("redirect", [Text(back)])), s) if back else here()
+        same = Cmp("==", href(sc, rec), Builtin("form_value", [Text("_back")]))
+        return [at(Eval(Builtin("redirect", [Text(names[home_name])])), s),     # when the thing is no longer there
+                at(ForEach(rec, items, [at(If(same, [go] + fills + body + [at(Break(), s)]), s)]), s)]
+
     for s in taps:
         label = s.cond.args[0].value
         where = buttons[label]
+        own = [sc for sc in where if sc in records]
+        if own and len(where) > 1:
+            other = next(sc for sc in where if sc != own[0])
+            fail(f'The button "{label}" is on the "{own[0]}" screen, which shows one {records[own[0]][0].display}, and '
+                 f'also on the "{other}" screen: give one of them other words.', s)
+        if own:
+            made.append(at(Handler(Builtin("web_is", [Text("POST"), Text("/tap/" + slug(label))]),
+                                   record_tap(s, label, own[0])), s))
+            continue
         first = [at(Eval(Builtin("redirect", [Text(names[where[0]])])), s)] if len(where) > 1 else []
         checks = False
         for sc in where:
             fills = [at(Eval(Builtin("redirect", [Text(names[sc])])), s)]
             tests = []
-            for kind, v, field, rules in inputs.get(sc, []):
+            for kind, v, field, rules, _ in inputs.get(sc, []):
                 if rules and v.name in used[label]:
                     tests.append(box_check(kind, v, field, rules, problem_of(field), wrong()))
                     for st in walk_stmts(tests[-1:]):
                         at(st, s)
-            for kind, v, field, rules in inputs.get(sc, []):
+            for kind, v, field, rules, _ in inputs.get(sc, []):
                 got = Builtin("form_value", [Text(field)])
                 if kind == "number box" or kind == "decimal box":
                     conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
@@ -1041,7 +1275,7 @@ def lower(root, p):
             first.insert(0, at(Assign(wrong(), Num(0)), s))
             body = [at(If(Cmp("==", wrong(), Num(0)), body), s)]
         made.append(at(Handler(Builtin("web_is", [Text("POST"), Text("/tap/" + slug(label))]), first + body), s))
-    start = Text(names[screens[0].cond.args[0].value])
+    start = Text(names[home_name])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
-                      [at(Eval(Builtin("redirect", [start])), screens[0])]), screens[0])
+                      [at(Eval(Builtin("redirect", [start])), homes[0])]), homes[0])
     return rest + made + [home]

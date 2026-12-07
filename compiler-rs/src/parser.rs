@@ -4722,6 +4722,11 @@ impl<'a> Parser<'a> {
             return header(self, builtin("app_start", vec![]), 2, "Write it like: when someone opens the app, set their goal to 2000.");
         }
         if w(0, &["on"]) && n >= 3 && k[1] == "STR" && w(2, &["screen"]) {
+            if w(3, &["for"]) {
+                // on the "Shard" screen for a shard in their shards by its code
+                let cond = self.record_screen(toks)?;
+                return Ok(Some(Node::Stmt(self.at(St::Handler { cond, body: RefCell::new(vec![]) }))));
+            }
             let cond = builtin("app_screen", vec![text(&toks[1].value)]);
             return header(self, cond, 3, "Write it like: on the \"Dashboard\" screen, show a heading \"Hello\".");
         }
@@ -4777,8 +4782,13 @@ impl<'a> Parser<'a> {
             let q = self.text_of(&toks[1..n - 1], "the question")?;
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_ask", vec![q]))))));
         }
-        if k[0] == "REDIRECT" && n == 3 && k[1] == "STR" && w(2, &["screen"]) {
-            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", vec![text(&toks[1].value)]))))));
+        if k[0] == "REDIRECT" && n >= 3 && k[1] == "STR" && w(2, &["screen"]) {
+            // (for shard)
+            let args = match self.screen_ref(&toks[1..])?.k {
+                Ex::Builtin(_, ref a) => a.clone(),
+                _ => unreachable!(),
+            };
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_goto", args))))));
         }
         if k[0] == "PRINT" && n >= 2 && toks[0].value == "show" {
             // show a shard tile for shard
@@ -5071,6 +5081,71 @@ impl<'a> Parser<'a> {
     }
 
     /// show a table of their shards with the columns name, zone and iops as "IOPS".
+    /// on the "Shard" screen for a shard in their shards by its code: a screen for one thing of a list, at its own
+    /// address (/shard/SHD-12). The marker keeps the name, the thing, the list and the field that makes the address.
+    fn record_screen(&mut self, toks: &[Tok]) -> Res<E> {
+        let n = toks.len();
+        let name = toks[1].value.clone();
+        let bad = format!(
+            "Write it like: on the \"{}\" screen for a shard in their shards by its code (the field that is different for each one makes its address).",
+            name
+        );
+        let j = (5..n).find(|&i| toks[i].kind == "WORD" && toks[i].value == "in");
+        if j != Some(5) || toks[4].kind != "WORD" {
+            return self.err(bad);
+        }
+        let j = 5;
+        let by = (j + 1..n).find(|&i| toks[i].kind == "BY");
+        let thing = toks[4].text.to_lowercase();
+        let Some(by) = by else {
+            return self.err(format!(
+                "A screen for one {} needs an address: on the \"{}\" screen for a {} in {} by its code (a field that is different for each {}).",
+                thing,
+                name,
+                thing,
+                show(&toks[j + 1..]),
+                thing
+            ));
+        };
+        if by == j + 1 || by + 2 > n || !(toks[by + 1].kind == "WORD" && toks[by + 1].value == "its") {
+            return self.err(bad);
+        }
+        let fieldt = &toks[by + 2..];
+        let names = self.kinds.match_field(fieldt, 0);
+        let Some((key, m)) = names.first().cloned().filter(|(_, m)| *m == fieldt.len()) else {
+            let pool: Vec<String> = self.kinds.fields.keys().filter(|f| !f.contains('_')).cloned().collect();
+            let near = fieldt.first().map(|t| did_you_mean(&t.value, pool.iter())).unwrap_or_default();
+            return self.err(format!(
+                "There is no field \"{}\".{} The address of a {} is made from one of its fields: by its code.",
+                show(fieldt),
+                near,
+                thing
+            ));
+        };
+        let _ = m;
+        let items = self.one_expr(&toks[j + 1..by], &format!("the list the {} is in", thing))?;
+        let rec = self.define(&Tok::word(&toks[4].value, &toks[4].text));
+        Ok(builtin("app_screen", vec![text(&name), rec, items, text(&key)]))
+    }
+
+    /// "Shard" screen for shard, or "Shards" screen: where a link, a card, a table's rows or a tap go. Lowering
+    /// makes it the address (app_href).
+    fn screen_ref(&mut self, toks: &[Tok]) -> Res<E> {
+        let n = toks.len();
+        let word = |i: usize, w: &str| i < n && toks[i].kind == "WORD" && toks[i].value == w;
+        if n < 2 || toks[0].kind != "STR" || !word(1, "screen") {
+            return self.err("Write it like: the \"Shards\" screen, or for a screen of one thing: the \"Shard\" screen for shard.");
+        }
+        if n == 2 {
+            return Ok(builtin("app_href", vec![text(&toks[0].value)]));
+        }
+        if !word(2, "for") || n == 3 {
+            return self.err(format!("Write it like: the \"{}\" screen for shard (the thing it shows).", toks[0].value));
+        }
+        let thing = self.one_expr(&toks[3..], "the thing the screen shows")?;
+        Ok(builtin("app_href", vec![text(&toks[0].value), thing]))
+    }
+
     fn table_piece(&mut self, rest: &[Tok]) -> Res<S> {
         let bad = "Write it like: show a table of their shards with the columns name, zone and iops as \"IOPS\".";
         if rest.is_empty() || !rest[0].is_word(&["of"]) {
@@ -5086,7 +5161,19 @@ impl<'a> Parser<'a> {
         let mut heads = Vec::new();
         let mut cols = Vec::new();
         let mut kinds = String::new();
+        let mut opens: Option<String> = None;
         for col in split_top(&body[cut + 2..], &["COMMA", "AND"]) {
+            if !cols.is_empty() && !col.is_empty() && col[0].is_word(&["opening"]) {
+                // , opening the "Shard" screen: a row opens its screen
+                if col.len() != 3 || col[1].kind != "STR" || !col[2].is_word(&["screen"]) {
+                    return self.err("Write it like: show a table of their shards with the columns name and zone, opening the \"Shard\" screen (each row opens the screen for its own shard).");
+                }
+                opens = Some(col[1].value.clone());
+                continue;
+            }
+            if opens.is_some() {
+                return self.err("Opening a screen goes at the end of the table: ..., opening the \"Shard\" screen.");
+            }
             let (col, badge) = as_badge(col);
             kinds.push(if badge { 'b' } else { 't' });
             let names = self.kinds.match_field(col, 0);
@@ -5134,10 +5221,11 @@ impl<'a> Parser<'a> {
                 cells.push(ex(Ex::Concat(vec![e])));
             }
         }
-        Ok(self.at(St::Eval(builtin(
-            "app_show",
-            vec![text("table"), row, items, ex(Ex::ListLit(heads)), ex(Ex::ListLit(cells))],
-        ))))
+        let mut args = vec![text("table"), row.clone(), items, ex(Ex::ListLit(heads)), ex(Ex::ListLit(cells))];
+        if let Some(opens) = opens {
+            args.push(builtin("app_href", vec![text(&opens), row]));
+        }
+        Ok(self.at(St::Eval(builtin("app_show", args))))
     }
 
     /// The name of an icon from the built-in set (runtime/icons.txt), checked.
@@ -5168,7 +5256,7 @@ impl<'a> Parser<'a> {
         let show = |p: &Parser, kind: &str, args: Vec<E>| -> S {
             let mut all = vec![text(kind)];
             all.extend(args);
-            if !sign.is_empty() && kind != "card" {
+            if !sign.is_empty() && kind != "card" && kind != "link card" {
                 all.push(text(&sign));
             }
             p.at(St::Eval(builtin("app_show", all)))
@@ -5188,7 +5276,16 @@ impl<'a> Parser<'a> {
                 }
                 let mut kinds = String::new();
                 let mut lines = Vec::new();
+                let mut href: Option<E> = None;
                 for part in split_top(&rest[1..], &["COMMA", "AND"]) {
+                    if href.is_none() && !lines.is_empty() && !part.is_empty() && part[0].is_word(&["opening"]) {
+                        // , opening the "Shard" screen for shard
+                        href = Some(self.screen_ref(&part[1..])?);
+                        continue;
+                    }
+                    if href.is_some() {
+                        return self.err("Opening a screen goes at the end of the card: show a card with the name of shard, opening the \"Shard\" screen for shard.");
+                    }
                     let (part, badge) = as_badge(part);
                     kinds.push(if badge { 'b' } else { 't' });
                     lines.push(self.text_of(part, "a line of the card")?);
@@ -5197,6 +5294,10 @@ impl<'a> Parser<'a> {
                     kinds = format!("{}|{}", kinds, sign);
                 }
                 lines.insert(0, text(&kinds));
+                if let Some(href) = href {
+                    lines.insert(0, href);
+                    return Ok(show(self, "link card", lines));
+                }
                 Ok(show(self, "card", lines))
             }
             "progress" => {
@@ -5257,6 +5358,11 @@ impl<'a> Parser<'a> {
                     return self.err("Write it like: show a link \"Help\" to \"/help\".");
                 };
                 let words = self.text_of(&rest[..to], "the words of the link")?;
+                if rest.len() > to + 2 && rest[to + 1].kind == "STR" && rest[to + 2].is_word(&["screen"]) {
+                    // to the "X" screen
+                    let address = self.screen_ref(&rest[to + 1..])?;
+                    return Ok(show(self, "link", vec![words, address]));
+                }
                 let address = self.text_of(&rest[to + 1..], "the address")?;
                 Ok(show(self, "link", vec![words, address]))
             }
@@ -5273,11 +5379,26 @@ impl<'a> Parser<'a> {
                 if rest.len() < 3
                     || rest[0].kind != "STR"
                     || !rest[1].is_word(&["as"])
-                    || (rest.len() > 3 && (rest[3].kind != "COMMA" || rest.len() == 4))
+                    || (rest.len() > 3 && rest[2].value.starts_with(USER) && (rest[3].kind != "COMMA" || rest.len() == 4))
                 {
                     return self.err(format!("Write it like: show a {} box \"Label\" as their value.", kind));
                 }
+                let short = kind.clone();
                 let kind = format!("{} box", kind);
+                if !rest[2].value.starts_with(USER) {
+                    // show a text box "Name" as the name of the shard: it changes the shard
+                    let cut = (2..rest.len()).find(|&i| rest[i].kind == "COMMA").unwrap_or(rest.len());
+                    let v = self.one_expr(&rest[2..cut], "what the box changes")?;
+                    if !matches!(v.k, Ex::Field { .. }) {
+                        return self.err(format!(
+                            "Write it like: show a {} box \"{}\" as their value, or on a screen for one shard: show a {} box \"{}\" as the name of the shard.",
+                            short, rest[0].value, short, rest[0].value
+                        ));
+                    }
+                    let mut args = vec![text(&rest[0].value), v];
+                    args.extend(self.box_rules(&kind, &rest[0].value, if cut + 1 < rest.len() { &rest[cut + 1..] } else { &[] })?);
+                    return Ok(show(self, &kind, args));
+                }
                 let v = self.their_var(Some(&rest[2]), &kind)?;
                 let mut args = vec![text(&rest[0].value), v];
                 args.extend(self.box_rules(&kind, &rest[0].value, if rest.len() > 4 { &rest[4..] } else { &[] })?);
@@ -5285,14 +5406,24 @@ impl<'a> Parser<'a> {
             }
             "choice" => {
                 let bad = "Write it like: show a choice \"Category\" of \"Cardio\", \"Strength\" and \"Yoga\" as their category.";
-                if rest.len() < 5 || rest[0].kind != "STR" || !rest[1].is_word(&["of"]) || !rest[rest.len() - 2].is_word(&["as"]) {
+                let at = (2..rest.len().saturating_sub(1)).find(|&i| rest[i].is_word(&["as"]));
+                let Some(at) = at.filter(|_| rest.len() >= 5 && rest[0].kind == "STR" && rest[1].is_word(&["of"])) else {
                     return self.err(bad);
-                }
-                let opts: Vec<&Tok> = rest[2..rest.len() - 2].iter().filter(|t| !["COMMA", "AND", "OR"].contains(&t.kind.as_str())).collect();
+                };
+                let opts: Vec<&Tok> = rest[2..at].iter().filter(|t| !["COMMA", "AND", "OR"].contains(&t.kind.as_str())).collect();
                 if opts.is_empty() || opts.iter().any(|t| t.kind != "STR") {
                     return self.err(bad);
                 }
-                let v = self.their_var(rest.last(), "choice")?;
+                let v = if at + 2 == rest.len() {
+                    self.their_var(rest.last(), "choice")?
+                } else {
+                    // as the state of the shard: it changes the shard
+                    let v = self.one_expr(&rest[at + 1..], "what the choice changes")?;
+                    if !matches!(v.k, Ex::Field { .. }) {
+                        return self.err(bad);
+                    }
+                    v
+                };
                 let mut args = vec![text(&rest[0].value), v];
                 args.extend(opts.iter().map(|t| text(&t.value)));
                 Ok(show(self, "choice", args))
@@ -5347,6 +5478,22 @@ impl<'a> Parser<'a> {
             let app = self.app.as_ref().unwrap();
             (app.nav.clone(), app.line)
         };
+        // screen -> (the thing, its list, the field of its address)
+        let mut records: IndexMap<String, (E, E, String)> = IndexMap::new();
+        for s in &screens {
+            if let St::Handler { cond, .. } = &s.k {
+                if let Ex::Builtin(_, a) = &cond.k {
+                    if a.len() == 4 {
+                        let key = match &a[3].k {
+                            Ex::Text(t) => t.clone(),
+                            _ => String::new(),
+                        };
+                        records.insert(cond_of(s), (a[1].clone(), a[2].clone(), key));
+                    }
+                }
+            }
+        }
+        let display = |e: &E| e.var().map(|r| r.display.clone()).unwrap_or_default();
         for item in &nav {
             if !names.contains_key(item) {
                 self.line = nav_line;
@@ -5357,13 +5504,32 @@ impl<'a> Parser<'a> {
                     did_you_mean(item, names.keys())
                 ));
             }
+            if let Some(r) = records.get(item) {
+                self.line = nav_line;
+                let thing = display(&r.0);
+                return self.err(format!(
+                    "The \"{}\" screen shows one {}, so it can't be in the navigation bar: open it from a card, a table or a link, like show a card with ..., opening the \"{}\" screen for {}.",
+                    item, thing, item, thing
+                ));
+            }
         }
+        let homes: Vec<S> = screens.iter().filter(|s| !records.contains_key(&cond_of(s))).cloned().collect();
+        if homes.is_empty() {
+            return Err(fail("Every screen shows one thing: an app needs a screen to start on, like on the \"Shards\" screen ... that's all.".into(), &screens[0]));
+        }
+        let home_name = cond_of(&homes[0]);
         let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
         let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
         let mut buttons: IndexMap<String, Vec<String>> = IndexMap::new();
-        let mut inputs: IndexMap<String, Vec<(String, E, String, Vec<String>)>> = IndexMap::new();
+        let mut inputs: IndexMap<String, Vec<Input>> = IndexMap::new();
+        // a box on a screen: its kind, the value it is kept in, the name of its field, what it checks, and the field of
+        // the screen's thing it changes
+        type Input = (String, E, String, Vec<String>, Option<E>);
 
         struct Ctx<'n> {
+            records: &'n IndexMap<String, (E, E, String)>, // the screens for one thing
+            removing: &'n HashSet<String>,                 // the taps that remove the thing of their screen
+            edits: &'n IndexMap<String, Vec<String>>,      // screen -> the values of its boxes that change its thing
             names: &'n IndexMap<String, String>,
             asks: &'n IndexMap<String, E>, // label -> the question asked before its tap (ask "..." first)
             checked: &'n IndexMap<String, IndexMap<String, String>>, // screen -> its boxes that check: name -> field
@@ -5384,6 +5550,46 @@ impl<'a> Parser<'a> {
             };
             format!("f-{}", app_slug(&vname))
         }
+        // the address of the screen for one thing: /shard/SHD-12
+        fn href(p: &Parser, ctx: &Ctx, name: &str, thing: E) -> E {
+            let key = &ctx.records[name].2;
+            let part = builtin("path_part", vec![ex(Ex::Concat(vec![field(thing, key, &p.kinds.display_of(key))]))]);
+            builtin("join", vec![ex(Ex::ListLit(vec![text(&format!("{}/", ctx.names[name])), part])), text("")])
+        }
+        // the "Shard" screen for shard -> its address
+        fn resolve(p: &Parser, ctx: &Ctx, e: &E, node: &S) -> Res<E> {
+            let args = app_marker(e, "app_href").unwrap();
+            let name = text_value(&args[0]);
+            let fail = |msg: String| -> EngError { EngError::new(msg, node.line, &node.file) };
+            let Some(path) = ctx.names.get(&name) else {
+                let all: Vec<String> = ctx.names.keys().cloned().collect();
+                let near = did_you_mean(&name, all.iter());
+                return Err(fail(format!("There is no \"{}\" screen.{} The screens are: {}.", name, near, all.join(", "))));
+            };
+            if let Some(r) = ctx.records.get(&name) {
+                let thing = r.0.var().map(|v| v.display.clone()).unwrap_or_default();
+                if args.len() < 2 {
+                    return Err(fail(format!("The \"{}\" screen shows one {}: say which, like the \"{}\" screen for {}.", name, thing, name, thing)));
+                }
+                return Ok(href(p, ctx, &name, args[1].clone()));
+            }
+            if args.len() > 1 {
+                return Err(fail(format!("The \"{}\" screen is not for one thing: write the \"{}\" screen.", name, name)));
+            }
+            Ok(text(path))
+        }
+        fn editing(p: &mut Parser, sc: &str) -> E {
+            p.app_var(&format!("__editing {}", app_slug(sc)), &format!("their changes on {}", sc))
+        }
+        // a box that changes a field of the screen's thing keeps what is typed here first
+        fn edit_of(p: &mut Parser, sc: &str, f: &E) -> E {
+            let key = match &f.k {
+                Ex::Field { field, .. } => field.clone(),
+                _ => String::new(),
+            };
+            let shown = p.kinds.display_of(&key);
+            p.app_var(&format!("__edit {} {}", app_slug(sc), key), &format!("their change to the {}", shown))
+        }
         fn is_tab(s: &S) -> bool {
             match &s.k {
                 St::Handler { cond, .. } => app_marker(cond, "app_layout").is_some_and(|a| matches!(&a[0].k, Ex::Text(t) if t == "tab")),
@@ -5403,7 +5609,7 @@ impl<'a> Parser<'a> {
             place: &str,
             screen: &str,
             buttons: &mut IndexMap<String, Vec<String>>,
-            inputs: &mut IndexMap<String, Vec<(String, E, String, Vec<String>)>>,
+            inputs: &mut IndexMap<String, Vec<Input>>,
         ) -> Res<Vec<S>> {
             let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
             let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
@@ -5479,8 +5685,16 @@ impl<'a> Parser<'a> {
                                 Ex::ListLit(xs) => xs.clone(),
                                 _ => vec![],
                             };
+                            let line = if args.len() == 4 {
+                                piece("table row", list_of(&args[3]))
+                            } else {
+                                // each row opens its screen
+                                let mut cells = vec![resolve(p, ctx, &args[4], &s)?];
+                                cells.extend(list_of(&args[3]));
+                                piece("table link row", cells)
+                            };
                             out.push(at(St::Reply { parts: vec![piece("table start", list_of(&args[2]))], buttons: vec![] }, &s));
-                            let row = at(St::Reply { parts: vec![piece("table row", list_of(&args[3]))], buttons: vec![] }, &s);
+                            let row = at(St::Reply { parts: vec![line], buttons: vec![] }, &s);
                             out.push(at(
                                 St::ForEach { var: args[0].clone(), items: args[1].clone(), body: body(vec![row]), kind: RefCell::new(String::new()) },
                                 &s,
@@ -5514,16 +5728,85 @@ impl<'a> Parser<'a> {
                                     boxes.insert(n.clone(), f.clone());
                                 }
                             }
+                            let mut saved: HashSet<String> = HashSet::new();
+                            if !ctx.removing.contains(&label) {
+                                for sc in screens_of(ctx, screen) {
+                                    saved.extend(ctx.edits.get(&sc).into_iter().flatten().cloned());
+                                }
+                            }
                             if !boxes.is_empty() {
                                 // the boxes of its screens its tap uses, checked first
                                 let used = ctx.used.get(&label);
-                                let fields: Vec<String> = boxes.iter().filter(|(n, _)| used.is_some_and(|u| u.contains(*n))).map(|(_, f)| f.clone()).collect();
+                                let fields: Vec<String> =
+                                    boxes.iter().filter(|(n, _)| used.is_some_and(|u| u.contains(*n)) || saved.contains(*n)).map(|(_, f)| f.clone()).collect();
                                 while parts.len() < 4 {
                                     parts.push(text(""));
                                 }
                                 parts.push(text(&if fields.is_empty() { "none".to_string() } else { fields.join(" ") }));
                             }
+                            if ctx.removing.contains(&label) {
+                                // its tap removes the thing of its screen
+                                while parts.len() < 5 {
+                                    parts.push(text(""));
+                                }
+                                parts.push(text("danger"));
+                            }
                             parts
+                        } else if (kind.ends_with(" box") || kind == "choice") && matches!(args[1].k, Ex::Field { .. }) {
+                            // a box (or a choice) that changes the thing of the screen
+                            let f = args[1].clone();
+                            let rec = if place == "screen" { ctx.records.get(screen).map(|r| r.0.clone()) } else { None };
+                            let label = text_value(&args[0]);
+                            let obj_name = match &f.k {
+                                Ex::Field { obj, .. } => obj.var().map(|r| r.name.clone()),
+                                _ => None,
+                            };
+                            let fkey = match &f.k {
+                                Ex::Field { field, .. } => field.clone(),
+                                _ => String::new(),
+                            };
+                            match &rec {
+                                None => {
+                                    return Err(fail(
+                                        format!("A box changes a field of the thing a screen is for: on the \"Shard\" screen for a shard in their shards by its code, show a {} \"{}\" as the name of the shard. Elsewhere a box keeps a value of the visitor: as their name.", kind, label),
+                                        &s,
+                                    ))
+                                }
+                                Some(r) if obj_name.as_deref() != r.var().map(|v| v.name.as_str()) => {
+                                    let thing = r.var().map(|v| v.display.clone()).unwrap_or_default();
+                                    return Err(fail(
+                                        format!("A box on the \"{}\" screen changes the {} it shows: show a {} \"{}\" as the {} of the {}.", screen, thing, kind, label, p.kinds.display_of(&fkey), thing),
+                                        &s,
+                                    ));
+                                }
+                                _ => {}
+                            }
+                            let rec = rec.unwrap();
+                            let temp = edit_of(p, screen, &f);
+                            let field = field_of(&temp);
+                            let rules: Vec<E> = if kind != "choice" { args[2..].to_vec() } else { vec![] };
+                            let opts: Vec<E> = if kind == "choice" { args[2..].to_vec() } else { vec![] };
+                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), temp.clone(), field.clone(), rules.iter().map(text_value).collect(), Some(f.clone())));
+                            let problem = if rules.is_empty() {
+                                None
+                            } else {
+                                Some(p.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..])))
+                            };
+                            let made_box = |value: E| -> S {
+                                let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![value]))];
+                                if let Some(pr) = &problem {
+                                    parts.push(ex(Ex::Concat(vec![pr.clone()])));
+                                    parts.extend(rules.iter().cloned());
+                                }
+                                parts.extend(opts.iter().cloned());
+                                at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s)
+                            };
+                            let cond = cmp("==", editing(p, screen), href(p, ctx, screen, rec.clone()));
+                            out.push(at(St::If { cond, then: body(vec![made_box(temp)]), else_: RefCell::new(Some(vec![made_box(f)])) }, &s));
+                            if let Some(pr) = problem {
+                                out.push(at(St::Assign { target: pr, expr: text("") }, &s));
+                            }
+                            continue;
                         } else if kind.ends_with(" box") && args.len() > 2 {
                             // a box that checks what is typed
                             let v = args[1].clone();
@@ -5531,7 +5814,7 @@ impl<'a> Parser<'a> {
                             let problem = p.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                             let rules: Vec<String> = args[2..].iter().map(text_value).collect();
                             for sc in screens_of(ctx, screen) {
-                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), rules.clone()));
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), rules.clone(), None));
                             }
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v])), ex(Ex::Concat(vec![problem.clone()]))];
                             parts.extend(args[2..].iter().cloned());
@@ -5542,13 +5825,18 @@ impl<'a> Parser<'a> {
                             let v = args[1].clone();
                             let field = field_of(&v);
                             for sc in screens_of(ctx, screen) {
-                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), vec![]));
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), vec![], None));
                             }
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v]))];
                             parts.extend(args[2..].iter().cloned());
                             parts
                         } else {
-                            args.to_vec()
+                            // the "Shard" screen for shard -> its address
+                            let mut parts = Vec::new();
+                            for a in args {
+                                parts.push(if app_marker(a, "app_href").is_some() { resolve(p, ctx, a, &s)? } else { a.clone() });
+                            }
+                            parts
                         };
                         out.push(at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s));
                         continue;
@@ -5558,7 +5846,7 @@ impl<'a> Parser<'a> {
                             Ex::Text(t) => t.clone(),
                             _ => String::new(),
                         };
-                        let Some(path) = ctx.names.get(&name) else {
+                        if !ctx.names.contains_key(&name) {
                             let all: Vec<String> = ctx.names.keys().cloned().collect();
                             let near = did_you_mean(&name, all.iter());
                             return Err(fail(format!("There is no \"{}\" screen.{} The screens are: {}.", name, near, all.join(", ")), &s));
@@ -5566,7 +5854,8 @@ impl<'a> Parser<'a> {
                         if place == "top" || place == "part" {
                             return Err(fail(format!("Going to a screen works after a tap: put go to the \"{}\" screen in when someone taps \"...\".", name), &s));
                         }
-                        out.push(at(St::Eval(builtin("redirect", vec![text(path)])), &s));
+                        let to = resolve(p, ctx, &builtin("app_href", args.to_vec()), &s)?;
+                        out.push(at(St::Eval(builtin("redirect", vec![to])), &s));
                         continue;
                     }
                 }
@@ -5755,11 +6044,39 @@ impl<'a> Parser<'a> {
                     if let St::Eval(e) = &st.k {
                         if let Some(args) = app_marker(e, "app_show") {
                             if text_value(&args[0]).ends_with(" box") && args.len() > 3 {
-                                if let Ex::Var(r) = &args[2].k {
-                                    checked.entry(name.clone()).or_default().insert(r.name.clone(), field_of(&args[2]));
+                                let v = if matches!(args[2].k, Ex::Field { .. }) { edit_of(self, &name, &args[2]) } else { args[2].clone() };
+                                if let Ex::Var(r) = &v.k {
+                                    checked.entry(name.clone()).or_default().insert(r.name.clone(), field_of(&v));
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+        // screen -> the visitor's values of the boxes that change a field of its thing
+        let mut edits: IndexMap<String, Vec<String>> = IndexMap::new();
+        for s in &screens {
+            let name = cond_of(s);
+            for st in walk(&body_of(s)) {
+                if let St::Eval(e) = &st.k {
+                    if let Some(args) = app_marker(e, "app_show") {
+                        let k0 = text_value(&args[0]);
+                        if (k0.ends_with(" box") || k0 == "choice") && args.len() > 2 && matches!(args[2].k, Ex::Field { .. }) {
+                            let v = edit_of(self, &name, &args[2]);
+                            edits.entry(name.clone()).or_default().push(v.var().unwrap().name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let record_vars: HashSet<String> = records.values().filter_map(|r| r.0.var().map(|v| v.name.clone())).collect();
+        let mut removing: HashSet<String> = HashSet::new();
+        for s in &taps {
+            for st in walk(&body_of(s)) {
+                if let St::RemoveValue { value, .. } = &st.k {
+                    if value.var().is_some_and(|r| record_vars.contains(&r.name)) {
+                        removing.insert(cond_of(s));
                     }
                 }
             }
@@ -5768,7 +6085,7 @@ impl<'a> Parser<'a> {
         for s in &taps {
             used.insert(cond_of(s), names_used(&body_of(s)));
         }
-        let ctx = Ctx { names: &names, asks: &asks, checked: &checked, used: &used, shown_on: &shown_on };
+        let ctx = Ctx { records: &records, removing: &removing, edits: &edits, names: &names, asks: &asks, checked: &checked, used: &used, shown_on: &shown_on };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {
@@ -5799,28 +6116,73 @@ impl<'a> Parser<'a> {
                 then.extend(start_body.iter().cloned());
                 first.push(at(St::If { cond: cmp("==", started, num(0)), then: body(then), else_: RefCell::new(None) }, st));
             }
-            let popup = self.app_var("__popup", "their popup");
-            let display = if app_name.is_empty() { name.clone() } else { app_name.clone() };
-            first.push(at(
-                St::Reply {
-                    parts: vec![piece(
-                        "page start",
-                        vec![text(&display), text(&name), text(&theme), text(&accent), text(&ink), text(&path), popup, text(&style), text(&more)],
-                    )],
-                    buttons: vec![],
-                },
-                s,
-            ));
-            let popup2 = self.app_var("__popup", "their popup");
-            first.push(at(St::Assign { target: popup2, expr: text("") }, s));
+            let shown = if app_name.is_empty() { name.clone() } else { app_name.clone() };
+            let top = |p: &mut Parser, here: E| -> Vec<S> {
+                let popup = p.app_var("__popup", "their popup");
+                let popup2 = p.app_var("__popup", "their popup");
+                vec![
+                    at(
+                        St::Reply {
+                            parts: vec![piece(
+                                "page start",
+                                vec![text(&shown), text(&name), text(&theme), text(&accent), text(&ink), here, popup, text(&style), text(&more)],
+                            )],
+                            buttons: vec![],
+                        },
+                        s,
+                    ),
+                    at(St::Assign { target: popup2, expr: text("") }, s),
+                ]
+            };
             let mut end_parts = vec![text(&path), text(&nav.len().to_string())];
             end_parts.extend(nav_parts.iter().cloned());
             end_parts.push(text(&app_name));
             let end = at(St::Reply { parts: vec![piece("page end", end_parts)], buttons: vec![] }, s);
+            let Some((rec, items, key)) = records.get(&name).cloned() else {
+                let mut all = first;
+                all.extend(top(self, text(&path)));
+                all.extend(b);
+                all.push(end);
+                made.push(at(St::Handler { cond: builtin("web_is", vec![text("GET"), text(&path)]), body: RefCell::new(all) }, s));
+                continue;
+            };
+            // the screen for one thing: find it by its address, or say it is not here
+            let has_edits = edits.get(&name).is_some_and(|e| !e.is_empty());
+            if has_edits && !buttons.iter().any(|(label, scs)| scs.iter().any(|sc| *sc == name) && !removing.contains(label)) {
+                return Err(fail(
+                    format!("The boxes on the \"{}\" screen change the {} when a button is tapped: add one, like show a button \"Save\".", name, display(&rec)),
+                    s,
+                ));
+            }
+            let found = self.app_var("__found", "their found");
+            let mut page = vec![at(St::Assign { target: found.clone(), expr: num(1) }, s)];
+            let here = href(self, &ctx, &name, rec.clone());
+            page.extend(top(self, here));
+            page.extend(b);
+            if has_edits {
+                let e = editing(self, &name);
+                page.push(at(St::Assign { target: e, expr: text("") }, s));
+            }
+            page.push(end.clone());
+            page.push(at(St::Break, s));
+            let same = cmp("==", ex(Ex::Concat(vec![field(rec.clone(), &key, &self.kinds.display_of(&key))])), builtin("form_value", vec![text("_record")]));
+            let reply = |kind: &str, parts: Vec<E>| at(St::Reply { parts: vec![piece(kind, parts)], buttons: vec![] }, s);
+            let mut missing = top(self, builtin("request_path", vec![]));
+            missing.extend([
+                reply("group start", vec![text("empty")]),
+                reply("heading", vec![text("Not found")]),
+                reply("text", vec![text(&format!("There is no {} at this address. It may have been removed.", name.to_lowercase()))]),
+                reply("link", vec![text(&format!("Back to {}", home_name)), text(&names[&home_name])]),
+                reply("group end", vec![]),
+                end,
+                reply("not found", vec![]),
+            ]);
             let mut all = first;
-            all.extend(b);
-            all.push(end);
-            made.push(at(St::Handler { cond: builtin("web_is", vec![text("GET"), text(&path)]), body: RefCell::new(all) }, s));
+            all.push(at(St::Assign { target: found.clone(), expr: num(0) }, s));
+            let find = at(St::If { cond: same, then: body(page), else_: RefCell::new(None) }, s);
+            all.push(at(St::ForEach { var: rec, items, body: body(vec![find]), kind: RefCell::new(String::new()) }, s));
+            all.push(at(St::If { cond: cmp("==", found, num(0)), then: body(missing), else_: RefCell::new(None) }, s));
+            made.push(at(St::Handler { cond: builtin("web_is", vec![text("GET"), text(&format!("{}/{{_record}}", path))]), body: RefCell::new(all) }, s));
         }
         for s in &taps {
             let label = cond_of(s);
@@ -5843,9 +6205,102 @@ impl<'a> Parser<'a> {
                 return Err(fail(format!("The button \"{}\" does nothing: add when someone taps \"{}\".", label, label), src));
             }
         }
+        // what was typed in a box, into the value it is kept in
+        let fill = |kind: &str, v: &E, field: &str, s: &S| -> S {
+            let got = || builtin("form_value", vec![text(field)]);
+            if kind == "number box" || kind == "decimal box" {
+                let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
+                return at(
+                    St::If {
+                        cond: builtin("is_number", vec![got()]),
+                        then: body(vec![at(St::Assign { target: v.clone(), expr: builtin(conv, vec![got()]) }, s)]),
+                        else_: RefCell::new(Some(vec![at(St::Assign { target: v.clone(), expr: zero }, s)])),
+                    },
+                    s,
+                );
+            }
+            at(St::Assign { target: v.clone(), expr: got() }, s)
+        };
+        let home_path = names[&home_name].clone();
         for s in &taps {
             let label = cond_of(s);
             let wher = buttons[&label].clone();
+            let own: Vec<String> = wher.iter().filter(|sc| records.contains_key(*sc)).cloned().collect();
+            if !own.is_empty() && wher.len() > 1 {
+                let other = wher.iter().find(|sc| **sc != own[0]).unwrap();
+                return Err(fail(
+                    format!(
+                        "The button \"{}\" is on the \"{}\" screen, which shows one {}, and also on the \"{}\" screen: give one of them other words.",
+                        label,
+                        own[0],
+                        display(&records[&own[0]].0),
+                        other
+                    ),
+                    s,
+                ));
+            }
+            if let Some(sc) = own.first() {
+                // A tap on the screen for one thing: find the thing by the address the tap was sent from, keep what was
+                // typed, check it, change the thing's fields and then do the tap's own work. A tap that removes the
+                // thing changes none of its fields and goes back to the first screen.
+                let (rec, items, _) = records[sc].clone();
+                let gone = removing.contains(&label);
+                let boxes: Vec<Input> = inputs.get(sc).cloned().unwrap_or_default().into_iter().filter(|b| b.4.is_none() || !gone).collect();
+                let fills: Vec<S> = boxes.iter().map(|(kind, v, field, _, _)| fill(kind, v, field, s)).collect();
+                let mut tests = Vec::new();
+                for (kind, v, field, rules, f) in &boxes {
+                    if !rules.is_empty() && (f.is_some() || used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default())) {
+                        let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
+                        let wrong = self.app_var("__wrong", "their wrong boxes");
+                        tests.push(box_check(kind, v, field, rules, &problem, &wrong, s));
+                    }
+                }
+                let saves: Vec<S> = boxes.iter().filter_map(|(_, v, _, _, f)| f.as_ref().map(|f| at(St::Assign { target: f.clone(), expr: v.clone() }, s))).collect();
+                // the address again: the key may change
+                let here = |p: &Parser| at(St::Eval(builtin("redirect", vec![href(p, &ctx, sc, rec.clone())])), s);
+                let mut tb = body_of(s);
+                if ask_of(s).is_some() {
+                    tb.remove(0); // asked on the screen, before the tap
+                }
+                let mut b = convert(self, &ctx, tb, "tap", "", &mut buttons, &mut inputs)?;
+                let saving = !saves.is_empty();
+                if saving {
+                    let mut nb = saves;
+                    let e = editing(self, sc);
+                    nb.push(at(St::Assign { target: e, expr: text("") }, s));
+                    nb.push(here(self));
+                    nb.extend(b);
+                    b = nb;
+                }
+                if !tests.is_empty() {
+                    // the tap does its work only when every box it uses is right
+                    let wrong = self.app_var("__wrong", "their wrong boxes");
+                    let wrong2 = self.app_var("__wrong", "their wrong boxes");
+                    let otherwise = if saving {
+                        let e = editing(self, sc);
+                        Some(vec![at(St::Assign { target: e, expr: href(self, &ctx, sc, rec.clone()) }, s)])
+                    } else {
+                        None
+                    };
+                    let mut nb = vec![at(St::Assign { target: wrong, expr: num(0) }, s)];
+                    nb.extend(tests);
+                    nb.push(at(St::If { cond: cmp("==", wrong2, num(0)), then: body(b), else_: RefCell::new(otherwise) }, s));
+                    b = nb;
+                }
+                let go = if gone { at(St::Eval(builtin("redirect", vec![text(&home_path)])), s) } else { here(self) };
+                let same = cmp("==", href(self, &ctx, sc, rec.clone()), builtin("form_value", vec![text("_back")]));
+                let mut inner = vec![go];
+                inner.extend(fills);
+                inner.extend(b);
+                inner.push(at(St::Break, s));
+                let find = at(St::If { cond: same, then: body(inner), else_: RefCell::new(None) }, s);
+                let all = vec![
+                    at(St::Eval(builtin("redirect", vec![text(&home_path)])), s), // when the thing is no longer there
+                    at(St::ForEach { var: rec, items, body: body(vec![find]), kind: RefCell::new(String::new()) }, s),
+                ];
+                made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));
+                continue;
+            }
             let mut first: Vec<S> = Vec::new();
             if wher.len() > 1 {
                 first.push(at(St::Eval(builtin("redirect", vec![text(&names[&wher[0]])])), s));
@@ -5854,14 +6309,14 @@ impl<'a> Parser<'a> {
             for sc in &wher {
                 let mut fills = vec![at(St::Eval(builtin("redirect", vec![text(&names[sc])])), s)];
                 let mut tests = Vec::new();
-                for (kind, v, field, rules) in inputs.get(sc).cloned().unwrap_or_default() {
+                for (kind, v, field, rules, _) in inputs.get(sc).cloned().unwrap_or_default() {
                     if !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
                         let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                         let wrong = self.app_var("__wrong", "their wrong boxes");
                         tests.push(box_check(&kind, &v, &field, &rules, &problem, &wrong, s));
                     }
                 }
-                for (kind, v, field, _) in inputs.get(sc).cloned().unwrap_or_default() {
+                for (kind, v, field, _, _) in inputs.get(sc).cloned().unwrap_or_default() {
                     let got = || builtin("form_value", vec![text(&field)]);
                     if kind == "number box" || kind == "decimal box" {
                         let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
@@ -5907,10 +6362,9 @@ impl<'a> Parser<'a> {
             all.extend(b);
             made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));
         }
-        let start_path = names[&cond_of(&screens[0])].clone();
         let home = at(
-            St::Handler { cond: builtin("web_is", vec![text("GET"), text("/")]), body: RefCell::new(vec![at(St::Eval(builtin("redirect", vec![text(&start_path)])), &screens[0])]) },
-            &screens[0],
+            St::Handler { cond: builtin("web_is", vec![text("GET"), text("/")]), body: RefCell::new(vec![at(St::Eval(builtin("redirect", vec![text(&home_path)])), &homes[0])]) },
+            &homes[0],
         );
         let mut out = rest;
         out.extend(made);

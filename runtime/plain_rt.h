@@ -85,6 +85,7 @@ int pl_map_text_keys(Map *m);
 int64_t pl_map_value_at(Map *m, int64_t key);
 
 char *pl_lower(const char *s);
+char *pl_path_part(const char *s);
 
 /* kinds of things declared in the program ("a book has a title and a year") */
 typedef struct {

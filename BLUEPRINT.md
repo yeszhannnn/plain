@@ -454,7 +454,8 @@ Design (M15, M17):
 
 Backend (M15, M16, M18):
 
-17. Screens for one record with an address of their own (`/shards/{shardId}`): see it, change it, delete it.
+17. Screens for one record with an address of their own (`/shards/{shardId}`): see it, change it, delete it. (done:
+    `on the "Shard" screen for a shard in their shards by its code`, `opening the "Shard" screen for shard`)
 18. Data shared by the whole app, not only each visitor's: `the app keeps shards.`
 19. Kinds kept in the database by themselves (`add`, `remove`, `change … to …` write to it, no SQL), with
     migrations when fields change.

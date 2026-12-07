@@ -1062,7 +1062,7 @@ impl<'a> Gen<'a> {
                 let second = if vs.len() > 1 { vs[1].clone() } else { "null".into() };
                 self.call("ptr", "pl_ui_part", &format!("i32 {}, ptr {}, ptr {}", kind, a, second))
             }
-            "upper" | "lower" | "trim" | "words" | "lines" | "letters" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
+            "upper" | "lower" | "trim" | "words" | "lines" | "letters" | "path_part" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
             "moment_now" => self.call("ptr", "pl_moment_now", ""),
             "or_else" => {
                 // the phone of ana defaulting to "none"

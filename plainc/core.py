@@ -571,6 +571,7 @@ BUILTIN_FORMS = {
     "round_up": "{0} rounded up",
     "round_down": "{0} rounded down",
     "upper": "{0} in uppercase",
+    "path_part": "{0} as a part of an address",
     "thousands": "{0} with thousands separators",
     "chart_value": "{0}",
     "bytes": "{0} as bytes",

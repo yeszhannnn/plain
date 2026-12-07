@@ -652,26 +652,36 @@ class Apps(unittest.TestCase):
         program = os.path.join(self.FOLDER, "stratus.eng")
         steps = [("GET", "/overview", {}), ("GET", "/shards", {}), ("GET", "/new-shard", {}),
                  ("POST", "/tap/create-shard", {"_back": "/new-shard", "f-name": "shd-x", "f-zone": "us-east",
-                                                "f-iops": "900"}), ("GET", "/shards", {})]
+                                                "f-iops": "900"}), ("GET", "/shards", {}),
+                 ("POST", "/tap/save-changes", {"_back": "/shard/SHD-AP-03", "f-edit-shard-state": "Healthy",
+                                                "f-edit-shard-iops": "640"}), ("GET", "/shard/SHD-AP-03", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
         overview = got[0][2]
         self.assertIn('<div class="row">\n<div class="stat"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'
                       '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>', overview)
         self.assertIn('</svg>Shards</span><b>6</b></div>', overview)
-        self.assertIn('<div class="cols cols-2">\n<div class="card"><strong>SHD-EU-01</strong>', overview)
+        self.assertIn('<div class="cols cols-2">\n<a class="card link-card" href="/shard/SHD-EU-01"><strong>SHD-EU-01</strong>',
+                      overview)
         self.assertNotIn("SHD-AP-03", overview)       # for every shard in their shards where ...
         self.assertIn('<div class="cols cols-3">', got[1][2])
         self.assertIn('<th scope="col"><button type="button">Name</button></th>', got[1][2])
         self.assertIn('<button type="button">IOPS</button>', got[1][2])
-        self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td><b class="badge" data-v="Healthy">Healthy</b></td>'
+        self.assertIn('<tr class="opens-row"><td><a class="row-link" href="/shard/SHD-EU-01">SHD-EU-01</a></td>'
+                      '<td>eu-west</td><td><b class="badge" data-v="Healthy">Healthy</b></td>'
                       '<td class="num">1,240</td></tr>', got[1][2])
         self.assertIn('.badge[data-v="Rebalancing"]{--b:#f59e0b;--bt:#f5b64d}', got[1][2])
-        self.assertIn('<div class="card"><strong>eu-west</strong><b class="badge" data-v="Healthy">Healthy</b>'
-                      '<span>SHD-EU-01</span></div>', got[1][2])
+        self.assertIn('<a class="card link-card" href="/shard/SHD-EU-01"><strong>eu-west</strong><b class="badge" '
+                      'data-v="Healthy">Healthy</b><span>SHD-EU-01</span></a>', got[1][2])
         self.assertIn('<script>(function () {', got[1][2])
         self.assertIn('<div class="cols cols-2">\n<label>Name<input name="f-name"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/shards"))
         self.assertIn("shd-x", got[4][2])
+        self.assertEqual(got[5][:2], (303, "/shard/SHD-AP-03"))
+        shard = got[6][2]
+        self.assertIn('Changes saved</div>', shard)
+        self.assertIn('<b class="badge" data-v="Healthy">Healthy</b>', shard)
+        self.assertIn('<option selected>Healthy</option>', shard)
+        self.assertIn('</svg>IOPS</span><b>640</b></div>', shard)
         exe = os.path.join(BUILD, "stratus")
         engc.build(engc.compile_file(program), exe)
         self.assertEqual(browse([exe], steps, self.FOLDER), got)
@@ -918,6 +928,74 @@ class Apps(unittest.TestCase):
         self.assertEqual(got[3][:2], (303, "/one"))
         self.assertIn("<h2>Notes</h2>\n<p>hi</p>\n<label>", got[4][2])
         exe = os.path.join(BUILD, "own-parts")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(browse([exe + "-rs"], steps, BUILD), got)
+
+    def test_record_screens(self):
+        """on the "Shard" screen for a shard in their shards by its code: one shard at its own address, opened from a
+        card, a table's row and a link; its boxes change it (checked first), a tap removes it, an address with no
+        shard is a page that says so (404); the same pages from every compiler."""
+        program = os.path.join(BUILD, "records.eng")
+        with open(program, "w") as f:
+            f.write('the app is called "Ops".\na shard has a code, a name and iops (number).\n'
+                    'when someone opens the app\n'
+                    '  add a new shard with code "s-1", name "alpha" and iops 5 to their shards.\n'
+                    '  add a new shard with code "s 2/x", name "beta" and iops 7 to their shards.\nthat\'s all.\n'
+                    'on the "Shards" screen\n  show a heading "Shards".\n'
+                    '  for every shard in their shards, show a card with the name of shard and the iops of shard, '
+                    'opening the "Shard" screen for shard.\n'
+                    '  show a table of their shards with the columns name and iops, opening the "Shard" screen.\n'
+                    'that\'s all.\n'
+                    'on the "Shard" screen for a shard in their shards by its code\n'
+                    '  show a heading the name of the shard.\n'
+                    '  show a text box "Name" as the name of the shard, required.\n'
+                    '  show a number box "IOPS" as the iops of the shard, from 1 to 100.\n'
+                    '  show a link "All shards" to the "Shards" screen.\n'
+                    '  show a button "Save".\n  show a button "Delete".\nthat\'s all.\n'
+                    'when someone taps "Save", show a popup "Saved.".\n'
+                    'when someone taps "Delete"\n  ask "Delete this shard?" first.\n'
+                    '  remove the shard from their shards.\n  show a popup "Deleted.".\nthat\'s all.\n')
+        boxes = lambda name, iops: {"_back": "/shard/s-1", "f-edit-shard-name": name, "f-edit-shard-iops": iops}
+        steps = [("GET", "/", {}), ("GET", "/shards", {}), ("GET", "/shard/s%202%2Fx", {}), ("GET", "/shard/nope", {}),
+                 ("POST", "/tap/save", boxes("", "500")), ("GET", "/shard/s-1", {}), ("GET", "/shard/s%202%2Fx", {}),
+                 ("POST", "/tap/save", boxes("gamma", "50")), ("GET", "/shard/s-1", {}),
+                 ("POST", "/tap/delete", {"_back": "/shard/s-1"}), ("GET", "/shards", {}), ("GET", "/shard/s-1", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        self.assertEqual(got[0][:2], (303, "/shards"))
+        self.assertIn('<a class="card link-card" href="/shard/s-1"><strong>alpha</strong><span>5</span></a>\n'
+                      '<a class="card link-card" href="/shard/s%202%2Fx"><strong>beta</strong><span>7</span></a>', got[1][2])
+        self.assertIn('<tr class="opens-row"><td><a class="row-link" href="/shard/s-1">alpha</a></td>'
+                      '<td class="num">5</td></tr>', got[1][2])
+        beta = got[2][2]
+        self.assertIn('<form method="post" action="/shard/s%202%2Fx"><input type="hidden" name="_back" '
+                      'value="/shard/s%202%2Fx">\n<h1>beta</h1>', beta)
+        self.assertIn('<input name="f-edit-shard-name" required data-required="Name is needed." '
+                      'aria-describedby="m-f-edit-shard-name" value="beta">', beta)
+        self.assertIn('formaction="/tap/save" data-checks="f-edit-shard-name f-edit-shard-iops">Save', beta)
+        self.assertIn('<a class="link" href="/shards">All shards</a>', beta)
+        self.assertIn('formaction="/tap/delete" data-ask="Delete this shard?" formnovalidate class="danger">', beta)
+        self.assertEqual(got[3][:2], (404, "text/html; charset=utf-8"))
+        self.assertIn('<h1>Not found</h1>\n<p>There is no shard at this address. It may have been removed.</p>\n'
+                      '<a class="link" href="/shards">Back to Shards</a>', got[3][2])
+        self.assertEqual(got[4][:2], (303, "/shard/s-1"))
+        self.assertIn('aria-invalid="true" value=""></label><small class="problem" id="m-f-edit-shard-name" '
+                      'aria-live="polite">Name is needed.</small>', got[5][2])     # what was typed, and why it is wrong
+        self.assertIn('value="500"></label><small class="problem" id="m-f-edit-shard-iops" aria-live="polite">IOPS must '
+                      'be from 1 to 100.</small>', got[5][2])
+        self.assertIn("<h1>alpha</h1>", got[5][2])                                    # nothing was changed
+        self.assertIn('value="beta"', got[6][2])                                      # another shard: its own values
+        self.assertEqual(got[7][:2], (303, "/shard/s-1"))
+        self.assertIn('Saved.</div>', got[8][2])
+        self.assertIn('<h1>gamma</h1>', got[8][2])
+        self.assertIn('value="50"></label>', got[8][2])
+        self.assertEqual(got[9][:2], (303, "/shards"))
+        self.assertIn('Deleted.</div>', got[10][2])
+        self.assertNotIn('/shard/s-1"', got[10][2])
+        self.assertEqual(got[11][0], 404)
+        exe = os.path.join(BUILD, "records")
         engc.build(engc.compile_file(program), exe)
         self.assertEqual(browse([exe], steps, BUILD), got)
         if os.path.exists(PLAIN_RS):
@@ -1972,30 +2050,80 @@ const { chromium } = require("playwright");
 })();
 """
 
-    def test_screens_without_loading(self):
-        program = os.path.join(BUILD, "shop.eng")
+    def drive(self, name, app, script):
+        """Run the app (built by plain when there is one) and the browser script against it: what the script saw."""
+        program = os.path.join(BUILD, name + ".eng")
         with open(program, "w") as f:
-            f.write(self.APP)
-        script = os.path.join(BUILD, "shop.js")
-        with open(script, "w") as f:
-            f.write(self.SCRIPT)
+            f.write(app)
+        path = os.path.join(BUILD, name + ".js")
+        with open(path, "w") as f:
+            f.write(script)
         command = [sys.executable, os.path.join(ROOT, "engc.py"), "run", program]
         if os.path.exists(PLAIN_RS):
-            command = [os.path.join(BUILD, "shop")]
+            command = [os.path.join(BUILD, name)]
             subprocess.run([PLAIN_RS, "build", program, "-o", command[0]], check=True, capture_output=True)
         env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
         server = subprocess.Popen(command, cwd=BUILD, env=env, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
         try:
             port = server.stderr.readline().strip().rsplit(":", 1)[-1]
-            run = subprocess.run(["node", script, f"http://127.0.0.1:{port}"], capture_output=True, text=True,
+            run = subprocess.run(["node", path, f"http://127.0.0.1:{port}"], capture_output=True, text=True,
                                  timeout=60, env=env)
         finally:
             server.kill()
             server.wait()
-        self.assertEqual(json.loads(run.stdout or "null"), [
+        return json.loads(run.stdout or "null"), run.stderr
+
+    def test_screens_without_loading(self):
+        seen, why = self.drive("shop", self.APP, self.SCRIPT)
+        self.assertEqual(seen, [
             "load", "link /add Add · Shop", "focus H1",
             "checked Thing must have 2 to 8 letters.", "tap /list List · Shop", "shows pears",
-            "back /add Add · Shop", "kept yes"], run.stderr)
+            "back /add Add · Shop", "kept yes"], why)
+
+    RECORDS = ('the app is called "Ops".\na shard has a code, a name and iops (number).\n'
+               'when someone opens the app\n'
+               '  add a new shard with code "s-1", name "alpha" and iops 5 to their shards.\n'
+               '  add a new shard with code "s 2", name "beta" and iops 7 to their shards.\nthat\'s all.\n'
+               'on the "Shards" screen\n  show a heading "Shards".\n'
+               '  for every shard in their shards, show a card with the name of shard, opening the "Shard" screen for shard.\n'
+               '  show a table of their shards with the columns name and iops, opening the "Shard" screen.\nthat\'s all.\n'
+               'on the "Shard" screen for a shard in their shards by its code\n  show a heading the name of the shard.\n'
+               '  show a text box "Name" as the name of the shard, required.\n'
+               '  show a link "All shards" to the "Shards" screen.\n  show a button "Save".\nthat\'s all.\n'
+               'when someone taps "Save", show a popup "Saved.".\n')
+
+    RECORDS_SCRIPT = r"""
+const { chromium } = require("playwright");
+(async () => {
+  const B = process.argv[2], b = await chromium.launch(), p = await b.newPage(), seen = [];
+  p.on("pageerror", e => seen.push("error " + e.message));
+  p.on("load", () => seen.push("load"));
+  const say = async (what) => seen.push(what + " " + p.url().slice(B.length) + " " + await p.title());
+  await p.goto(B + "/shards");
+  await p.click("tr.opens-row:nth-child(2) td.num", {force: true});   // the row's link covers the row
+  await p.waitForURL(B + "/shard/s%202");
+  await say("row");
+  await p.fill("input[name=f-edit-shard-name]", "");
+  await p.click("button:has-text('Save')");
+  seen.push("checked " + await p.textContent("#m-f-edit-shard-name"));
+  await p.fill("input[name=f-edit-shard-name]", "gamma");
+  await p.click("button:has-text('Save')");
+  await p.waitForSelector("h1:has-text('gamma')");
+  await say("saved");
+  await p.click("a:has-text('All shards')");
+  await p.waitForURL(B + "/shards");
+  await p.click("a.link-card:has-text('alpha')");
+  await p.waitForURL(B + "/shard/s-1");
+  await say("card");
+  await b.close();
+  process.stdout.write(JSON.stringify(seen));
+})();
+"""
+
+    def test_record_screens(self):
+        seen, why = self.drive("ops", self.RECORDS, self.RECORDS_SCRIPT)
+        self.assertEqual(seen, ["load", "row /shard/s%202 Shard · Ops", "checked Name is needed.",
+                                "saved /shard/s%202 Shard · Ops", "card /shard/s-1 Shard · Ops"], why)
 
 
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
@@ -2249,7 +2377,28 @@ PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
+RECORD = ('a shard has a code and a name.\non the "Shards" screen\n  show a heading "Shards".\nthat\'s all.\n'
+          'on the "Shard" screen for a shard in their shards by its code\n  show a heading the name of the shard.\n')
 APP_ERRORS = [
+    ('a shard has a code.\non the "Shard" screen for a shard in their shards\n  show a heading "x".\nthat\'s all.\n',
+     'A screen for one shard needs an address: on the "Shard" screen for a shard in their shards by its code'),
+    ('a shard has a code.\non the "Shard" screen for a shard in their shards by its colour\nthat\'s all.\n',
+     'There is no field "colour". The address of a shard is made from one of its fields: by its code.'),
+    (RECORD + 'that\'s all.\nthe navigation bar has "Shards" and "Shard".\n',
+     'The "Shard" screen shows one shard, so it can\'t be in the navigation bar'),
+    (RECORD + '  show a link "Up" to the "Shard" screen.\nthat\'s all.\n',
+     'The "Shard" screen shows one shard: say which, like the "Shard" screen for shard.'),
+    (RECORD + '  show a link "Up" to the "Shards" screen for shard.\nthat\'s all.\n',
+     'The "Shards" screen is not for one thing: write the "Shards" screen.'),
+    (RECORD + '  show a text box "Name" as the name of the shard.\nthat\'s all.\n',
+     'The boxes on the "Shard" screen change the shard when a button is tapped: add one, like show a button "Save".'),
+    (RECORD + 'that\'s all.\non the "Other" screen\n  show a text box "Name" as the name of the shard.\nthat\'s all.\n',
+     'A box changes a field of the thing a screen is for'),
+    (RECORD + '  show a button "Go".\nthat\'s all.\non the "Other" screen\n  show a button "Go".\nthat\'s all.\n'
+              'when someone taps "Go", go to the "Shards" screen.\n',
+     'The button "Go" is on the "Shard" screen, which shows one shard, and also on the "Other" screen'),
+    ('a shard has a code.\non the "Shard" screen for a shard in their shards by its code\n  show a heading "x".\n'
+     'that\'s all.\n', 'Every screen shows one thing: an app needs a screen to start on'),
     ('on the "A" screen\n  show a picture "logo.png".\nthat\'s all.\n',
      'A picture needs words for people who can\'t see it: show a picture "logo.png" described as "What it shows". '
      'A picture that only decorates: show a picture "logo.png" as decoration.'),

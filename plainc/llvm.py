@@ -688,7 +688,7 @@ class Gen:
             return self.call("ptr", "pl_format_number", f"double {self.conv(a, at, FLOAT) if not whole else '0.0'}, "
                                                         f"i64 {a if whole else 0}, i32 {int(whole)}, "
                                                         f"i32 {NUMBER_FORMATS.index(n)}")
-        if n in ("upper", "lower", "trim", "words", "lines", "letters"):
+        if n in ("upper", "lower", "trim", "words", "lines", "letters", "path_part"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
         if n == "or_else":           # the phone of ana defaulting to "none"
             inner = self.T(e)

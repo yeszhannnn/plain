@@ -1764,6 +1764,15 @@ def app_piece(kind, parts):
         return ("<tr>" + "".join(f"<td>{badge(c)}</td>" if k == "b" else f'<td class="num">{e(c)}</td>'
                                 if is_numeral(c) else f"<td>{e(c)}</td>" for k, c in zip(parts[0].ljust(len(parts) - 1, "t"), parts[1:]))
                 + "</tr>")
+    if kind == "table link row":              # the first cell is the link; app.js lets the whole row open it
+        href, kinds, cells = parts[0], parts[1], parts[2:]
+        out = []
+        for i, (k, c) in enumerate(zip(kinds.ljust(len(cells), "t"), cells)):
+            inner = badge(c) if k == "b" else e(c)
+            if i == 0:
+                inner = f'<a class="row-link" href="{e(href)}">{inner}</a>'
+            out.append(f'<td class="num">{inner}</td>' if k != "b" and is_numeral(c) else f"<td>{inner}</td>")
+        return '<tr class="opens-row">' + "".join(out) + "</tr>"
     if kind == "table end":
         return '</tbody></table></div><p class="none" hidden>Nothing matches the search.</p></div>'
     if kind == "group start":
@@ -1799,6 +1808,9 @@ def app_piece(kind, parts):
         return f"<h2>{icon(nth(parts, 1))}{e(parts[0])}</h2>"
     if kind == "text":
         return f"<p>{e(parts[0])}</p>"
+    if kind == "link card":                   # a card that opens the screen for its thing
+        inner = app_piece("card", parts[1:])
+        return f'<a class="card link-card" href="{e(parts[0])}">' + inner[len('<div class="card">'):-len("</div>")] + "</a>"
     if kind == "card":
         kinds, lines = parts[0], parts[1:]
         kinds, _, sign = kinds.partition("|")         # "tb|server": the kinds of the lines, then the icon
@@ -1836,6 +1848,8 @@ def app_piece(kind, parts):
         ask = f' data-ask="{e(parts[3])}"' if len(parts) > 3 and parts[3] else ""     # app.js asks before sending
         checks = nth(parts, 4)                 # the boxes its tap uses that check themselves, or none of them
         ask += ' formnovalidate' if checks == "none" else f' data-checks="{e(checks)}"' if checks else ""
+        if nth(parts, 5) == "danger":          # its tap removes the thing of its screen
+            ask += ' class="danger"'
         return f'<button type="submit" formaction="{e(parts[1])}"{ask}>{icon(nth(parts, 2))}{e(parts[0])}</button>'
     if kind in ("text box", "number box", "decimal box"):
         label, name, value = parts[:3]
