@@ -19,8 +19,9 @@ The app section of compiler-rs/src/parser.rs does exactly the same."""
 import difflib
 import re
 
-from .core import (Assign, Builtin, Cmp, Comprehension, Concat, Dec, Eval, ForEach, ForRange, FuncDef, Handler, If, ListLit, Num, Print, Repeat,
-                   Reply, Text, Try, While)
+from .core import (Assign, Builtin, Call, CallStmt, Cmp, Comprehension, Concat, Dec, Eval, ForEach, ForRange, FuncDef,
+                   Handler, If, ListLit, Logic, Num, Print, Repeat, Reply, Text, Try, Var, While, stmt_exprs, walk_expr,
+                   walk_stmts)
 from .errors import EngError
 
 # The accent colors an app can name, and the color of text on them.
@@ -437,6 +438,132 @@ def icon_of(p, toks):
     return toks, ""
 
 
+RULE_HELP = ('A box can check: required, like "a pattern", from 1 to 100 (a text box: from 3 to 40 letters), and '
+             'or say "..." for the message under it, like: show a text box "Shard id" as their id, required, '
+             'like "SHD-[0-9]+", or say "Write it like SHD-12".')
+
+
+def bound(p, tok, kind):
+    """A number of from A to B, as text: whole numbers, and decimals for a decimal box."""
+    if tok.kind == "DEC":
+        if kind != "decimal box":
+            p.err(f'A {kind} counts whole numbers: write from 1 to 100.' if kind != "text box" else RULE_HELP)
+        return repr(tok.value)
+    return str(tok.value)
+
+
+def box_rules(p, kind, label, toks):
+    """required, like "SHD-[0-9]+", from 1 to 100, from 3 to 40 letters, or say "...": what a box checks, as the
+    texts of its part: "required" msg, "number" msg, "like" pattern msg, "from" low high msg, "letters" low high msg."""
+    from .parser import is_word, split_top
+    from .values import pattern_problem
+    if not toks:
+        return []
+    found, say = {}, None
+    for part in split_top(toks, ("COMMA", "AND")):
+        k = [t.kind for t in part]
+        if len(part) == 1 and is_word(part[0], "required"):
+            name, more = "required", []
+        elif len(part) == 2 and is_word(part[0], "like") and k[1] == "STR":
+            if kind != "text box":
+                p.err(f'Only a text box can be like a pattern; a {kind} checks its number: from 1 to 100.')
+            why = pattern_problem(part[1].value, True)
+            if why:
+                p.err(f'The pattern "{part[1].value}" is not understood: {why}.')
+            name, more = "like", [part[1].value]
+        elif len(part) in (4, 5) and k[0] == "FROM" and k[2] == "TO" and {k[1], k[3]} <= {"NUM", "DEC"}:
+            letters = len(part) == 5
+            if letters and not is_word(part[4], "letters", "characters"):
+                p.err(RULE_HELP)
+            if letters == (kind != "text box"):
+                p.err('A text box counts letters: from 3 to 40 letters.' if kind == "text box" else
+                      f'A {kind} checks its number: from 1 to 100.')
+            lo, hi = bound(p, part[1], kind), bound(p, part[3], kind)
+            if part[1].value > part[3].value:
+                p.err(f'From {lo} to {hi}: the first number must not be the larger.')
+            name, more = ("letters", [lo, hi, part[4].value]) if letters else ("from", [lo, hi])
+        elif len(part) == 3 and k[0] == "OR" and k[1] == "PRINT" and part[1].value == "say" and k[2] == "STR":
+            if say is not None:
+                p.err("Write one message for a box: or say \"...\".")
+            say = part[2].value
+            continue
+        else:
+            p.err(RULE_HELP)
+        if name in found or name in ("from", "letters") and ({"from", "letters"} & set(found)):
+            said = {"required": "required", "like": 'like "..."'}.get(name, "from ... to ...")
+            p.err(f'This box has {said} twice: keep one.')
+        found[name] = more
+    if not found:
+        p.err('Or say "..." is the message of a check: write the check too, like: required, or say "Name the shard."')
+    if kind != "text box":
+        found["number"] = []
+    out = []
+    for name in ("required", "number", "like", "from", "letters"):       # the order they are checked in
+        if name not in found:
+            continue
+        more = found[name]
+        if say:
+            msg = say
+        elif name == "required":
+            msg = f"{label} is needed."
+        elif name == "number":
+            msg = f"{label} must be a number."
+        elif name == "like":
+            msg = f"{label} is not written the right way."
+        elif name == "from":
+            msg = f"{label} must be from {more[0]} to {more[1]}."
+        else:
+            msg = f"{label} must have {more[0]} to {more[1]} {more[2]}."
+        out += [Text(name)] + [Text(x) for x in more[:2]] + [Text(msg)]
+    return out
+
+
+def names_used(body):
+    """The names a tap reads or changes, also in the commands it uses."""
+    names, seen = set(), set()
+
+    def go(stmts):
+        for st in walk_stmts(stmts):
+            for e in stmt_exprs(st):
+                for x in walk_expr(e):
+                    if isinstance(x, Var):
+                        names.add(x.name)
+                    elif isinstance(x, Call) and x.func.name not in seen:
+                        seen.add(x.func.name)
+                        go(x.func.body)
+    go(body)
+    return names
+
+
+def box_check(kind, v, field, rules, problem, wrong):
+    """The checks of a box when a tap uses it: the first that fails puts its message under the box."""
+    raw = Builtin("form_value", [Text(field)])
+    typed = Cmp("!=", raw, Text(""))
+    bound = (lambda x: Num(int(x))) if kind == "number box" else \
+        (lambda x: Dec(float(x))) if kind == "decimal box" else (lambda x: Num(int(x)))
+    tests, i = [], 0
+    while i < len(rules):
+        name = rules[i]
+        if name == "required":
+            tests.append((Cmp("==", raw, Text("")), rules[i + 1]))
+            i += 2
+        elif name == "number":
+            tests.append((Logic("and", [typed, Logic("not", [Builtin("is_number", [raw])])]), rules[i + 1]))
+            i += 2
+        elif name == "like":
+            tests.append((Logic("and", [typed, Logic("not", [Cmp("pattern", v, Text(rules[i + 1]))])]), rules[i + 2]))
+            i += 3
+        else:                                 # from low to high: the number, or the length of the text
+            what = v if name == "from" else Builtin("length", [v])
+            out = Logic("or", [Cmp("<", what, bound(rules[i + 1])), Cmp(">", what, bound(rules[i + 2]))])
+            tests.append((Logic("and", [typed, out]), rules[i + 3]))
+            i += 4
+    chain = None
+    for cond, msg in reversed(tests):
+        chain = If(cond, [Assign(problem, Text(msg)), Assign(wrong, Num(1))], [chain] if chain else None)
+    return chain
+
+
 def their_var(p, tok, piece):
     from .parser import USER
     if tok is None or tok.kind != "WORD" or not tok.value.startswith(USER):
@@ -506,10 +633,12 @@ def app_piece(p, toks):
         m = re.search(r"\b(text|number|decimal)\s+box\b", p.raw_text, re.IGNORECASE)
         if m is None:
             p.err('Write it like: show a text box "Name" as their name, or: show a number box "Age" as their age.')
-        if len(rest) != 3 or rest[0].kind != "STR" or not is_word(rest[1], "as"):
+        if len(rest) < 3 or rest[0].kind != "STR" or not is_word(rest[1], "as") or \
+                len(rest) > 3 and (rest[3].kind != "COMMA" or len(rest) == 4):
             p.err(f'Write it like: show a {m.group(1).lower()} box "Label" as their value.')
         kind = m.group(1).lower() + " box"
-        return show(kind, Text(rest[0].value), their_var(p, rest[2], kind))
+        v = their_var(p, rest[2], kind)
+        return show(kind, Text(rest[0].value), v, *box_rules(p, kind, rest[0].value, rest[4:]))
     if w == "choice":
         bad = 'Write it like: show a choice "Category" of "Cardio", "Strength" and "Yoga" as their category.'
         if len(rest) < 5 or rest[0].kind != "STR" or not is_word(rest[1], "of") or not is_word(rest[-2], "as"):
@@ -562,6 +691,8 @@ def lower(root, p):
         return p.make_var(USER + name)
 
     popup = lambda: var("__popup", "their popup")
+    problem_of = lambda field: var("__problem " + field[2:], f"their problem with {field[2:]}")
+    wrong = lambda: var("__wrong", "their wrong boxes")
     started = lambda: var("__started", "their start")
     piece = lambda kind, parts: Builtin("app_piece", [Text(kind), ListLit(parts)])
 
@@ -573,6 +704,15 @@ def lower(root, p):
                 fail(f'Two rules for "{label}" ask a question first: keep one.', s)
             asks[label] = s.body[0].expr.args[0]
             s.body = s.body[1:]
+    field_of = lambda v: "f-" + slug(v.name[len(USER):])
+    checked = {}       # screen -> {name of the visitor's value: field} of its boxes that check what is typed
+    for s in screens:
+        for st in walk_stmts(s.body):
+            if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and \
+                    st.expr.args[0].value.endswith(" box") and len(st.expr.args) > 3:
+                v = st.expr.args[2]
+                checked.setdefault(s.cond.args[0].value, {})[v.name] = field_of(v)
+    used = {s.cond.args[0].value: names_used(s.body) for s in taps}       # what each tap reads or changes
     buttons = {}       # label -> screens it is on, in order
     inputs = {}        # screen -> [(kind, var, field name)]
 
@@ -615,10 +755,22 @@ def lower(root, p):
                     parts = [Text(label), Text("/tap/" + slug(label))] + list(args[1:])     # and its icon
                     if label in asks:                     # the question asked before the tap: when the screen is made
                         parts = parts[:3] + [Text("")] * (3 - len(parts)) + [asks[label]]
+                    if checked.get(screen):               # the boxes of this screen its tap uses, checked first
+                        fields = [f for n, f in checked[screen].items() if n in used.get(label, ())]
+                        parts = parts + [Text("")] * (4 - len(parts)) + [Text(" ".join(fields) or "none")]
+                elif kind.endswith(" box") and len(args) > 2:          # a box that checks what is typed
+                    v = args[1]
+                    field = field_of(v)
+                    problem = problem_of(field)
+                    inputs.setdefault(screen, []).append((kind, v, field, [a.value for a in args[2:]]))
+                    out.append(at(Reply([piece(kind, [args[0], Text(field), Concat([v]), Concat([problem])]
+                                               + list(args[2:]))]), s))
+                    out.append(at(Assign(problem, Text("")), s))      # the message is shown once
+                    continue
                 elif kind.endswith(" box") or kind == "choice":
                     v = args[1]
-                    field = "f-" + slug(v.name[len(USER):])
-                    inputs.setdefault(screen, []).append((kind, v, field))
+                    field = field_of(v)
+                    inputs.setdefault(screen, []).append((kind, v, field, []))
                     parts = [args[0], Text(field), Concat([v])] + list(args[2:])
                 else:
                     parts = list(args)
@@ -730,9 +882,16 @@ def lower(root, p):
         label = s.cond.args[0].value
         where = buttons[label]
         first = [at(Eval(Builtin("redirect", [Text(names[where[0]])])), s)] if len(where) > 1 else []
+        checks = False
         for sc in where:
             fills = [at(Eval(Builtin("redirect", [Text(names[sc])])), s)]
-            for kind, v, field in inputs.get(sc, []):
+            tests = []
+            for kind, v, field, rules in inputs.get(sc, []):
+                if rules and v.name in used[label]:
+                    tests.append(box_check(kind, v, field, rules, problem_of(field), wrong()))
+                    for st in walk_stmts(tests[-1:]):
+                        at(st, s)
+            for kind, v, field, rules in inputs.get(sc, []):
                 got = Builtin("form_value", [Text(field)])
                 if kind == "number box" or kind == "decimal box":
                     conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
@@ -740,11 +899,16 @@ def lower(root, p):
                                        [at(Assign(v, zero), s)]), s))
                 else:
                     fills.append(at(Assign(v, got), s))
+            fills += tests                        # what was typed is kept, so a wrong box shows it with the message
+            checks = checks or bool(tests)
             if len(where) == 1:
                 first += fills
             else:
                 first.append(at(If(Cmp("==", Builtin("form_value", [Text("_back")]), Text(names[sc])), fills), s))
         body = convert(s.body, "tap", None)
+        if checks:                                # the tap does its work only when every box it uses is right
+            first.insert(0, at(Assign(wrong(), Num(0)), s))
+            body = [at(If(Cmp("==", wrong(), Num(0)), body), s)]
         made.append(at(Handler(Builtin("web_is", [Text("POST"), Text("/tap/" + slug(label))]), first + body), s))
     start = Text(names[screens[0].cond.args[0].value])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),

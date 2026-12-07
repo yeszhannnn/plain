@@ -650,7 +650,7 @@ class Apps(unittest.TestCase):
         """side by side and in N columns become grids; the same page from every compiler."""
         program = os.path.join(self.FOLDER, "stratus.eng")
         steps = [("GET", "/overview", {}), ("GET", "/shards", {}), ("GET", "/new-shard", {}),
-                 ("POST", "/tap/create-shard", {"_back": "/new-shard", "f-name": "SHD-X", "f-zone": "us-east",
+                 ("POST", "/tap/create-shard", {"_back": "/new-shard", "f-name": "shd-x", "f-zone": "us-east",
                                                 "f-iops": "900"}), ("GET", "/shards", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
         overview = got[0][2]
@@ -670,7 +670,7 @@ class Apps(unittest.TestCase):
         self.assertIn('<script>(function () {', got[1][2])
         self.assertIn('<div class="cols cols-2">\n<label>Name<input name="f-name"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/shards"))
-        self.assertIn("SHD-X", got[4][2])
+        self.assertIn("shd-x", got[4][2])
         exe = os.path.join(BUILD, "stratus")
         engc.build(engc.compile_file(program), exe)
         self.assertEqual(browse([exe], steps, self.FOLDER), got)
@@ -836,6 +836,50 @@ class Apps(unittest.TestCase):
         self.assertEqual(browse([exe], steps, BUILD), got)
         if os.path.exists(PLAIN_RS):
             exe = os.path.join(BUILD, "tabs-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, BUILD), got)
+
+    def test_boxes_that_check(self):
+        """required, like "...", from A to B (letters), or say "...": checked in the browser before a tap that uses the
+        box, and again by the program, which keeps what was typed and shows the message under the box."""
+        program = os.path.join(BUILD, "checks.eng")
+        with open(program, "w") as f:
+            f.write('on the "Add" screen\n'
+                    '  show a text box "Code" as their code, required, like "SHD-[0-9]{2}", or say "Like SHD-12.".\n'
+                    '  show a text box "Name" as their name, from 3 to 9 letters.\n'
+                    '  show a decimal box "Size" as their size, from 0.5 to 2.5 and required.\n'
+                    '  show a button "Save".\n  show a button "Reset".\n'
+                    '  for every c in their codes, say c.\nthat\'s all.\n'
+                    'when someone taps "Save", add their code and then " " and then their size to their codes.\n'
+                    'when someone taps "Reset", set their codes to an empty list.\n')
+        bad = {"_back": "/add", "f-code": "shd-1", "f-name": "Al", "f-size": "3"}
+        good = {"_back": "/add", "f-code": "SHD-12", "f-name": "", "f-size": "1.5"}
+        steps = [("GET", "/add", {}), ("POST", "/tap/save", bad), ("GET", "/add", {}), ("POST", "/tap/save", good),
+                 ("GET", "/add", {}), ("POST", "/tap/reset", {"_back": "/add", "f-code": "", "f-size": ""}),
+                 ("GET", "/add", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        self.assertIn('<input name="f-code" required data-required="Like SHD-12." data-like="SHD-[0-9]{2}" '
+                      'data-like-message="Like SHD-12." aria-describedby="m-f-code" value=""></label>'
+                      '<small class="problem" id="m-f-code" aria-live="polite"></small>', got[0][2])
+        self.assertIn('minlength="3" maxlength="9" data-range="Name must have 3 to 9 letters."', got[0][2])
+        self.assertIn('data-number="Size must be a number." min="0.5" max="2.5" data-range="Size must be from 0.5 to '
+                      '2.5."', got[0][2])
+        self.assertIn('<button type="submit" formaction="/tap/save" data-checks="f-code f-size">Save</button>', got[0][2])
+        self.assertIn('<button type="submit" formaction="/tap/reset" formnovalidate>Reset</button>', got[0][2])
+        wrong = got[2][2]
+        self.assertIn('aria-invalid="true" value="shd-1"></label><small class="problem" id="m-f-code" '
+                      'aria-live="polite">Like SHD-12.</small>', wrong)
+        self.assertIn('aria-live="polite">Size must be from 0.5 to 2.5.</small>', wrong)
+        self.assertIn('id="m-f-name" aria-live="polite"></small>', wrong)   # the tap doesn't use their name
+        self.assertNotIn("<p>shd-1", wrong)
+        self.assertIn("<p>SHD-12 1.5</p>", got[4][2])
+        self.assertNotIn('aria-invalid="true" value', got[4][2])
+        self.assertNotIn("<p>SHD-12", got[6][2])             # Reset checks nothing
+        exe = os.path.join(BUILD, "checks")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            exe = os.path.join(BUILD, "checks-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
             self.assertEqual(browse([exe], steps, BUILD), got)
 
@@ -2041,6 +2085,17 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('on the "A" screen\n  show a text box "N" as their n, required, required.\nthat\'s all.\n',
+     'This box has required twice: keep one.'),
+    ('on the "A" screen\n  show a text box "N" as their n, like "[a-".\nthat\'s all.\n',
+     'The pattern "[a-" is not understood'),
+    ('on the "A" screen\n  show a text box "N" as their n, from 3 to 40.\nthat\'s all.\n',
+     'A text box counts letters: from 3 to 40 letters.'),
+    ('on the "A" screen\n  show a number box "N" as their n, like "x".\nthat\'s all.\n',
+     'Only a text box can be like a pattern'),
+    ('on the "A" screen\n  show a number box "N" as their n, from 1.5 to 3.\nthat\'s all.\n',
+     'A number box counts whole numbers'),
+    ('on the "A" screen\n  show a text box "N" as their n, nice.\nthat\'s all.\n', 'A box can check: required,'),
     ('on the "A" screen\n  in the "One" tab, say 1.\nthat\'s all.\n', 'Tabs come in twos or more'),
     ('on the "A" screen\n  in the "X" tab, say 1.\n  in the "X" tab, say 2.\nthat\'s all.\n',
      'The "X" tab is written twice in these tabs.'),

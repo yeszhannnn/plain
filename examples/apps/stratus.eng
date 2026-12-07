@@ -56,19 +56,16 @@ that's all.
 on the "New shard" screen
   show a heading "New shard".
   in two columns
-    show a text box "Name" as their name.
+    show a text box "Name" as their name, required, like "[a-z][a-z0-9-]*", or say "Lowercase letters, digits and -.".
     show a choice "Zone" of "eu-west", "us-east" and "ap-south" as their zone.
   that's all.
-  show a number box "IOPS" as their iops.
+  show a number box "IOPS" as their iops, from 100 to 100000.
   show a button "Create shard" with the icon "plus".
 that's all.
 
 when someone taps "Create shard"
-  if their name is "", show a popup "Name the shard.".
-  otherwise
-    add a new shard with name their name, zone their zone, state "Healthy" and iops their iops to their shards.
-    set their name to "".
-    show a popup "Shard created".
-    go to the "Shards" screen.
-  that's all.
+  add a new shard with name their name, zone their zone, state "Healthy" and iops their iops to their shards.
+  set their name to "".
+  show a popup "Shard created".
+  go to the "Shards" screen.
 that's all.

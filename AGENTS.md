@@ -423,6 +423,9 @@ that's all.
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
+- Boxes check themselves: `show a text box "Code" as their code, required, like "SHD-[0-9]{2}", or say "Like SHD-12.".`
+  (also `from 1 to 100` for numbers, `from 3 to 40 letters` for text). A tap checks only the boxes it uses, in the
+  browser and again in the program; a wrong box keeps what was typed and shows its message under it.
 - Tabs: `in the "List" tab … that's all.` written one after another; `in a section "Advanced" that opens and closes …
   that's all.`; `in a dialog "New shard" … that's all.` (a button that opens it). `ask "Delete every shard?" first.`
   at the start of a tap asks before the tap is sent.

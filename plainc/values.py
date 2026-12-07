@@ -1832,14 +1832,36 @@ def app_piece(kind, parts):
         return f'<a class="link" href="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</a>'
     if kind == "button":
         ask = f' data-ask="{e(parts[3])}"' if len(parts) > 3 and parts[3] else ""     # app.js asks before sending
+        checks = nth(parts, 4)                 # the boxes its tap uses that check themselves, or none of them
+        ask += ' formnovalidate' if checks == "none" else f' data-checks="{e(checks)}"' if checks else ""
         return f'<button type="submit" formaction="{e(parts[1])}"{ask}>{icon(nth(parts, 2))}{e(parts[0])}</button>'
     if kind in ("text box", "number box", "decimal box"):
-        label, name, value = parts
+        label, name, value = parts[:3]
         typ = {"text box": "", "number box": ' type="number" inputmode="numeric"',
                "decimal box": ' type="number" inputmode="decimal" step="any"'}[kind]
         if kind != "text box" and value in ("0", "0.0"):     # an empty box, not a zero to delete first
             value = ""
-        return f'<label>{e(label)}<input name="{e(name)}"{typ} value="{e(value)}"></label>'
+        if len(parts) == 3:
+            return f'<label>{e(label)}<input name="{e(name)}"{typ} value="{e(value)}"></label>'
+        problem, rules, i = parts[3], parts[4:], 0             # what it checks, and the message of a wrong tap
+        while i < len(rules):
+            r = rules[i]
+            if r == "required":
+                typ += f' required data-required="{e(rules[i + 1])}"'
+                i += 2
+            elif r == "number":
+                typ += f' data-number="{e(rules[i + 1])}"'
+                i += 2
+            elif r == "like":
+                typ += f' data-like="{e(rules[i + 1])}" data-like-message="{e(rules[i + 2])}"'
+                i += 3
+            else:
+                lo, hi = ("min", "max") if r == "from" else ("minlength", "maxlength")
+                typ += f' {lo}="{e(rules[i + 1])}" {hi}="{e(rules[i + 2])}" data-range="{e(rules[i + 3])}"'
+                i += 4
+        typ += f' aria-describedby="m-{e(name)}"' + (' aria-invalid="true"' if problem else "")
+        return (f'<label>{e(label)}<input name="{e(name)}"{typ} value="{e(value)}"></label>'
+                f'<small class="problem" id="m-{e(name)}" aria-live="polite">{e(problem)}</small>')
     if kind == "choice":
         label, name, value, opts = parts[0], parts[1], parts[2], parts[3:]
         return (f'<label>{e(label)}<select name="{e(name)}">'

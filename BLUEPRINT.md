@@ -447,7 +447,7 @@ Design (M15, M17):
 10. Icons from a built-in set: `… with the icon "shield"`. (done)
 11. Empty states: `when their shards are empty, say "No shards yet"`. (done)
 12. Tabs, parts that open and close, dialogs, `ask "Delete this shard?" before …`. (done: `ask "…" first`)
-13. Forms that check themselves: `required`, `like "SHD-[A-Z]+-[0-9]{2}"`, `from 1 to 100`, the message under the box.
+13. Forms that check themselves: `required`, `like "SHD-[A-Z]+-[0-9]{2}"`, `from 1 to 100`, the message under the box. (done)
 14. Screens that change without loading again, smooth transitions, a sign that something is loading.
 15. Parts of your own, written as your own commands and used on several screens, and a library of ready parts.
 16. Accessibility checked by the compiler: contrast, labels, keyboard, what screen readers say.

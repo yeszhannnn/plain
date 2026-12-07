@@ -81,6 +81,50 @@
     d.querySelector(".close").addEventListener("click", function () { d.close(); });
     d.addEventListener("click", function (e) { if (e.target == d && outside(d, e)) d.close(); });
   });
+  // Boxes that check themselves: a tap checks the boxes it uses (data-checks) before it is sent. A wrong box gets
+  // its message under it, and the message goes as soon as the box is right. The program checks them again.
+  var problem = function (box) {
+    var d = box.dataset, v = box.value, bad = box.validity && box.validity.badInput;
+    if (d.number && bad) return d.number;
+    if (d.required && v == "") return d.required;
+    if (v == "") return "";
+    if (d.like) {
+      try {
+        if (!new RegExp("^(?:" + d.like + ")$").test(v)) return d.likeMessage;
+      } catch (e) {}
+    }
+    if (d.range) {
+      var lo = box.getAttribute("min") || box.getAttribute("minlength");
+      var hi = box.getAttribute("max") || box.getAttribute("maxlength");
+      var x = box.type == "number" ? parseFloat(v) : v.length;
+      if (x < +lo || x > +hi) return d.range;
+    }
+    return "";
+  };
+  var mark = function (box) {
+    var said = problem(box), m = document.getElementById(box.getAttribute("aria-describedby"));
+    if (said) box.setAttribute("aria-invalid", "true");
+    else box.removeAttribute("aria-invalid");
+    if (m) m.textContent = said;
+    return said;
+  };
+  document.querySelectorAll("form").forEach(function (f) { f.noValidate = true; });
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button[data-checks]"), wrong = null;
+    if (!b) return;
+    b.dataset.checks.split(" ").forEach(function (name) {
+      var box = b.form.elements[name];
+      if (box && mark(box) && !wrong) wrong = box;
+    });
+    if (wrong) {
+      e.preventDefault();
+      e.stopPropagation();
+      wrong.focus();
+    }
+  }, true);
+  document.addEventListener("input", function (e) {
+    if (e.target.getAttribute && e.target.getAttribute("aria-invalid")) mark(e.target);
+  });
   // Asking first (ask "..." first): the question in a dialog; only its second button sends the form.
   var ask = null, asking = null;
   document.addEventListener("click", function (e) {

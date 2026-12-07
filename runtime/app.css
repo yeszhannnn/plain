@@ -26,8 +26,8 @@ body {
   margin: 0; font: var(--text-m)/1.5 var(--font); background: var(--bg); color: var(--fg);
   -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
 }
-body.dark { --bg: #0b0b0d; --fg: #f4f4f5; --muted: #a1a1aa; --card: #17171b; --line: #2a2a30; --soft: #1f1f24; color-scheme: dark }
-body.light { --bg: #f5f6f8; --fg: #111827; --muted: #6b7280; --card: #ffffff; --line: #e5e7eb; --soft: #eef0f3; color-scheme: light }
+body.dark { --bg: #0b0b0d; --fg: #f4f4f5; --muted: #a1a1aa; --card: #17171b; --line: #2a2a30; --soft: #1f1f24; --danger: #f87171; color-scheme: dark }
+body.light { --bg: #f5f6f8; --fg: #111827; --muted: #6b7280; --card: #ffffff; --line: #e5e7eb; --soft: #eef0f3; --danger: #dc2626; color-scheme: light }
 
 main { max-width: var(--column); margin: 0 auto; padding: 28px 18px 104px }
 h1 { font-size: var(--text-xl); line-height: 1.2; margin: var(--space-1) 0 var(--space-5); letter-spacing: -.01em }
@@ -71,6 +71,16 @@ select {
   padding-right: 40px; background-repeat: no-repeat; background-size: 5px 5px;
   background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position: calc(100% - 21px) 52%, calc(100% - 16px) 52%
+}
+/* boxes that check themselves: a wrong one gets a red line and its message under it */
+.problem {
+  display: block; max-width: var(--field); margin: -8px 0 14px; color: var(--danger); font-size: var(--text-s);
+  font-weight: 500
+}
+.problem:empty { display: none }
+input[aria-invalid=true], input[aria-invalid=true]:focus {
+  border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+  outline-color: var(--danger)
 }
 input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 25%, transparent) }
 button {

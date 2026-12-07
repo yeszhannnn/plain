@@ -935,6 +935,31 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a button "Save"` | a button; one with the same words on several screens is one button |
 | `show a popup T` | see above; only in a tap |
 
+Boxes that check themselves. After a box's name, a comma and the checks it makes (joined with `,` or `and`):
+
+| Check | Means | Message under the box |
+|---|---|---|
+| `required` | something must be typed | "Code is needed." |
+| `like "SHD-[0-9]{2}"` | what is typed matches the pattern as a whole (5.x patterns; a text box only) | "Code is not written the right way." |
+| `from 1 to 100` | a number box or decimal box: the number is in the range (a number box takes whole numbers) | "IOPS must be from 1 to 100." |
+| `from 3 to 40 letters` | a text box: so many letters (`characters` too) | "Name must have 3 to 40 letters." |
+| `or say "Like SHD-12."` | last: this one message for every check of the box | "Like SHD-12." |
+
+A number box or decimal box with a check also checks that a number was typed ("IOPS must be a number."). An empty box
+that is not `required` passes its other checks.
+
+```plain
+show a text box "Code" as their code, required, like "SHD-[A-Z]+-[0-9]{2}", or say "Like SHD-EU-07.".
+show a number box "IOPS" as their iops, from 100 to 100000.
+```
+
+A tap checks only the boxes its sentences use (the ones whose names it reads, also through your own commands), so a
+"Clear" button is never stopped by an empty box. The browser checks them when the button is pressed: the message shows
+under each wrong box, the first one gets the focus, and the tap is not sent; a message goes away as soon as the box is
+right. The program checks them again (also without JavaScript): when a box is wrong, the tap's sentences do not run, the
+same screen is shown with what was typed kept and the messages under the boxes (`aria-invalid` and `aria-describedby`,
+so screen readers say them).
+
 Arranging parts. On a phone a screen is one column; on a computer (960 pixels and wider) it is wider and its boxes and
 buttons keep a size made for reading. A group arranges the parts written in it, and groups can be inside each other:
 

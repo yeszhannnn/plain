@@ -11,7 +11,8 @@ use std::rc::Rc;
 use indexmap::IndexMap;
 
 use crate::core::*;
-use crate::pyfmt::close_match;
+use crate::pattern::pattern_problem;
+use crate::pyfmt::{close_match, float_repr};
 use crate::syntax::*;
 
 fn binop(kind: &str) -> Option<(&'static str, u8)> {
@@ -4116,6 +4117,8 @@ fn icon_names() -> Vec<String> {
     ICONS_TXT.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| l.split('\t').next()).map(String::from).collect()
 }
 
+const RULE_HELP: &str = "A box can check: required, like \"a pattern\", from 1 to 100 (a text box: from 3 to 40 letters), and or say \"...\" for the message under it, like: show a text box \"Shard id\" as their id, required, like \"SHD-[0-9]+\", or say \"Write it like SHD-12\".";
+
 /// The parts that can have an icon.
 const ICON_PIECES: [&str; 6] = ["heading", "title", "card", "stat", "link", "button"];
 
@@ -4388,6 +4391,81 @@ fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
     }
 }
 
+/// The names a tap reads or changes, also in the commands it uses.
+fn names_used(stmts: &[S]) -> HashSet<String> {
+    fn go(stmts: &[S], names: &mut HashSet<String>, seen: &mut HashSet<String>) {
+        for st in walk(stmts) {
+            for e in stmt_exprs(&st) {
+                let mut all = Vec::new();
+                walk_expr(&e, &mut all);
+                for x in all {
+                    match &x.k {
+                        Ex::Var(r) => {
+                            names.insert(r.name.clone());
+                        }
+                        Ex::Call { func, .. } => {
+                            let sig = func.borrow().clone();
+                            if seen.insert(sig.name.clone()) {
+                                let b = sig.body.borrow().clone();
+                                go(&b, names, seen);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    let (mut names, mut seen) = (HashSet::new(), HashSet::new());
+    go(stmts, &mut names, &mut seen);
+    names
+}
+
+/// The checks of a box when a tap uses it: the first that fails puts its message under the box.
+fn box_check(kind: &str, v: &E, field: &str, rules: &[String], problem: &E, wrong: &E, src: &S) -> S {
+    let at = |k: St| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
+    let raw = || builtin("form_value", vec![text(field)]);
+    let typed = || cmp("!=", raw(), text(""));
+    let bound = |x: &str| -> E {
+        if kind == "decimal box" {
+            ex(Ex::Dec(x.parse().unwrap_or(0.0)))
+        } else {
+            num(x.parse().unwrap_or(0))
+        }
+    };
+    let mut tests: Vec<(E, String)> = Vec::new();
+    let mut i = 0;
+    while i < rules.len() {
+        match rules[i].as_str() {
+            "required" => {
+                tests.push((cmp("==", raw(), text("")), rules[i + 1].clone()));
+                i += 2;
+            }
+            "number" => {
+                tests.push((logic("and", vec![typed(), logic("not", vec![builtin("is_number", vec![raw()])])]), rules[i + 1].clone()));
+                i += 2;
+            }
+            "like" => {
+                tests.push((logic("and", vec![typed(), logic("not", vec![cmp("pattern", v.clone(), text(&rules[i + 1]))])]), rules[i + 2].clone()));
+                i += 3;
+            }
+            name => {
+                // from low to high: the number, or the length of the text
+                let what = || if name == "from" { v.clone() } else { builtin("length", vec![v.clone()]) };
+                let out = logic("or", vec![cmp("<", what(), bound(&rules[i + 1])), cmp(">", what(), bound(&rules[i + 2]))]);
+                tests.push((logic("and", vec![typed(), out]), rules[i + 3].clone()));
+                i += 4;
+            }
+        }
+    }
+    let mut chain: Option<S> = None;
+    for (cond, msg) in tests.into_iter().rev() {
+        let then = vec![at(St::Assign { target: problem.clone(), expr: text(&msg) }), at(St::Assign { target: wrong.clone(), expr: num(1) })];
+        chain = Some(at(St::If { cond, then: body(then), else_: RefCell::new(chain.map(|c| vec![c])) }));
+    }
+    chain.unwrap()
+}
+
 /// their shards are empty (or the number of items in their shards is 0).
 fn is_empty_test(c: &E) -> bool {
     match &c.k {
@@ -4607,6 +4685,98 @@ impl<'a> Parser<'a> {
             cands.push(ex(Ex::Concat(vec![w])));
         }
         self.choose_e(cands, what, toks)
+    }
+
+    /// A number of from A to B, as text: whole numbers, and decimals for a decimal box.
+    fn bound(&self, t: &Tok, kind: &str) -> Res<String> {
+        if t.kind == "DEC" {
+            if kind != "decimal box" {
+                return self.err(if kind != "text box" { format!("A {} counts whole numbers: write from 1 to 100.", kind) } else { RULE_HELP.to_string() });
+            }
+            return Ok(float_repr(t.dec));
+        }
+        Ok(t.num.to_string())
+    }
+
+    /// required, like "SHD-[0-9]+", from 1 to 100, from 3 to 40 letters, or say "...": what a box checks, as the
+    /// texts of its part: "required" msg, "number" msg, "like" pattern msg, "from" low high msg, "letters" low high msg.
+    fn box_rules(&self, kind: &str, label: &str, toks: &[Tok]) -> Res<Vec<E>> {
+        if toks.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut found: IndexMap<String, Vec<String>> = IndexMap::new();
+        let mut say: Option<String> = None;
+        for part in split_top(toks, &["COMMA", "AND"]) {
+            let k: Vec<&str> = part.iter().map(|t| t.kind.as_str()).collect();
+            let (name, more): (&str, Vec<String>) = if part.len() == 1 && part[0].is_word(&["required"]) {
+                ("required", vec![])
+            } else if part.len() == 2 && part[0].is_word(&["like"]) && k[1] == "STR" {
+                if kind != "text box" {
+                    return self.err(format!("Only a text box can be like a pattern; a {} checks its number: from 1 to 100.", kind));
+                }
+                if let Some(why) = pattern_problem(&part[1].value, true) {
+                    return self.err(format!("The pattern \"{}\" is not understood: {}.", part[1].value, why));
+                }
+                ("like", vec![part[1].value.clone()])
+            } else if (part.len() == 4 || part.len() == 5) && k[0] == "FROM" && k[2] == "TO" && ["NUM", "DEC"].contains(&k[1]) && ["NUM", "DEC"].contains(&k[3]) {
+                let letters = part.len() == 5;
+                if letters && !part[4].is_word(&["letters", "characters"]) {
+                    return self.err(RULE_HELP);
+                }
+                if letters == (kind != "text box") {
+                    return self.err(if kind == "text box" { "A text box counts letters: from 3 to 40 letters.".to_string() } else { format!("A {} checks its number: from 1 to 100.", kind) });
+                }
+                let (lo, hi) = (self.bound(&part[1], kind)?, self.bound(&part[3], kind)?);
+                let value = |t: &Tok| if t.kind == "DEC" { t.dec } else { t.num as f64 };
+                if value(&part[1]) > value(&part[3]) {
+                    return self.err(format!("From {} to {}: the first number must not be the larger.", lo, hi));
+                }
+                if letters {
+                    ("letters", vec![lo, hi, part[4].value.clone()])
+                } else {
+                    ("from", vec![lo, hi])
+                }
+            } else if part.len() == 3 && k[0] == "OR" && k[1] == "PRINT" && part[1].value == "say" && k[2] == "STR" {
+                if say.is_some() {
+                    return self.err("Write one message for a box: or say \"...\".");
+                }
+                say = Some(part[2].value.clone());
+                continue;
+            } else {
+                return self.err(RULE_HELP);
+            };
+            if found.contains_key(name) || ((name == "from" || name == "letters") && (found.contains_key("from") || found.contains_key("letters"))) {
+                let said = match name {
+                    "required" => "required",
+                    "like" => "like \"...\"",
+                    _ => "from ... to ...",
+                };
+                return self.err(format!("This box has {} twice: keep one.", said));
+            }
+            found.insert(name.to_string(), more);
+        }
+        if found.is_empty() {
+            return self.err("Or say \"...\" is the message of a check: write the check too, like: required, or say \"Name the shard.\"");
+        }
+        if kind != "text box" {
+            found.insert("number".into(), vec![]);
+        }
+        let mut out = Vec::new();
+        for name in ["required", "number", "like", "from", "letters"] {
+            let Some(more) = found.get(name) else { continue };
+            let msg = match (&say, name) {
+                (Some(s), _) => s.clone(),
+                (None, "required") => format!("{} is needed.", label),
+                (None, "number") => format!("{} must be a number.", label),
+                (None, "like") => format!("{} is not written the right way.", label),
+                (None, "from") => format!("{} must be from {} to {}.", label, more[0], more[1]),
+                (None, _) => format!("{} must have {} to {} {}.", label, more[0], more[1], more[2]),
+            };
+            out.push(text(name));
+            out.extend(more.iter().take(2).map(|x| text(x)));
+            out.push(text(&msg));
+        }
+        Ok(out)
     }
 
     fn their_var(&mut self, tok: Option<&Tok>, piece: &str) -> Res<E> {
@@ -4942,12 +5112,18 @@ impl<'a> Parser<'a> {
                 let Some(kind) = box_kind(&self.raw_text) else {
                     return self.err("Write it like: show a text box \"Name\" as their name, or: show a number box \"Age\" as their age.");
                 };
-                if rest.len() != 3 || rest[0].kind != "STR" || !rest[1].is_word(&["as"]) {
+                if rest.len() < 3
+                    || rest[0].kind != "STR"
+                    || !rest[1].is_word(&["as"])
+                    || (rest.len() > 3 && (rest[3].kind != "COMMA" || rest.len() == 4))
+                {
                     return self.err(format!("Write it like: show a {} box \"Label\" as their value.", kind));
                 }
                 let kind = format!("{} box", kind);
                 let v = self.their_var(Some(&rest[2]), &kind)?;
-                Ok(show(self, &kind, vec![text(&rest[0].value), v]))
+                let mut args = vec![text(&rest[0].value), v];
+                args.extend(self.box_rules(&kind, &rest[0].value, if rest.len() > 4 { &rest[4..] } else { &[] })?);
+                Ok(show(self, &kind, args))
             }
             "choice" => {
                 let bad = "Write it like: show a choice \"Category\" of \"Cardio\", \"Strength\" and \"Yoga\" as their category.";
@@ -5027,11 +5203,20 @@ impl<'a> Parser<'a> {
         let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
         let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
         let mut buttons: IndexMap<String, Vec<String>> = IndexMap::new();
-        let mut inputs: IndexMap<String, Vec<(String, E, String)>> = IndexMap::new();
+        let mut inputs: IndexMap<String, Vec<(String, E, String, Vec<String>)>> = IndexMap::new();
 
         struct Ctx<'n> {
             names: &'n IndexMap<String, String>,
             asks: &'n IndexMap<String, E>, // label -> the question asked before its tap (ask "..." first)
+            checked: &'n IndexMap<String, IndexMap<String, String>>, // screen -> its boxes that check: name -> field
+            used: &'n IndexMap<String, HashSet<String>>, // label -> the names its tap reads or changes
+        }
+        fn field_of(v: &E) -> String {
+            let vname = match &v.k {
+                Ex::Var(r) => r.name[USER.len()..].to_string(),
+                _ => String::new(),
+            };
+            format!("f-{}", app_slug(&vname))
         }
         fn is_tab(s: &S) -> bool {
             match &s.k {
@@ -5052,7 +5237,7 @@ impl<'a> Parser<'a> {
             place: &str,
             screen: &str,
             buttons: &mut IndexMap<String, Vec<String>>,
-            inputs: &mut IndexMap<String, Vec<(String, E, String)>>,
+            inputs: &mut IndexMap<String, Vec<(String, E, String, Vec<String>)>>,
         ) -> Res<Vec<S>> {
             let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
             let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
@@ -5121,15 +5306,32 @@ impl<'a> Parser<'a> {
                                 }
                                 parts.push(q.clone());
                             }
+                            if let Some(boxes) = ctx.checked.get(screen).filter(|b| !b.is_empty()) {
+                                // the boxes of this screen its tap uses, checked first
+                                let used = ctx.used.get(&label);
+                                let fields: Vec<String> = boxes.iter().filter(|(n, _)| used.is_some_and(|u| u.contains(*n))).map(|(_, f)| f.clone()).collect();
+                                while parts.len() < 4 {
+                                    parts.push(text(""));
+                                }
+                                parts.push(text(&if fields.is_empty() { "none".to_string() } else { fields.join(" ") }));
+                            }
                             parts
+                        } else if kind.ends_with(" box") && args.len() > 2 {
+                            // a box that checks what is typed
+                            let v = args[1].clone();
+                            let field = field_of(&v);
+                            let problem = p.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
+                            let rules: Vec<String> = args[2..].iter().map(text_value).collect();
+                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone(), rules));
+                            let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v])), ex(Ex::Concat(vec![problem.clone()]))];
+                            parts.extend(args[2..].iter().cloned());
+                            out.push(at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s));
+                            out.push(at(St::Assign { target: problem, expr: text("") }, &s)); // the message is shown once
+                            continue;
                         } else if kind.ends_with(" box") || kind == "choice" {
                             let v = args[1].clone();
-                            let vname = match &v.k {
-                                Ex::Var(r) => r.name[USER.len()..].to_string(),
-                                _ => String::new(),
-                            };
-                            let field = format!("f-{}", app_slug(&vname));
-                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone()));
+                            let field = field_of(&v);
+                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), v.clone(), field.clone(), vec![]));
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v]))];
                             parts.extend(args[2..].iter().cloned());
                             parts
@@ -5287,7 +5489,25 @@ impl<'a> Parser<'a> {
                 asks.insert(label, q);
             }
         }
-        let ctx = Ctx { names: &names, asks: &asks };
+        let mut checked: IndexMap<String, IndexMap<String, String>> = IndexMap::new();
+        for s in &screens {
+            for st in walk(&body_of(s)) {
+                if let St::Eval(e) = &st.k {
+                    if let Some(args) = app_marker(e, "app_show") {
+                        if text_value(&args[0]).ends_with(" box") && args.len() > 3 {
+                            if let Ex::Var(r) = &args[2].k {
+                                checked.entry(cond_of(s)).or_default().insert(r.name.clone(), field_of(&args[2]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut used: IndexMap<String, HashSet<String>> = IndexMap::new();
+        for s in &taps {
+            used.insert(cond_of(s), names_used(&body_of(s)));
+        }
+        let ctx = Ctx { names: &names, asks: &asks, checked: &checked, used: &used };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {
@@ -5364,9 +5584,18 @@ impl<'a> Parser<'a> {
             if wher.len() > 1 {
                 first.push(at(St::Eval(builtin("redirect", vec![text(&names[&wher[0]])])), s));
             }
+            let mut checks = false;
             for sc in &wher {
                 let mut fills = vec![at(St::Eval(builtin("redirect", vec![text(&names[sc])])), s)];
-                for (kind, v, field) in inputs.get(sc).cloned().unwrap_or_default() {
+                let mut tests = Vec::new();
+                for (kind, v, field, rules) in inputs.get(sc).cloned().unwrap_or_default() {
+                    if !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
+                        let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
+                        let wrong = self.app_var("__wrong", "their wrong boxes");
+                        tests.push(box_check(&kind, &v, &field, &rules, &problem, &wrong, s));
+                    }
+                }
+                for (kind, v, field, _) in inputs.get(sc).cloned().unwrap_or_default() {
                     let got = || builtin("form_value", vec![text(&field)]);
                     if kind == "number box" || kind == "decimal box" {
                         let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
@@ -5382,6 +5611,8 @@ impl<'a> Parser<'a> {
                         fills.push(at(St::Assign { target: v.clone(), expr: got() }, s));
                     }
                 }
+                checks = checks || !tests.is_empty();
+                fills.extend(tests); // what was typed is kept, so a wrong box shows it with the message
                 if wher.len() == 1 {
                     first.extend(fills);
                 } else {
@@ -5399,7 +5630,13 @@ impl<'a> Parser<'a> {
             if ask_of(s).is_some() {
                 tb.remove(0); // asked on the screen, before the tap
             }
-            let b = convert(self, &ctx, tb, "tap", "", &mut buttons, &mut inputs)?;
+            let mut b = convert(self, &ctx, tb, "tap", "", &mut buttons, &mut inputs)?;
+            if checks {
+                // the tap does its work only when every box it uses is right
+                let wrong = self.app_var("__wrong", "their wrong boxes");
+                first.insert(0, at(St::Assign { target: wrong.clone(), expr: num(0) }, s));
+                b = vec![at(St::If { cond: cmp("==", wrong, num(0)), then: body(b), else_: RefCell::new(None) }, s)];
+            }
             let mut all = first;
             all.extend(b);
             made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));
