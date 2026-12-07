@@ -436,6 +436,7 @@ that's all.
   `SPEC.md`; a wrong one gets "Did you mean …?".
 - `when someone taps "Save"`: the boxes of that screen are already in their names. `show a popup "…"` shows a
   message once; `go to the "X" screen` picks the next screen (without it the same screen shows again).
+- Screens change without loading the page again (a short fade, a loading bar, Back works); nothing to write for it.
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)

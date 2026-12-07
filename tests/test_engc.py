@@ -1841,6 +1841,79 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+def has_playwright():
+    if not shutil.which("node"):
+        return False
+    return subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode == 0
+
+
+@unittest.skipUnless(has_playwright(), "needs node and playwright")
+class InTheBrowser(unittest.TestCase):
+    """What an app does in a real browser (app.js): screens that come without loading, checks before a tap."""
+
+    APP = ('the app is called "Shop".\nthe navigation bar has "List" and "Add".\n'
+           'on the "List" screen\n  show a heading "List".\n  for every x in their things, say x.\n'
+           '  show a link "Help" to "/help.txt".\nthat\'s all.\n'
+           'on the "Add" screen\n  show a heading "Add".\n'
+           '  show a text box "Thing" as their thing, required, from 2 to 8 letters.\n  show a button "Save".\nthat\'s all.\n'
+           'when someone taps "Save"\n  add their thing to their things.\n  go to the "List" screen.\nthat\'s all.\n')
+
+    SCRIPT = r"""
+const { chromium } = require("playwright");
+(async () => {
+  const B = process.argv[2], b = await chromium.launch(), p = await b.newPage(), seen = [];
+  p.on("pageerror", e => seen.push("error " + e.message));
+  p.on("load", () => seen.push("load"));
+  const say = async (what) => seen.push(what + " " + p.url().slice(B.length) + " " + await p.title());
+  await p.goto(B + "/list");
+  await p.evaluate(() => window.kept = "yes");
+  await p.click("nav.bar a:has-text('Add')");
+  await p.waitForURL(B + "/add");
+  await say("link");
+  seen.push("focus " + await p.evaluate(() => document.activeElement.tagName));
+  await p.fill("input[name=f-thing]", "x");
+  await p.click("button:has-text('Save')");
+  seen.push("checked " + await p.textContent("#m-f-thing"));
+  await p.fill("input[name=f-thing]", "pears");
+  await p.click("button:has-text('Save')");
+  await p.waitForURL(B + "/list");
+  await say("tap");
+  seen.push("shows " + await p.textContent("main p"));
+  await p.goBack();
+  await p.waitForSelector("h1:has-text('Add')");
+  await say("back");
+  seen.push("kept " + await p.evaluate(() => window.kept));
+  await b.close();
+  process.stdout.write(JSON.stringify(seen));
+})();
+"""
+
+    def test_screens_without_loading(self):
+        program = os.path.join(BUILD, "shop.eng")
+        with open(program, "w") as f:
+            f.write(self.APP)
+        script = os.path.join(BUILD, "shop.js")
+        with open(script, "w") as f:
+            f.write(self.SCRIPT)
+        command = [sys.executable, os.path.join(ROOT, "engc.py"), "run", program]
+        if os.path.exists(PLAIN_RS):
+            command = [os.path.join(BUILD, "shop")]
+            subprocess.run([PLAIN_RS, "build", program, "-o", command[0]], check=True, capture_output=True)
+        env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+        server = subprocess.Popen(command, cwd=BUILD, env=env, stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True)
+        try:
+            port = server.stderr.readline().strip().rsplit(":", 1)[-1]
+            run = subprocess.run(["node", script, f"http://127.0.0.1:{port}"], capture_output=True, text=True,
+                                 timeout=60, env=env)
+        finally:
+            server.kill()
+            server.wait()
+        self.assertEqual(json.loads(run.stdout or "null"), [
+            "load", "link /add Add · Shop", "focus H1",
+            "checked Thing must have 2 to 8 letters.", "tap /list List · Shop", "shows pears",
+            "back /add Add · Shop", "kept yes"], run.stderr)
+
+
 @unittest.skipUnless(shutil.which("node") and os.path.exists("/usr/lib/wasm32-wasi/libc.a"),
                      "the playground needs wasi-libc and node")
 class Playground(unittest.TestCase):

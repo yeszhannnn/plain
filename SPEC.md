@@ -913,6 +913,7 @@ Screens and taps:
 - `show a popup "…"` in a tap (or in `when someone opens the app`) shows the text on the next screen, once.
 - `ask "Delete every shard?" first.` as the first sentence of a tap asks the question before the tap is sent: a dialog with the question, Cancel and the button's words; only the second sends it. The question may be made of values (`ask "Delete " and then the number of items in their shards and then " shards?" first.`); it is worked out when the screen is shown.
 - `their …` is the memory of each visitor (9.7): their own workouts, their own goal. `remember everything in "app.json".` keeps it between runs.
+- Screens change without loading: a link to another screen or a tap asks the program for the next screen in the background, and only the screen changes, with a short fade (none when the visitor's system asks for less motion). A thin bar at the top shows while it takes longer than a moment, and the button can't be pressed twice. The address, Back and Forward work as with pages; on a new screen the focus goes to its heading (screen readers say it), after a tap to the same screen it stays where it was, and a box the program found wrong gets it. A file, an error or a lost connection is loaded the ordinary way, and without JavaScript every screen is an ordinary page.
 
 Parts of a screen (`show a …`); each text may be joined with `and then` from any values:
 

@@ -101,6 +101,27 @@ a.link { display: inline-block; color: var(--accent); margin: 0 0 var(--space-3)
 }
 @keyframes popup { 0%, 85% { opacity: 1 } 100% { opacity: 0; visibility: hidden } }
 
+/* Screens that come without loading: the next screen fades in (also between pages, where the browser can), and a thin
+   bar shows at the top while it takes longer than a moment. */
+@view-transition { navigation: auto }
+main { view-transition-name: screen }
+.popup { view-transition-name: popup }
+::view-transition-old(screen) { animation: screen-out 90ms var(--ease) both }
+::view-transition-new(screen) { animation: screen-in 220ms var(--ease) both }
+@keyframes screen-out { to { opacity: 0 } }
+@keyframes screen-in { from { opacity: 0; transform: translateY(8px) } }
+.loading {
+  position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 9; pointer-events: none; opacity: 0;
+  transition: opacity 240ms var(--ease) 160ms
+}
+.loading.on { opacity: 1; transition-delay: 0s }
+.loading i {
+  display: block; height: 100%; background: var(--accent); transform: scaleX(0); transform-origin: 0 50%;
+  transition: transform 150ms linear; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent)
+}
+body[aria-busy=true] { cursor: progress }
+main[tabindex="-1"]:focus, h1[tabindex="-1"]:focus { outline: none }
+
 nav.bar {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; display: flex; justify-content: center; gap: var(--space-1);
   background: var(--card); border-top: 1px solid var(--line); padding: 8px 8px calc(8px + env(safe-area-inset-bottom))
@@ -393,4 +414,5 @@ body.sharp { --radius-s: 4px; --radius-m: 6px; --radius-l: 8px }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 1ms !important }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important }
 }
