@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, is_bot, walk_stmts, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy,
                    FromJson, Eval, Lambda, Apply, lambdas_in, IsKind, Parallel, walk_expr, stmt_exprs, ToMoney,
-                   Foreign, foreign_in, spec_phrase, Background, Await, english)
+                   Foreign, foreign_in, spec_phrase, Background, Await, english, stored_lists)
 from fractions import Fraction
 from decimal import Decimal
 from .errors import EngError
@@ -789,6 +789,10 @@ class Gen:
             return self.call("ptr", "pl_html", f"ptr {text}")
         if n == "fill":
             return self.call("ptr", "pl_fill", f"ptr {a}, ptr {vs[1]}, ptr {self.desc(ts[1].args[1])}")
+        if n == "db_rows":
+            return self.call("ptr", "pl_db_rows", f"ptr {vs[0]}, ptr {vs[1]}")
+        if n == "db_keep":
+            return self.call("i64", "pl_db_keep", f"ptr {vs[0]}, ptr {vs[1]}, ptr {vs[2]}")
         if n == "db_query":
             values = self.call("ptr", "pl_list_of", f"ptr {self.string('s')}")
             for v, t2 in zip(vs[2:], ts[2:]):
@@ -1413,7 +1417,7 @@ class Gen:
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)
         if persist is not None:
             rows = [f"{{ptr, ptr, ptr}} {{ptr {self.string(name)}, ptr {self.desc(t)}, ptr @g.{san(name)}}}"
-                    for name, _, t in self.globals_]
+                    for name, _, t in self.globals_ if name not in stored_lists(self.prog)]
             self.extra.append(f"@pl.persist = private constant [{len(rows)} x {{ptr, ptr, ptr}}] "
                               f"[{', '.join(rows)}]")
             path = self.expr(persist.path)
@@ -1551,7 +1555,8 @@ def runtime_objects(bot, net=False, web=False, db=False, py=False):
 # What a program can't do on other platforms: (a call that shows it, what it does)
 PLATFORM_LIMITS = [("call ptr @pl_fetch(", "fetch pages from the network"), ("call ptr @pl_post(", "send to the network"),
                    ("call i32 @pl_web_next(", "serve a site"), ("call i32 @pl_bot_next(", "answer messages"),
-                   ("call ptr @pl_db_query(", "use a database"), ("call i64 @pl_py_call(", "call Python"),
+                   ("call ptr @pl_db_query(", "use a database"), ("call ptr @pl_db_rows(", "use a database"),
+                   ("call i64 @pl_py_call(", "call Python"),
                    ("call i64 @pl_run(", "run other programs"), ("call ptr @pl_run_output(", "run other programs"),
                    ("; plain-link: ", "call C libraries")]
 WASM_SOURCES = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c", "wasm/sjlj.c"]
@@ -1653,7 +1658,7 @@ def build(prog, funcs, types, file, output, target=None):
             f.write(ir)
         net = "call ptr @pl_fetch(" in ir or "call ptr @pl_post(" in ir
         web = is_web(prog)
-        db = "call ptr @pl_db_query(" in ir
+        db = "call ptr @pl_db_query(" in ir or "call ptr @pl_db_rows(" in ir
         py = "call i64 @pl_py_call(" in ir
         links = [f"-l{lib[3:] if lib.startswith('lib') else lib}".split(".so")[0]
                  for lib in (line[len("; plain-link: "):] for line in ir.splitlines() if line.startswith("; plain-link: "))]

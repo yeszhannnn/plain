@@ -4177,6 +4177,7 @@ pub struct AppInfo {
     font: String,
     nav_icons: HashMap<String, String>,
     keeps: IndexMap<String, String>, // the app keeps shards: the name, and as it is written
+    stored: IndexMap<String, String>, // the app keeps shards in the database "ops.db": the name, and the file
 }
 
 fn new_app() -> AppInfo {
@@ -4197,6 +4198,7 @@ fn new_app() -> AppInfo {
         font: String::new(),
         nav_icons: HashMap::new(),
         keeps: IndexMap::new(),
+        stored: IndexMap::new(),
     }
 }
 
@@ -4641,7 +4643,20 @@ impl<'a> Parser<'a> {
             // the app keeps shards
             let bad = "Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.";
             let mut kept = Vec::new();
-            for part in split_top(&toks[2..], &["COMMA", "AND"]) {
+            let mut rest = &toks[2..];
+            let mut file: Option<String> = None;
+            if let Some(at) = (1..rest.len().saturating_sub(1)).rev().find(|&i| rest[i].is_word(&["in"])) {
+                if rest[at + 1].is_word(&["database"]) {
+                    // the app keeps shards in the database "ops.db"
+                    let place = &rest[at + 2..];
+                    if place.len() > 1 || (place.len() == 1 && place[0].kind != "STR") {
+                        return self.err("Write it like: the app keeps shards in the database \"ops.db\" (or: in a database).");
+                    }
+                    file = Some(place.first().map(|t| t.value.clone()).unwrap_or_else(|| "app.db".into()));
+                    rest = &rest[..at];
+                }
+            }
+            for part in split_top(rest, &["COMMA", "AND"]) {
                 if part.is_empty() || part.iter().any(|t| t.kind != "WORD" || t.value.starts_with(USER)) {
                     return self.err(bad);
                 }
@@ -4651,6 +4666,9 @@ impl<'a> Parser<'a> {
                     return self.err(format!("The app already keeps {}.", said));
                 }
                 self.app.as_mut().unwrap().keeps.insert(name.clone(), said.clone());
+                if let Some(f) = &file {
+                    self.app.as_mut().unwrap().stored.insert(name.clone(), f.clone());
+                }
                 kept.push(self.define(&Tok::word(&name, &said)));
             }
             if kept.is_empty() {
@@ -5466,11 +5484,19 @@ impl<'a> Parser<'a> {
         let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
         // the app keeps shards: one list every visitor shares, empty at first
         let mut kept_root: Vec<S> = Vec::new();
+        let mut stored: Vec<(E, String, Kind, S)> = Vec::new();
         for s in root {
             if let St::Eval(e) = &s.k {
                 if let Some(args) = app_marker(e, "app_keeps") {
                     for v in args {
                         kept_root.push(Rc::new(Stmt { line: s.line, file: s.file.clone(), k: St::Assign { target: v.clone(), expr: ex(Ex::ListLit(vec![])) } }));
+                        if let Ex::Var(r) = &v.k {
+                            let app = self.app.as_ref().unwrap();
+                            if let Some(file) = app.stored.get(&r.name) {
+                                let kind = self.stored_kind(&r.name, &app.keeps[&r.name], &s)?;
+                                stored.push((v.clone(), file.clone(), kind, s.clone()));
+                            }
+                        }
                     }
                     continue;
                 }
@@ -5505,7 +5531,7 @@ impl<'a> Parser<'a> {
             if let Some(node) = taps.iter().chain(starts.iter()).next() {
                 return Err(fail("An app needs at least one screen: on the \"Home\" screen ... that's all.".into(), node));
             }
-            return Ok(root);
+            return Ok(self.keep_stored(root, &stored));
         }
         if starts.len() > 1 {
             return Err(fail("\"When someone opens the app\" is written twice: keep one.".into(), &starts[1]));
@@ -6425,6 +6451,85 @@ impl<'a> Parser<'a> {
         let mut out = rest;
         out.extend(made);
         out.push(home);
-        Ok(out)
+        Ok(self.keep_stored(out, &stored))
+    }
+
+    /// The kind of the things in a list kept in a database: shards are shard, boxes box, entries entry.
+    fn stored_kind(&self, name: &str, said: &str, node: &S) -> Res<Kind> {
+        let last = name.split(' ').last().unwrap_or(name);
+        let mut cands = Vec::new();
+        if let Some(c) = last.strip_suffix('s') {
+            cands.push(c.to_string());
+        }
+        if let Some(c) = last.strip_suffix("es") {
+            cands.push(c.to_string());
+        }
+        if let Some(c) = last.strip_suffix("ies") {
+            cands.push(format!("{}y", c));
+        }
+        for c in cands {
+            if !c.is_empty() {
+                if let Some(k) = self.kinds.by_name.get(&c) {
+                    return Ok(k.clone());
+                }
+            }
+        }
+        let one = last.strip_suffix('s').unwrap_or(last);
+        Err(EngError::new(
+            format!("The app keeps {} in a database, a row for each one, so it needs to know what one is: describe it, like: a {} has a name and a code.", said, one),
+            node.line,
+            &node.file,
+        ))
+    }
+
+    /// The lists kept in a database: read back once the program's own first sentences have run, and written (only
+    /// the rows that changed) when each rule ends.
+    fn keep_stored(&mut self, out: Vec<S>, stored: &[(E, String, Kind, S)]) -> Vec<S> {
+        if stored.is_empty() {
+            return out;
+        }
+        let mut loads = Vec::new();
+        let mut keeps = Vec::new();
+        for (v, file, kind, s) in stored {
+            let at = |k: St| -> S { Rc::new(Stmt { line: s.line, file: s.file.clone(), k }) };
+            let name = match &v.k {
+                Ex::Var(r) => r.name.clone(),
+                _ => unreachable!(),
+            };
+            let display = match &v.k {
+                Ex::Var(r) => r.display.clone(),
+                _ => unreachable!(),
+            };
+            let place = vec![text(file), text(&name.replace(' ', "_"))];
+            let rows_name = format!("__rows {}", name);
+            self.globals.entry(rows_name.clone()).or_insert_with(|| format!("the rows of {}", display));
+            let rows = self.make_var(&rows_name);
+            let keep = || {
+                let mut args = place.clone();
+                args.push(builtin("to_json", vec![v.clone()]));
+                St::Eval(builtin("db_keep", args))
+            };
+            loads.push(at(St::Assign { target: rows.clone(), expr: builtin("db_rows", place.clone()) }));
+            let read = ex(Ex::FromJson(rows.clone(), Spec::List(Box::new(Spec::Kind(kind.clone()))), Cell::new(false)));
+            loads.push(at(St::If {
+                cond: cmp("!=", rows.clone(), text("")),
+                then: body(vec![at(St::Assign { target: v.clone(), expr: read })]),
+                else_: RefCell::new(None),
+            }));
+            loads.push(at(St::Assign { target: rows.clone(), expr: text("") }));
+            loads.push(at(keep()));
+            keeps.push(at(keep()));
+        }
+        let last = out.iter().rposition(|s| !matches!(s.k, St::Handler { .. }));
+        let split = last.map(|i| i + 1).unwrap_or(0);
+        let mut res: Vec<S> = out[..split].to_vec();
+        res.extend(loads);
+        res.extend(out[split..].iter().cloned());
+        for s in &res {
+            if let St::Handler { body, .. } = &s.k {
+                body.borrow_mut().extend(keeps.iter().cloned());
+            }
+        }
+        res
     }
 }

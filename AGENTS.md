@@ -446,6 +446,8 @@ that's all.
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
 - `the app keeps shards.` is one list every visitor shares (`the shards`), empty at first; sentences outside screens
   and taps run once at the start and can fill it. `their shards` then is an error.
+- `the app keeps shards in the database "ops.db".` keeps them in SQLite by themselves (a row for each `shard`, a column
+  for each field; no SQL): only changed rows are written, and a new field becomes a new column.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.

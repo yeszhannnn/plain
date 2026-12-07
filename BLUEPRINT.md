@@ -458,7 +458,7 @@ Backend (M15, M16, M18):
     `on the "Shard" screen for a shard in their shards by its code`, `opening the "Shard" screen for shard`)
 18. Data shared by the whole app, not only each visitor's: `the app keeps shards.` (done)
 19. Kinds kept in the database by themselves (`add`, `remove`, `change … to …` write to it, no SQL), with
-    migrations when fields change.
+    migrations when fields change. (done: `the app keeps shards in the database "ops.db".`)
 20. Accounts and roles in apps: signing up and in, `only someone whose role is "admin" can open the "…" screen`.
 21. Ids: `a new id`, `a new id like "ZK-"`, never the same twice.
 22. Rules running in parallel, and changes made as one: `do the following as one change`.

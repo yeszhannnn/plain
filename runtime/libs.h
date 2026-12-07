@@ -112,6 +112,11 @@ static struct {
     double (*column_double)(sqlite3_stmt *, int);
     const unsigned char *(*column_text)(sqlite3_stmt *, int);
     int (*finalize)(sqlite3_stmt *);
+    int (*bind_null)(sqlite3_stmt *, int);
+    int (*bind_blob)(sqlite3_stmt *, int, const void *, int, void (*)(void *));
+    const void *(*column_blob)(sqlite3_stmt *, int);
+    int (*column_bytes)(sqlite3_stmt *, int);
+    sqlite3_int64 (*last_insert_rowid)(sqlite3 *);
 } pl_sqlite;
 
 /* 1 when SQLite is there (call it once, before any other sqlite3_ function). */
@@ -122,7 +127,9 @@ static int pl_load_sqlite(void) {
                                         "sqlite3_bind_text", "sqlite3_bind_double", "sqlite3_bind_int64",
                                         "sqlite3_step", "sqlite3_column_count", "sqlite3_column_name",
                                         "sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double",
-                                        "sqlite3_column_text", "sqlite3_finalize", NULL};
+                                        "sqlite3_column_text", "sqlite3_finalize", "sqlite3_bind_null",
+                                        "sqlite3_bind_blob", "sqlite3_column_blob", "sqlite3_column_bytes",
+                                        "sqlite3_last_insert_rowid", NULL};
     return pl_load_functions(libraries, names, (void **)&pl_sqlite);
 }
 
@@ -143,6 +150,11 @@ static int pl_load_sqlite(void) {
 #define sqlite3_column_double pl_sqlite.column_double
 #define sqlite3_column_text pl_sqlite.column_text
 #define sqlite3_finalize pl_sqlite.finalize
+#define sqlite3_bind_null pl_sqlite.bind_null
+#define sqlite3_bind_blob pl_sqlite.bind_blob
+#define sqlite3_column_blob pl_sqlite.column_blob
+#define sqlite3_column_bytes pl_sqlite.column_bytes
+#define sqlite3_last_insert_rowid pl_sqlite.last_insert_rowid
 #endif
 
 #endif

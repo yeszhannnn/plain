@@ -1041,6 +1041,74 @@ class Apps(unittest.TestCase):
             subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
             self.assertEqual(run([exe + "-rs"]), (got, later))
 
+    def test_kinds_kept_in_a_database(self):
+        """the app keeps shards in the database "ops.db": a row for each shard, a column for each field. A restart
+        reads them back; a change writes only the rows that changed (a changed shard keeps its id); a field the kind
+        gains becomes a new column, and old rows read it as empty. The same rows and pages from every compiler."""
+        import sqlite3
+        folder = tempfile.mkdtemp(dir=BUILD)
+        program = os.path.join(folder, "ops.eng")
+        app = ('the app is called "Ops".\na shard has a name, a zone and iops (number){more}.\n'
+               'the app keeps shards in the database "ops.db".\nremember everything in "ops.json".\n'
+               'add a new shard with name "alpha", zone "eu" and iops 10 to the shards.\n'
+               'on the "Home" screen\n  for every shard in the shards, show a card with the name of shard, '
+               'the zone of shard and the iops of shard{line}.\n'
+               '  show a text box "Name" as their name.\n  show a button "Add".\n  show a button "Grow".\n'
+               '  show a button "Drop first".\nthat\'s all.\n'
+               'when someone taps "Add", add a new shard with name their name, zone "us" and iops 5{set} to the shards.\n'
+               'when someone taps "Grow"\n  for every shard in the shards, add 1 to the iops of shard.\nthat\'s all.\n'
+               'when someone taps "Drop first", remove item 1 of the shards from the shards.\n')
+        first = app.format(more="", line="", set="")
+        second = app.format(more=" and a tier (text)", line=", the tier of shard", set=" and tier \"gold\"")
+        steps = [("GET", "/home", {}), ("POST", "/tap/add", {"_back": "/home", "f-name": "beta"}),
+                 ("POST", "/tap/add", {"_back": "/home", "f-name": "gamma"}),
+                 ("POST", "/tap/drop-first", {"_back": "/home"}), ("GET", "/home", {})]
+        again = [("GET", "/home", {}), ("POST", "/tap/grow", {"_back": "/home"}),
+                 ("POST", "/tap/add", {"_back": "/home", "f-name": "delta"}), ("GET", "/home", {})]
+
+        def rows():
+            con = sqlite3.connect(os.path.join(folder, "ops.db"))
+            try:
+                return con.execute("SELECT * FROM shards ORDER BY _order").fetchall()
+            finally:
+                con.close()
+
+        def run(command, build):
+            for name in ("ops.db", "ops.json"):
+                if os.path.exists(os.path.join(folder, name)):
+                    os.remove(os.path.join(folder, name))
+            with open(program, "w") as f:
+                f.write(first)
+            got = browse(build(), steps, folder)
+            kept = rows()
+            with open(program, "w") as f:
+                f.write(second)
+            later = browse(build(), again, folder)
+            return got, kept, later, rows()
+        python = lambda: [sys.executable, os.path.join(ROOT, "engc.py"), "run", program]
+        got, kept, later, grown = run("python", python)
+        self.assertEqual(kept, [(2, 2.0, "beta", "us", 5), (3, 3.0, "gamma", "us", 5)])   # alpha's row was deleted
+        self.assertIn("beta", got[4][2])
+        self.assertNotIn("alpha", got[4][2])
+        self.assertIn("gamma", later[0][2])                                  # read back after a restart
+        self.assertEqual(grown, [(2, 2.0, "beta", "us", 6, ""), (3, 3.0, "gamma", "us", 6, ""),
+                                 (4, 4.0, "delta", "us", 5, "gold")])          # the same ids; a new column
+        self.assertIn("delta", later[3][2])
+        with open(os.path.join(folder, "ops.json")) as f:
+            self.assertNotIn("shards", f.read())                              # the database keeps them, not the file
+
+        def native():
+            exe = os.path.join(BUILD, "ops")
+            engc.build(engc.compile_file(program), exe)
+            return [exe]
+        self.assertEqual(run("native", native), (got, kept, later, grown))
+        if os.path.exists(PLAIN_RS):
+            def rust():
+                subprocess.run([PLAIN_RS, "build", program, "-o", os.path.join(BUILD, "ops-rs")], check=True,
+                               capture_output=True)
+                return [os.path.join(BUILD, "ops-rs")]
+            self.assertEqual(run("rust", rust), (got, kept, later, grown))
+
     def test_accessible_by_default(self):
         """Text in the accent and on buttons is readable (4.5 : 1), badges too; a screen without a heading gets one
         for screen readers; a picture says what it shows; the same page from every compiler."""
@@ -2422,6 +2490,11 @@ APP_ERRORS = [
     ('the app keeps notes.\non the "A" screen\n  for every n in their notes, say n.\nthat\'s all.\n',
      'The app keeps notes for every visitor, so they are no one\'s own: write the notes, not their notes.'),
     ('the app keeps notes and notes.\non the "A" screen\n  say "a".\nthat\'s all.\n', 'The app already keeps notes.'),
+    ('the app keeps notes in the database "n.db".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'The app keeps notes in a database, a row for each one, so it needs to know what one is: describe it, like: a note '
+     'has a name and a code.'),
+    ('a note has a text.\nthe app keeps notes in the database 5.\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'Write it like: the app keeps shards in the database "ops.db" (or: in a database).'),
     ('the app keeps their notes.\non the "A" screen\n  say "a".\nthat\'s all.\n',
      'Write it like: the app keeps shards (a list every visitor shares)'),
     ('the app keeps notes.\non the "A" screen\n  say "a".\nthat\'s all.\nto tidy up\n  the app keeps more.\nthat\'s all.\n',

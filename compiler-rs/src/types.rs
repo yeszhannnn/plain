@@ -2187,6 +2187,12 @@ impl Checker {
                 self.eq(&ts[1], &map_t(text_t(), v), Rc::new(move |_| format!("\"{}\" must be a table from texts to values.", what)))?;
                 Ok(text_t())
             }
+            "db_rows" | "db_keep" => {
+                for t in &ts {
+                    self.eq(t, &text_t(), m("A database file, its table and the rows are text."))?;
+                }
+                Ok(if n == "db_rows" { text_t() } else { int() })
+            }
             "db_query" => {
                 for t in &ts[..2] {
                     self.eq(t, &text_t(), m("The query and the database file must be text in quotes."))?;

@@ -19,7 +19,7 @@ The app section of compiler-rs/src/parser.rs does exactly the same."""
 import difflib
 import re
 
-from .core import (Assign, Break, Builtin, Call, CallStmt, Cmp, Comprehension, Concat, Dec, Eval, Field, ForEach,
+from .core import (Assign, Break, Builtin, Call, CallStmt, Cmp, Comprehension, Concat, Dec, Eval, Field, ForEach, FromJson,
                    ForRange, FuncDef, Handler, If, RemoveValue, ListLit, Logic, Num, Print, Repeat, Reply, Text, Try, Var, While, stmt_exprs, walk_expr,
                    walk_stmts)
 from .errors import EngError
@@ -105,7 +105,7 @@ def ink_for(hex6):
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
             "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": "", "nav icons": {},
-            "keeps": {}}
+            "keeps": {}, "stored": {}}
 
 
 def heading_of(words):
@@ -139,8 +139,15 @@ def app_sentence(p, toks):
         return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
     if len(toks) >= 2 and is_word(toks[0], "app") and k[1] == "KEEP":     # the app keeps shards
         from .parser import USER, Tok, split_top
-        kept = []
-        for part in split_top(toks[2:], ("COMMA", "AND")):
+        kept, rest, file = [], toks[2:], None
+        at = next((i for i in range(len(rest) - 1, 0, -1) if is_word(rest[i], "in")), None)
+        if at is not None and is_word(rest[at + 1], "database"):      # the app keeps shards in the database "ops.db"
+            where = rest[at + 2:]
+            if len(where) > 1 or (where and where[0].kind != "STR"):
+                p.err('Write it like: the app keeps shards in the database "ops.db" (or: in a database).')
+            file = where[0].value if where else "app.db"
+            rest = rest[:at]
+        for part in split_top(rest, ("COMMA", "AND")):
             if not part or any(t.kind != "WORD" or t.value.startswith(USER) for t in part):
                 p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and '
                       'alerts.')
@@ -148,6 +155,8 @@ def app_sentence(p, toks):
             if name in app["keeps"]:
                 p.err(f'The app already keeps {said}.')
             app["keeps"][name] = said
+            if file is not None:
+                app["stored"][name] = file
             kept.append(p.define(Tok("WORD", name, said)))
         if not kept:
             p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.')
@@ -844,6 +853,18 @@ def has_heading(stmts):
     return False
 
 
+def stored_kind(p, name, said, node):
+    """The kind of the things in a list kept in a database: shards are shard, boxes box, entries entry."""
+    last = name.split()[-1]
+    for cand in (last[:-1] if last.endswith("s") else None, last[:-2] if last.endswith("es") else None,
+                 last[:-3] + "y" if last.endswith("ies") else None):
+        if cand and cand in p.kinds.by_name:
+            return p.kinds.by_name[cand]
+    one = last[:-1] if last.endswith("s") else last
+    raise EngError(f'The app keeps {said} in a database, a row for each one, so it needs to know what one is: describe '
+                   f'it, like: a {one} has a name and a code.', node.line, node.file)
+
+
 def lower(root, p):
     """Replace screens, taps and the start of the app with the rules of a site."""
     from .parser import USER
@@ -853,16 +874,43 @@ def lower(root, p):
         raise EngError(msg, node.line, node.file)
 
     # the app keeps shards: one list every visitor shares, empty at first
-    kept_root = []
+    kept_root, stored = [], {}
     for s in root:
         if isinstance(s, Eval) and is_app_marker(s.expr, "app_keeps"):
             for v in s.expr.args:
                 a = Assign(v, ListLit([]))
                 a.line, a.file = s.line, s.file
                 kept_root.append(a)
+                if v.name in app["stored"]:
+                    stored[v.name] = (v, app["stored"][v.name], stored_kind(p, v.name, app["keeps"][v.name], s), s)
         else:
             kept_root.append(s)
     root = kept_root
+
+    def keep_stored(out):
+        """The lists kept in a database: read back once the program's own first sentences have run, and written
+        (only the rows that changed) when each rule ends."""
+        if not stored:
+            return out
+        loads, keeps = [], []
+        for name, (v, file, kind, s) in stored.items():
+            where = [Text(file), Text(name.replace(" ", "_"))]
+            p.globals.setdefault("__rows " + name, f"the rows of {v.display}")
+            rows = p.make_var("__rows " + name)
+            keep = lambda: Eval(Builtin("db_keep", where + [Builtin("to_json", [v])]))
+            loads += [Assign(rows, Builtin("db_rows", where)),
+                      If(Cmp("!=", rows, Text("")), [Assign(v, FromJson(rows, ("list", ("kind", kind))))]),
+                      Assign(rows, Text("")), keep()]
+            keeps.append(keep())
+            for st in walk_stmts(loads + keeps):
+                st.line, st.file = s.line, s.file
+        last = max((i for i, st in enumerate(out) if not isinstance(st, Handler)), default=-1)
+        out = out[:last + 1] + loads + out[last + 1:]
+        for st in out:
+            if isinstance(st, Handler):
+                st.body = st.body + keeps
+        return out
+
     for st in walk_stmts(root):
         if isinstance(st, Eval) and is_app_marker(st.expr, "app_keeps"):
             fail('What the app keeps is said once for the whole app, outside screens, taps and commands: '
@@ -883,7 +931,7 @@ def lower(root, p):
         node = (taps + starts)[0] if taps or starts else None
         if node is not None:
             fail('An app needs at least one screen: on the "Home" screen ... that\'s all.', node)
-        return root
+        return keep_stored(root)
     if len(starts) > 1:
         fail('"When someone opens the app" is written twice: keep one.', starts[1])
     paths, names = {}, {}
@@ -1316,4 +1364,4 @@ def lower(root, p):
     start = Text(names[home_name])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
                       [at(Eval(Builtin("redirect", [start])), homes[0])]), homes[0])
-    return rest + made + [home]
+    return keep_stored(rest + made + [home])

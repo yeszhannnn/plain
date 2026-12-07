@@ -1181,6 +1181,8 @@ impl<'a> Gen<'a> {
                 let d = self.desc(ts[1].arg(1));
                 self.call("ptr", "pl_fill", &format!("ptr {}, ptr {}, ptr {}", a, vs[1], d))
             }
+            "db_rows" => self.call("ptr", "pl_db_rows", &format!("ptr {}, ptr {}", vs[0], vs[1])),
+            "db_keep" => self.call("i64", "pl_db_keep", &format!("ptr {}, ptr {}, ptr {}", vs[0], vs[1], vs[2])),
             "db_query" => {
                 let sd = self.string("s");
                 let values = self.call("ptr", "pl_list_of", &format!("ptr {}", sd));
@@ -2110,7 +2112,11 @@ impl<'a> Gen<'a> {
         let persist = self.prog.iter().find(|s| matches!(s.k, St::Persist(_))).cloned();
         if let Some(p) = persist {
             let mut rows = Vec::new();
+            let stored = stored_lists(&self.prog);
             for (name, _, t) in self.globals.clone() {
+                if stored.contains(&name) {
+                    continue;
+                }
                 let s = self.string(&name);
                 let d = self.desc(&t);
                 rows.push(format!("{{ptr, ptr, ptr}} {{ptr {}, ptr {}, ptr @g.{}}}", s, d, san(&name)));
@@ -2453,12 +2459,13 @@ pub fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// What a program can't do on other platforms: (a call that shows it, what it does).
-const PLATFORM_LIMITS: [(&str, &str); 9] = [
+const PLATFORM_LIMITS: [(&str, &str); 10] = [
     ("call ptr @pl_fetch(", "fetch pages from the network"),
     ("call ptr @pl_post(", "send to the network"),
     ("call i32 @pl_web_next(", "serve a site"),
     ("call i32 @pl_bot_next(", "answer messages"),
     ("call ptr @pl_db_query(", "use a database"),
+    ("call ptr @pl_db_rows(", "use a database"),
     ("call i64 @pl_py_call(", "call Python"),
     ("call i64 @pl_run(", "run other programs"),
     ("call ptr @pl_run_output(", "run other programs"),
@@ -2625,7 +2632,7 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
     let net = ir.contains("call ptr @pl_fetch(") || ir.contains("call ptr @pl_post(");
     let web = is_web(prog);
-    let db = ir.contains("call ptr @pl_db_query(");
+    let db = ir.contains("call ptr @pl_db_query(") || ir.contains("call ptr @pl_db_rows(");
     let py = ir.contains("call i64 @pl_py_call(");
     let objs = runtime_objects(&tc, bot && !web, net, web, db, py, lto)?;
     let mut cmd = tc.command();

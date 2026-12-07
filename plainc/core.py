@@ -555,6 +555,14 @@ def walk_stmts(body):
             yield from walk_stmts(s.sig.body)
 
 
+def stored_lists(prog):
+    """The lists kept in a database by themselves (the app keeps shards in the database "ops.db"): remember
+    everything leaves them to the database."""
+    names = {s.expr.args[2].args[0].name for s in walk_stmts(prog)
+             if isinstance(s, Eval) and isinstance(s.expr, Builtin) and s.expr.name == "db_keep"}
+    return names | {"__rows " + n for n in names}
+
+
 # ───────────── back to English, for messages ─────────────
 
 OP_WORDS = {"+": "plus", "-": "minus", "*": "times", "/": "divided by", "%": "mod", "^": "to the power of"}
@@ -572,6 +580,8 @@ BUILTIN_FORMS = {
     "round_down": "{0} rounded down",
     "upper": "{0} in uppercase",
     "path_part": "{0} as a part of an address",
+    "db_rows": "the rows of the table {1} in the database {0}",
+    "db_keep": "{2} kept in the table {1} of the database {0}",
     "thousands": "{0} with thousands separators",
     "chart_value": "{0}",
     "bytes": "{0} as bytes",

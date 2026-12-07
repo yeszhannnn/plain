@@ -495,6 +495,27 @@ pub fn walk_stmts(body: &[S], with_funcs: bool, out: &mut Vec<S>) {
     }
 }
 
+/// The lists kept in a database by themselves (the app keeps shards in the database "ops.db"): remember everything
+/// leaves them to the database.
+pub fn stored_lists(prog: &[S]) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in walk(prog) {
+        if let St::Eval(e) = &s.k {
+            if let Ex::Builtin(n, xs) = &e.k {
+                if n == "db_keep" {
+                    if let Ex::Builtin(_, inner) = &xs[2].k {
+                        if let Ex::Var(v) = &inner[0].k {
+                            out.push(v.name.clone());
+                            out.push(format!("__rows {}", v.name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn walk(body: &[S]) -> Vec<S> {
     let mut out = Vec::new();
     walk_stmts(body, true, &mut out);
@@ -531,13 +552,15 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 116] = [
+const BUILTIN_FORMS: [(&str, &str); 118] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
     ("round_down", "{0} rounded down"),
     ("upper", "{0} in uppercase"),
     ("path_part", "{0} as a part of an address"),
+    ("db_rows", "the rows of the table {1} in the database {0}"),
+    ("db_keep", "{2} kept in the table {1} of the database {0}"),
     ("thousands", "{0} with thousands separators"),
     ("chart_value", "{0}"),
     ("bytes", "{0} as bytes"),

@@ -20,7 +20,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
                    Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
-                   Await)
+                   Await, stored_lists)
 from .errors import EngError
 from .types import prune
 from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
@@ -173,6 +173,8 @@ class Interpreter:
         self.inp = inp
         self.line, self.file = 0, ""
         self.globals = {name: zero(t) for name, _, t in types.variables("global")}
+        self.kept = {}
+        self.stored = stored_lists(prog)
         self.user_types = {name: t for name, _, t in types.variables("user")}
         self.local_types = {}
         for name, func, t in types.variables("local"):
@@ -699,6 +701,10 @@ class Interpreter:
             return fill_template(a, {k: fmt(v, vt) for k, v in args[1].items()})
         if n == "db_query":
             return self.db_query(e, args)
+        if n == "db_rows":
+            return self.db_rows(a, args[1])
+        if n == "db_keep":
+            return self.db_keep(a, args[1], args[2])
         if n == "kind_name":
             return "nothing" if a is None else a.kind
         if n == "now":
@@ -1083,6 +1089,116 @@ class Interpreter:
             self.fail_as("database", f"The database said: {err}.")
         return json.dumps(rows, ensure_ascii=False, separators=(", ", ": "))
 
+    # ── kinds kept in a database by themselves: the same tables and writes as runtime/db.c ──
+
+    def kept_open(self, file):
+        import sqlite3
+        try:
+            return sqlite3.connect(file, isolation_level=None)
+        except sqlite3.Error as err:
+            self.fail_as("database", f"The database said: {err}.")
+
+    def db_rows(self, file, table):
+        """The rows of the table as a JSON list of things in their order; "" when the table is new."""
+        import sqlite3
+        q = '"' + table.replace('"', '""') + '"'
+        rows = []
+        self.kept[(file, table)] = rows
+        con = self.kept_open(file)
+        try:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchall():
+                con.execute(f'CREATE TABLE {q} (_id INTEGER PRIMARY KEY, "_order" REAL NOT NULL)')
+                return ""
+            cur = con.execute(f'SELECT * FROM {q} ORDER BY "_order", _id')
+            cols = [c[0] for c in cur.description]
+            out = []
+            for n, r in enumerate(cur.fetchall(), 1):
+                fields = []
+                for c, x in zip(cols, r):
+                    if c in ("_id", "_order") or x is None:
+                        continue
+                    if isinstance(x, bytes):
+                        val = x.decode("utf-8", "replace")
+                    else:
+                        val = json.dumps(x, ensure_ascii=False)
+                    fields.append(json.dumps(c, ensure_ascii=False) + ": " + val)
+                out.append("{" + ", ".join(fields) + "}")
+                row = dict(zip(cols, r))
+                rows.append([row.get("_id", n), row.get("_order", n), None])
+            return "[" + ", ".join(out) + "]"
+        except sqlite3.Error as err:
+            self.fail_as("database", f"The database said: {err}.")
+        finally:
+            con.close()
+
+    def db_keep(self, file, table, text):
+        """Write what changed in the list since it was read or written last, in one transaction."""
+        import sqlite3
+        q = lambda name: '"' + name.replace('"', '""') + '"'
+        rows = self.kept.setdefault((file, table), [])
+        items = [json.dumps(x, ensure_ascii=False, separators=(", ", ": ")) for x in json.loads(text or "[]")]
+        if rows and rows[0][2] is None and len(rows) == len(items):     # just read back: the same things
+            for r, x in zip(rows, items):
+                r[2] = x
+            return 0
+        n, m = len(rows), len(items)
+        pre = post = 0
+        while pre < n and pre < m and rows[pre][2] == items[pre]:
+            pre += 1
+        while post < n - pre and post < m - pre and rows[n - 1 - post][2] == items[m - 1 - post]:
+            post += 1
+        if pre == n == m:
+            return 0
+        olds, news = n - pre - post, m - pre - post
+        both = min(olds, news)
+
+        def values(x):
+            out = []
+            for k, v in json.loads(x).items():
+                if k in ("_id", "_order"):
+                    continue
+                if isinstance(v, bool) or isinstance(v, (list, dict)):
+                    v = json.dumps(v, ensure_ascii=False, separators=(", ", ": ")).encode()
+                out.append((k, v))
+            return out
+
+        con = self.kept_open(file)
+        try:
+            con.execute("BEGIN IMMEDIATE")
+            have = [c[1] for c in con.execute(f"PRAGMA table_info({q(table)})").fetchall()]
+            for x in items[pre:pre + news]:
+                for k, _ in values(x):
+                    if k not in have:
+                        con.execute(f"ALTER TABLE {q(table)} ADD COLUMN {q(k)}")
+                        have.append(k)
+            out = rows[:pre]
+            for i in range(both):                    # changed in place
+                r = rows[pre + i]
+                vs = values(items[pre + i])
+                if vs:
+                    con.execute(f"UPDATE {q(table)} SET " + ", ".join(f"{q(k)} = ?" for k, _ in vs) + " WHERE _id = ?",
+                                [v for _, v in vs] + [r[0]])
+                out.append([r[0], r[1], items[pre + i]])
+            for i in range(both, olds):              # taken out
+                con.execute(f"DELETE FROM {q(table)} WHERE _id = ?", (rows[pre + i][0],))
+            before = out[-1][1] if out else 0
+            after = rows[n - post][1] if post else None
+            for i in range(both, news):              # added
+                order = (before + after) / 2 if after is not None else before + 1
+                vs = values(items[pre + i])
+                cur = con.execute(f'INSERT INTO {q(table)} ("_order"' + "".join(", " + q(k) for k, _ in vs) +
+                                  ") VALUES (?" + ", ?" * len(vs) + ")", [float(order)] + [v for _, v in vs])
+                out.append([cur.lastrowid, order, items[pre + i]])
+                before = order
+            out += rows[n - post:]
+            con.execute("COMMIT")
+        except sqlite3.Error as err:
+            self.fail_as("database", f"The database said: {err}.")
+        finally:
+            con.close()
+        rows[:] = out
+        return 0
+
     def serve_web(self, handlers):
         """A site: every request runs the first rule that matches it. "their ..." belongs to the visitor.
         Requests are received and answered in their own threads; the rules run one at a time."""
@@ -1205,7 +1321,8 @@ class Interpreter:
 
     def save(self, path):
         enc = to_data
-        data = {"globals": {n: enc(self.globals[n], t) for n, _, t in self.types.variables("global")},
+        data = {"globals": {n: enc(self.globals[n], t) for n, _, t in self.types.variables("global")
+                            if n not in self.stored},
                 "users": {str(chat): {n[len("their."):]: enc(v, self.user_types[n]) for n, v in vals.items()}
                           for chat, vals in self.users.items()}}
         tmp = path + ".tmp"
@@ -1222,7 +1339,7 @@ class Interpreter:
 
         dec = from_data
         for n, _, t in self.types.variables("global"):
-            if n in data.get("globals", {}):
+            if n in data.get("globals", {}) and n not in self.stored:
                 self.globals[n] = dec(data["globals"][n], t)
         for chat, vals in data.get("users", {}).items():
             try:

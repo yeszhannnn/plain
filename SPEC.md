@@ -920,6 +920,17 @@ Screens and taps:
   `remember everything in "app.json".` keeps it between runs too. Rules run one at a time, so two visitors' taps never
   change it at once. `their shards` in an app that keeps shards is an error: a name is either each visitor's or the
   app's.
+- `the app keeps shards in the database "ops.db".` (or `in a database`, which is `"app.db"`) keeps them in SQLite by
+  themselves, with no SQL to write: a table `shards` with a row for each shard and a column for each field of the kind
+  `shard` (the list's name without its `s`: `boxes` are `box`, `entries` `entry`; the kind must be described). When the
+  app starts, the sentences outside screens and taps run first; then, if the table has rows, they become the shards
+  (the first shards the program made are written only into a new table). When a screen or a tap ends, only what
+  changed is written, in one transaction: a shard added gets a new row, one taken out loses its row, a changed one is
+  updated in its own row (its `_id` stays). Migrations come by themselves: a field the kind gains becomes a new column
+  (the old rows read it as empty: `""`, `0`, nothing); a field the kind loses keeps its column and values. Texts and
+  numbers are kept as SQLite values; yes/no, lists and things inside things as JSON. Two columns are the table's own:
+  `_id` and `_order` (the shard's place in the list). Other programs can read the table with SQL; `remember everything`
+  leaves these lists to the database.
 - Screens change without loading: a link to another screen or a tap asks the program for the next screen in the background, and only the screen changes, with a short fade (none when the visitor's system asks for less motion). A thin bar at the top shows while it takes longer than a moment, and the button can't be pressed twice. The address, Back and Forward work as with pages; on a new screen the focus goes to its heading (screen readers say it), after a tap to the same screen it stays where it was, and a box the program found wrong gets it. A file, an error or a lost connection is loaded the ordinary way, and without JavaScript every screen is an ordinary page.
 
 Parts of a screen (`show a …`); each text may be joined with `and then` from any values:
