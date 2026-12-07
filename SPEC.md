@@ -985,6 +985,8 @@ fail with "Age must be positive".
 | Situation | Example message |
 |---|---|
 | an unknown word | `I don't know the word "prnit". Did you mean "print"?` |
+| a kind or field almost like one | `A shard has no "zon". Did you mean "zone"?` |
+| a color, screen or button almost like one | `There is no "Stat" screen. Did you mean "Stats"?` |
 | two readings | `This sentence can mean 2 different things: …` |
 | a type conflict | `"age" holds a whole number, so it can't become text.` |
 | outside a list | `There is no item 5: the list has 3 items.` |

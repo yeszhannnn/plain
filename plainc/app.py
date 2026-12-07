@@ -16,6 +16,7 @@ sent to its own address. So an app runs the same way in the interpreter and in n
 thing at run time is how the parts are drawn (values.app_piece, runtime/web.c: pl_app_piece).
 The app section of compiler-rs/src/parser.rs does exactly the same."""
 
+import difflib
 import re
 
 from .core import (Assign, Builtin, Cmp, Concat, Dec, Eval, ForEach, ForRange, FuncDef, Handler, If, ListLit, Num, Print, Repeat,
@@ -28,6 +29,32 @@ ACCENTS = {"neon green": ("#39ff14", "#000000"), "green": ("#22c55e", "#000000")
            "indigo": ("#6366f1", "#ffffff"), "purple": ("#a855f7", "#ffffff"), "pink": ("#ec4899", "#ffffff"),
            "red": ("#ef4444", "#ffffff"), "orange": ("#f97316", "#000000"), "yellow": ("#eab308", "#000000"),
            "gray": ("#6b7280", "#ffffff"), "black": ("#111111", "#ffffff"), "white": ("#ffffff", "#000000")}
+
+# Words people use for a color, and the accent color nearest to each.
+COLOR_WORDS = {"amber": "orange", "azure": "blue", "charcoal": "black", "cobalt": "blue", "crimson": "red",
+               "emerald": "green", "gold": "yellow", "golden": "yellow", "grey": "gray", "jade": "green",
+               "lavender": "purple", "magenta": "pink", "mint": "teal", "navy": "indigo", "olive": "lime",
+               "rose": "pink", "ruby": "red", "sapphire": "blue", "scarlet": "red", "silver": "gray", "sky": "cyan",
+               "slate": "gray", "turquoise": "teal", "violet": "purple"}
+
+
+def close(word, pool):
+    """The name in pool written almost like word, if there is one."""
+    got = difflib.get_close_matches(word, sorted(pool), n=1, cutoff=0.7)
+    return got[0] if got else None
+
+
+def did_you_mean(word, pool):
+    c = close(word, pool)
+    return f' Did you mean "{c}"?' if c else ""
+
+
+def nearest_color(words):
+    for w in reversed(words):
+        if w in COLOR_WORDS:
+            return COLOR_WORDS[w]
+    return close(" ".join(words), ACCENTS)
+
 
 # The parts a screen can show: "show a ..." followed by one of these words.
 PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup")
@@ -98,7 +125,9 @@ def app_sentence(p, toks):
                 if len(words.split()) == len(color) and words in ACCENTS:
                     app["accent"], app["ink"] = ACCENTS[words]
                     return "done"
-                p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}". The colors are: '
+                near = nearest_color([t.value for t in color if t.kind == "WORD"])
+                near = f' Did you mean "{near}"?' if near else ""
+                p.err(f'I don\'t know the color "{" ".join(t.text for t in color)}".{near} The colors are: '
                       f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
         p.err('Write it like: the app uses a dark theme with the accent color blue, or: the app uses the style '
               '"style.css".')
@@ -265,7 +294,7 @@ def lower(root, p):
     for item in app["nav"]:
         if item not in names:
             p.line = app["line"]
-            p.err(f'The navigation bar has "{item}", but there is no "{item}" screen.')
+            p.err(f'The navigation bar has "{item}", but there is no "{item}" screen.{did_you_mean(item, names)}')
 
     def var(name, display):
         p.user_vars.setdefault(USER + name, display)
@@ -313,7 +342,7 @@ def lower(root, p):
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_goto"):
                 name = s.expr.args[0].value
                 if name not in names:
-                    fail(f'There is no "{name}" screen. The screens are: {", ".join(names)}.', s)
+                    fail(f'There is no "{name}" screen.{did_you_mean(name, names)} The screens are: {", ".join(names)}.', s)
                 if where == "top":
                     fail(f'Going to a screen works after a tap: put go to the "{name}" screen in when someone taps "...".', s)
                 out.append(at(Eval(Builtin("redirect", [Text(names[name])])), s))
@@ -351,6 +380,9 @@ def lower(root, p):
     for s in taps:
         label = s.cond.args[0].value
         if label not in buttons:
+            near = close(label, buttons)
+            if near:
+                fail(f'There is no button "{label}" on any screen. Did you mean "{near}"?', s)
             fail(f'There is no button "{label}" on any screen. Show one with: show a button "{label}".', s)
     tapped = {s.cond.args[0].value for s in taps}
     for label, where in buttons.items():

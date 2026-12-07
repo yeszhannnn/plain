@@ -21,7 +21,7 @@ sentence. So a program that compiles means exactly one thing, and you can check 
    With several problems, `"errors"` lists every sentence that could not be read (types are checked
    once all sentences read, and the first type problem is given).
 3. Fix the problems and check again. Messages say what is wrong in plain words and often how to
-   write it instead.
+   write it instead (a name written almost like one the program has gets "Did you mean …?").
 4. When it compiles, look at how each sentence was read: `plain explain program.eng`. Brackets show
    what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` If a reading
    is not what you meant, change the sentence.

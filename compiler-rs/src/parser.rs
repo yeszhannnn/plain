@@ -305,6 +305,16 @@ impl Kinds {
         }
     }
 
+    /// A field's name as the program writes it.
+    pub fn display_of(&self, key: &str) -> String {
+        for kind in self.by_name.values() {
+            if let Some(d) = kind.field_display.get(key) {
+                return d.clone();
+            }
+        }
+        key.to_string()
+    }
+
     pub fn depth(&self, kind: &KindInfo) -> usize {
         let mut n = 0;
         let mut k = kind.parent.clone();
@@ -2195,6 +2205,10 @@ impl<'a> Parser<'a> {
         if !joined.is_empty() {
             return joined;
         }
+        let typo = self.misspelled(toks);
+        if !typo.is_empty() {
+            return typo;
+        }
         for i in 0..toks.len().saturating_sub(2) {
             let t = &toks[i];
             let how = match t.value.as_str() {
@@ -2210,6 +2224,59 @@ impl<'a> Parser<'a> {
                 && self.scope_of(&t.value).is_none()
             {
                 return format!(" {}", how.replace("{0}", &toks[i + 2].text));
+            }
+        }
+        String::new()
+    }
+
+    /// A kind or a field written almost like one the program has: "a new shrd", "with zon", "the zon of".
+    fn misspelled(&self, toks: &[Tok]) -> String {
+        let close = |word: &str, pool: Vec<String>| {
+            let mut pool = pool;
+            pool.sort();
+            close_match(word, &pool, 0.7)
+        };
+        let one_word = || self.kinds.fields.keys().filter(|f| !f.contains('_')).cloned().collect::<Vec<_>>();
+        for i in 0..toks.len().saturating_sub(1) {
+            let (t, nxt) = (&toks[i], &toks[i + 1]);
+            if is_word(Some(t), &["new"]) && nxt.kind == "WORD" && !self.kinds.by_name.contains_key(&nxt.value) {
+                if let Some(c) = close(&nxt.value, self.kinds.by_name.keys().cloned().collect()) {
+                    return format!(" There is no kind \"{}\". Did you mean \"{}\"?", nxt.text, c);
+                }
+            }
+            if is_word(Some(t), &["new"]) && nxt.kind == "WORD" && is_word(toks.get(i + 2), &["with"]) {
+                if let Some(kind) = self.kinds.by_name.get(&nxt.value) {
+                    let mut start = i + 3;
+                    let mut ends: Vec<usize> =
+                        top_positions(toks, &["COMMA", "AND", "TO"]).into_iter().filter(|&p| p >= start).collect();
+                    ends.push(toks.len());
+                    for k in ends {
+                        if start < toks.len() && toks[start].kind == "WORD" && self.kinds.match_field(toks, start).is_empty() {
+                            let pool = kind.fields.iter().filter(|f| !f.contains('_')).cloned().collect();
+                            if let Some(c) = close(&toks[start].value, pool) {
+                                let shown = kind.field_display.get(&c).cloned().unwrap_or(c);
+                                return format!(
+                                    " A {} has no \"{}\". Did you mean \"{}\"?",
+                                    kind.display, toks[start].text, shown
+                                );
+                            }
+                        }
+                        if k == toks.len() || toks[k].kind == "TO" {
+                            break;
+                        }
+                        start = k + 1;
+                    }
+                }
+            }
+            if t.kind == "WORD"
+                && is_word(Some(nxt), &["of"])
+                && self.kinds.fields_first.get(&t.value).is_none_or(|v| v.is_empty())
+                && !self.tables.contains(&t.value)
+                && self.scope_of(&t.value).is_none()
+            {
+                if let Some(c) = close(&t.value, one_word()) {
+                    return format!(" There is no field \"{}\". Did you mean \"{}\"?", t.text, self.kinds.display_of(&c));
+                }
             }
         }
         String::new()
@@ -3241,9 +3308,9 @@ impl<'a> Parser<'a> {
             }
         }
         if cands.is_empty() {
-            let joined = self.joined_in_fields(toks);
-            if !joined.is_empty() {
-                return self.err(joined.trim());
+            let hint = self.hint(toks);
+            if !hint.is_empty() {
+                return self.err(hint.trim());
             }
             return self.err("Write it like: add 5 to the score, or: add \"Eve\" to the guests.");
         }
@@ -3908,6 +3975,36 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
 // ───────────── apps: the description of a product is its code (plainc/app.py does exactly the same) ─────────────
 
 /// The accent colors an app can name, and the color of text on them.
+/// Words people use for a color, and the accent color nearest to each.
+const COLOR_WORDS: [(&str, &str); 24] = [
+    ("amber", "orange"), ("azure", "blue"), ("charcoal", "black"), ("cobalt", "blue"), ("crimson", "red"),
+    ("emerald", "green"), ("gold", "yellow"), ("golden", "yellow"), ("grey", "gray"), ("jade", "green"),
+    ("lavender", "purple"), ("magenta", "pink"), ("mint", "teal"), ("navy", "indigo"), ("olive", "lime"),
+    ("rose", "pink"), ("ruby", "red"), ("sapphire", "blue"), ("scarlet", "red"), ("silver", "gray"), ("sky", "cyan"),
+    ("slate", "gray"), ("turquoise", "teal"), ("violet", "purple"),
+];
+
+/// The name in pool written almost like word, if there is one.
+fn close_to<'a>(word: &str, pool: impl Iterator<Item = &'a String>) -> Option<String> {
+    let mut pool: Vec<String> = pool.cloned().collect();
+    pool.sort();
+    close_match(word, &pool, 0.7)
+}
+
+fn did_you_mean<'a>(word: &str, pool: impl Iterator<Item = &'a String>) -> String {
+    close_to(word, pool).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default()
+}
+
+fn nearest_color(words: &[String]) -> Option<String> {
+    for w in words.iter().rev() {
+        if let Some(c) = COLOR_WORDS.iter().find(|c| c.0 == w) {
+            return Some(c.1.to_string());
+        }
+    }
+    let names: Vec<String> = ACCENTS.iter().map(|a| a.0.to_string()).collect();
+    close_to(&words.join(" "), names.iter())
+}
+
 const ACCENTS: [(&str, &str, &str); 15] = [
     ("neon green", "#39ff14", "#000000"),
     ("green", "#22c55e", "#000000"),
@@ -4188,9 +4285,11 @@ impl<'a> Parser<'a> {
                         }
                     }
                     let written: Vec<String> = color.iter().map(|t| t.text.clone()).collect();
+                    let near = nearest_color(&words).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default();
                     return self.err(format!(
-                        "I don't know the color \"{}\". The colors are: {}, or one written like \"#22c55e\".",
+                        "I don't know the color \"{}\".{} The colors are: {}, or one written like \"#22c55e\".",
                         written.join(" "),
+                        near,
                         names.join(", ")
                     ));
                 }
@@ -4429,7 +4528,12 @@ impl<'a> Parser<'a> {
         for item in &nav {
             if !names.contains_key(item) {
                 self.line = nav_line;
-                return self.err(format!("The navigation bar has \"{}\", but there is no \"{}\" screen.", item, item));
+                return self.err(format!(
+                    "The navigation bar has \"{}\", but there is no \"{}\" screen.{}",
+                    item,
+                    item,
+                    did_you_mean(item, names.keys())
+                ));
             }
         }
         let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
@@ -4507,7 +4611,8 @@ impl<'a> Parser<'a> {
                         };
                         let Some(path) = ctx.names.get(&name) else {
                             let all: Vec<String> = ctx.names.keys().cloned().collect();
-                            return Err(fail(format!("There is no \"{}\" screen. The screens are: {}.", name, all.join(", ")), &s));
+                            let near = did_you_mean(&name, all.iter());
+                            return Err(fail(format!("There is no \"{}\" screen.{} The screens are: {}.", name, near, all.join(", ")), &s));
                         };
                         if place == "top" {
                             return Err(fail(format!("Going to a screen works after a tap: put go to the \"{}\" screen in when someone taps \"...\".", name), &s));
@@ -4614,6 +4719,9 @@ impl<'a> Parser<'a> {
         for s in &taps {
             let label = cond_of(s);
             if !buttons.contains_key(&label) {
+                if let Some(near) = close_to(&label, buttons.keys()) {
+                    return Err(fail(format!("There is no button \"{}\" on any screen. Did you mean \"{}\"?", label, near), s));
+                }
                 return Err(fail(format!("There is no button \"{}\" on any screen. Show one with: show a button \"{}\".", label, label), s));
             }
         }

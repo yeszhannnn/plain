@@ -233,6 +233,13 @@ class Kinds:
                 out.append((key, i + n))
         return sorted(out, key=lambda c: -c[1])
 
+    def display_of(self, key):
+        """A field's name as the program writes it."""
+        for kind in self.by_name.values():
+            if key in kind.field_display:
+                return kind.field_display[key]
+        return key
+
     def depth(self, kind):
         n = 0
         while kind.parent:
@@ -1344,11 +1351,45 @@ class Parser:
         joined = self.joined_in_fields(toks)
         if joined:
             return joined
+        typo = self.misspelled(toks)
+        if typo:
+            return typo
         for i, t in enumerate(toks[:-2]):
             if t.kind == "WORD" and t.value in self.COUNT_HINTS and is_word(toks[i + 1], "of") and \
                     toks[i + 2].kind == "WORD" and t.value not in self.tables and t.value not in self.lx.protected \
                     and self.scope_of(t.value) is None:
                 return " " + self.COUNT_HINTS[t.value].format(toks[i + 2].text)
+        return ""
+
+    def misspelled(self, toks):
+        """A kind or a field written almost like one the program has: "a new shrd", "with zon", "the zon of"."""
+        def close(word, pool):
+            got = difflib.get_close_matches(word, sorted(pool), n=1, cutoff=0.7)
+            return got[0] if got else None
+        for i, t in enumerate(toks[:-1]):
+            nxt = toks[i + 1]
+            if is_word(t, "new") and nxt.kind == "WORD" and nxt.value not in self.kinds.by_name:
+                c = close(nxt.value, self.kinds.by_name)
+                if c:
+                    return f' There is no kind "{nxt.text}". Did you mean "{c}"?'
+            if is_word(t, "new") and nxt.kind == "WORD" and nxt.value in self.kinds.by_name and \
+                    is_word(toks[i + 2] if i + 2 < len(toks) else None, "with"):
+                kind = self.kinds.by_name[nxt.value]
+                start = i + 3
+                for k in [p for p in top_positions(toks, ("COMMA", "AND", "TO")) if p >= start] + [len(toks)]:
+                    if start < len(toks) and toks[start].kind == "WORD" and not self.kinds.match_field(toks, start):
+                        c = close(toks[start].value, [f for f in kind.fields if "_" not in f])
+                        if c:
+                            return (f' A {kind.display} has no "{toks[start].text}". '
+                                    f'Did you mean "{kind.field_display.get(c, c)}"?')
+                    if k == len(toks) or toks[k].kind == "TO":
+                        break
+                    start = k + 1
+            if t.kind == "WORD" and is_word(nxt, "of") and not self.kinds.fields_first.get(t.value) and \
+                    t.value not in self.tables and self.scope_of(t.value) is None:
+                c = close(t.value, [f for f in self.kinds.fields if "_" not in f])
+                if c:
+                    return f' There is no field "{t.text}". Did you mean "{self.kinds.display_of(c)}"?'
         return ""
 
     def joined_in_fields(self, toks):
@@ -1938,7 +1979,7 @@ class Parser:
             for target in self.targets(rest):
                 cands += [("add", target, v) for v in values]
         if not cands:
-            self.err(self.joined_in_fields(toks).strip() or 'Write it like: add 5 to the score, or: add "Eve" to the guests.')
+            self.err(self.hint(toks).strip() or 'Write it like: add 5 to the score, or: add "Eve" to the guests.')
         kind, a, v = self.choose(cands, "what to add to what", toks,
                                  key=lambda c: f"{c[0]}|{describe(c[1]) if c[0] == 'add' else c[1]}|{c[2]}",
                                  render=lambda c: f"add {english(c[2])} to "

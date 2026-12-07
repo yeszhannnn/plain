@@ -409,7 +409,16 @@ class NaturalWording(unittest.TestCase):
                            ("set xs to 1 and 2.\nif the count of xs is 2, say 1.\n", "the number of items in xs."),
                            ("set xs to 1 and 2.\nset n to the total of xs.\n", "write: the sum of xs."),
                            ('an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n', 'put brackets around it: traceId ("ZK-" and then ...).'),
-                           ('a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n', 'put brackets around it: merkleRoot ("0x" and then ...).')):
+                           ('a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n', 'put brackets around it: merkleRoot ("0x" and then ...).'),
+                           ('a shard has a zone and an iops (number).\nset s to a new shard with zone "EU" and iops 3.\nsay the zon of s.\n', 'There is no field "zon". Did you mean "zone"?'),
+                           ('a shard has a zone.\nset s to a new shrd with zone "EU".\n', 'There is no kind "shrd". Did you mean "shard"?'),
+                           ('a shard has a zone and a merkleRoot.\nset s to a new shard with zone "EU" and merkleRot "x".\n', 'A shard has no "merkleRot". Did you mean "merkleRoot"?'),
+                           ('a shard has a zone and an iops (number).\nset xs to an empty list.\nadd a new shard with zone "EU" and iopz 3 to xs.\n', 'A shard has no "iopz". Did you mean "iops"?'),
+                           ('the app uses a dark theme with the accent color sapphire.\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n', '"sapphire". Did you mean "blue"?'),
+                           ('the app uses a dark theme with the accent color bleu.\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n', '"bleu". Did you mean "blue"?'),
+                           ('the navigation bar has "Todya" and "Stats".\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n', 'no "Todya" screen. Did you mean "Today"?'),
+                           ('on the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save"\n  go to the "Stat" screen.\nthat\'s all.\n', 'There is no "Stat" screen. Did you mean "Stats"?'),
+                           ('on the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Sav", say "hi".\nwhen someone taps "Save", say "hi".\n', 'There is no button "Sav" on any screen. Did you mean "Save"?')):
             with self.subTest(text=text):
                 with self.assertRaises(EngError) as e:
                     engc.compile_source(text)
@@ -1825,6 +1834,15 @@ BAD_PROGRAMS = [
     'set xs to 1 and 2.\nsay the count of xs.\n',
     'set xs to 1 and 2.\nif the count of xs is 2, say 1.\n',
     'set xs to 1 and 2.\nset n to the total of xs.\n',
+    'a shard has a zone and an iops (number).\nset s to a new shard with zone "EU" and iops 3.\nsay the zon of s.\n',
+    'a shard has a zone.\nset s to a new shrd with zone "EU".\n',
+    'a shard has a zone and a merkleRoot.\nset s to a new shard with zone "EU" and merkleRot "x".\n',
+    'a shard has a zone and an iops (number).\nset xs to an empty list.\nadd a new shard with zone "EU" and iopz 3 to xs.\n',
+    'the app uses a dark theme with the accent color sapphire.\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n',
+    'the app uses a dark theme with the accent color bleu.\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n',
+    'the navigation bar has "Todya" and "Stats".\non the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save", say "hi".\n',
+    'on the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Save"\n  go to the "Stat" screen.\nthat\'s all.\n',
+    'on the "Today" screen\n  show a button "Save".\nthat\'s all.\non the "Stats" screen\n  say "x".\nthat\'s all.\nwhen someone taps "Sav", say "hi".\nwhen someone taps "Save", say "hi".\n',
     'say "hi".\nprnit 5.\nif x is more than, say 1.\nwhile 1 is 1\n  pritn 3.\nthat\'s all.\nsay 1 plus 2 times 3.\n'
     'that\'s all.\nfor every n from 1 to 3\n  sya n.\nthat\'s all.\n',
     'a person has an age (number or nothing).\nset ana to a new person.\nsay (the age of ana) plus 1.\n',
