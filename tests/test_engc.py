@@ -455,12 +455,13 @@ class NaturalWording(unittest.TestCase):
 
 def browse(command, steps, cwd, raw=False):
     """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers
-    (the bodies as bytes when raw)."""
+    (the bodies as bytes when raw). A step ("NEW", "", {}) makes the next steps another visitor's (its answer is None)."""
     import http.cookiejar
     import urllib.error
     import urllib.parse
     import urllib.request
-    env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER=str(len(steps)), NO_PROXY="127.0.0.1,localhost",
+    env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER=str(sum(m != "NEW" for m, _, _ in steps)),
+               NO_PROXY="127.0.0.1,localhost",
                no_proxy="127.0.0.1,localhost")
     p = subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     line = p.stderr.readline()
@@ -474,6 +475,10 @@ def browse(command, steps, cwd, raw=False):
                                          urllib.request.ProxyHandler({}))
     out = []
     for method, path, form in steps:
+        if method == "NEW":
+            jar.clear()
+            out.append(None)
+            continue
         data = urllib.parse.urlencode(form).encode() if method == "POST" else None
         try:
             r = opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=10)
@@ -1001,6 +1006,40 @@ class Apps(unittest.TestCase):
         if os.path.exists(PLAIN_RS):
             subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
             self.assertEqual(browse([exe + "-rs"], steps, BUILD), got)
+
+    def test_data_the_app_keeps(self):
+        """the app keeps notes: one list every visitor sees and changes (their note stays each visitor's own); with
+        remember everything it is there again after a restart; the same pages from every compiler."""
+        folder = tempfile.mkdtemp(dir=BUILD)
+        program = os.path.join(folder, "board.eng")
+        with open(program, "w") as f:
+            f.write('the app is called "Board".\nthe app keeps notes.\nremember everything in "board.json".\n'
+                    'on the "Notes" screen\n  show a heading "Notes".\n  for every note in the notes, say note.\n'
+                    '  when the notes are empty, say "No notes yet".\n'
+                    '  show a text box "Note" as their note, required.\n  show a button "Add".\nthat\'s all.\n'
+                    'when someone taps "Add", add their note to the notes.\n')
+        steps = [("GET", "/notes", {}), ("POST", "/tap/add", {"_back": "/notes", "f-note": "from Ana"}),
+                 ("NEW", "", {}), ("POST", "/tap/add", {"_back": "/notes", "f-note": "from Bob"}),
+                 ("GET", "/notes", {})]
+        again = [("GET", "/notes", {})]
+
+        def run(command):
+            if os.path.exists(os.path.join(folder, "board.json")):
+                os.remove(os.path.join(folder, "board.json"))
+            return browse(command, steps, folder), browse(command, again, folder)
+        got, later = run([sys.executable, os.path.join(ROOT, "engc.py"), "run", program])
+        self.assertIn("No notes yet", got[0][2])
+        self.assertIn("<p>from Ana</p>\n<p>from Bob</p>", got[4][2])       # Bob sees Ana's note
+        self.assertIn('name="f-note" required data-required="Note is needed." aria-describedby="m-f-note" '
+                      'value="from Bob">', got[4][2])                         # his own box is his
+        self.assertIn("<p>from Ana</p>\n<p>from Bob</p>", later[0][2])     # kept between runs
+        self.assertIn('value="">', later[0][2])                               # a new visitor's box is empty
+        exe = os.path.join(BUILD, "board")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(run([exe]), (got, later))
+        if os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(run([exe + "-rs"]), (got, later))
 
     def test_accessible_by_default(self):
         """Text in the accent and on buttons is readable (4.5 : 1), badges too; a screen without a heading gets one
@@ -2380,6 +2419,13 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
 RECORD = ('a shard has a code and a name.\non the "Shards" screen\n  show a heading "Shards".\nthat\'s all.\n'
           'on the "Shard" screen for a shard in their shards by its code\n  show a heading the name of the shard.\n')
 APP_ERRORS = [
+    ('the app keeps notes.\non the "A" screen\n  for every n in their notes, say n.\nthat\'s all.\n',
+     'The app keeps notes for every visitor, so they are no one\'s own: write the notes, not their notes.'),
+    ('the app keeps notes and notes.\non the "A" screen\n  say "a".\nthat\'s all.\n', 'The app already keeps notes.'),
+    ('the app keeps their notes.\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'Write it like: the app keeps shards (a list every visitor shares)'),
+    ('the app keeps notes.\non the "A" screen\n  say "a".\nthat\'s all.\nto tidy up\n  the app keeps more.\nthat\'s all.\n',
+     'What the app keeps is said once for the whole app'),
     ('a shard has a code.\non the "Shard" screen for a shard in their shards\n  show a heading "x".\nthat\'s all.\n',
      'A screen for one shard needs an address: on the "Shard" screen for a shard in their shards by its code'),
     ('a shard has a code.\non the "Shard" screen for a shard in their shards by its colour\nthat\'s all.\n',

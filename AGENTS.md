@@ -444,6 +444,8 @@ that's all.
   where it goes (not "here"). A screen without a heading gets one for screen readers.
 - Screens change without loading the page again (a short fade, a loading bar, Back works); nothing to write for it.
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
+- `the app keeps shards.` is one list every visitor shares (`the shards`), empty at first; sentences outside screens
+  and taps run once at the start and can fill it. `their shards` then is an error.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.

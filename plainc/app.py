@@ -104,7 +104,8 @@ def ink_for(hex6):
 
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
-            "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": "", "nav icons": {}}
+            "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": "", "nav icons": {},
+            "keeps": {}}
 
 
 def heading_of(words):
@@ -136,6 +137,21 @@ def app_sentence(p, toks):
             p.err('Write it like: the app is called "Fit".')
         app["name"] = toks[3].value
         return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
+    if len(toks) >= 2 and is_word(toks[0], "app") and k[1] == "KEEP":     # the app keeps shards
+        from .parser import USER, Tok, split_top
+        kept = []
+        for part in split_top(toks[2:], ("COMMA", "AND")):
+            if not part or any(t.kind != "WORD" or t.value.startswith(USER) for t in part):
+                p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and '
+                      'alerts.')
+            name, said = " ".join(t.value for t in part), " ".join(t.text for t in part)
+            if name in app["keeps"]:
+                p.err(f'The app already keeps {said}.')
+            app["keeps"][name] = said
+            kept.append(p.define(Tok("WORD", name, said)))
+        if not kept:
+            p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.')
+        return p.at(Eval(Builtin("app_keeps", kept)))
     if len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "uses"):
         rest = toks[2:]
         if len(rest) == 2 and is_word(rest[0], "full") and is_word(rest[1], "width"):   # on a computer
@@ -832,14 +848,36 @@ def lower(root, p):
     """Replace screens, taps and the start of the app with the rules of a site."""
     from .parser import USER
     app = p.app
+
+    def fail(msg, node):
+        raise EngError(msg, node.line, node.file)
+
+    # the app keeps shards: one list every visitor shares, empty at first
+    kept_root = []
+    for s in root:
+        if isinstance(s, Eval) and is_app_marker(s.expr, "app_keeps"):
+            for v in s.expr.args:
+                a = Assign(v, ListLit([]))
+                a.line, a.file = s.line, s.file
+                kept_root.append(a)
+        else:
+            kept_root.append(s)
+    root = kept_root
+    for st in walk_stmts(root):
+        if isinstance(st, Eval) and is_app_marker(st.expr, "app_keeps"):
+            fail('What the app keeps is said once for the whole app, outside screens, taps and commands: '
+                 'the app keeps shards.', st)
+        for e in stmt_exprs(st):
+            for x in walk_expr(e):
+                if isinstance(x, Var) and x.name.startswith(USER) and x.name[len(USER):] in app["keeps"]:
+                    said = app["keeps"][x.name[len(USER):]]
+                    fail(f'The app keeps {said} for every visitor, so they are no one\'s own: write the {said}, not their '
+                         f'{said}.', st)
     screens = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_screen")]
     taps = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_tap")]
     starts = [s for s in root if isinstance(s, Handler) and is_app_marker(s.cond, "app_start")]
     rest = [s for s in root if not (isinstance(s, Handler) and isinstance(s.cond, Builtin) and
                                     s.cond.name in ("app_screen", "app_tap", "app_start"))]
-
-    def fail(msg, node):
-        raise EngError(msg, node.line, node.file)
 
     if not screens:
         node = (taps + starts)[0] if taps or starts else None

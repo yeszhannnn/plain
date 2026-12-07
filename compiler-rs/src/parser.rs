@@ -4176,6 +4176,7 @@ pub struct AppInfo {
     corners: String,
     font: String,
     nav_icons: HashMap<String, String>,
+    keeps: IndexMap<String, String>, // the app keeps shards: the name, and as it is written
 }
 
 fn new_app() -> AppInfo {
@@ -4195,6 +4196,7 @@ fn new_app() -> AppInfo {
         corners: String::new(),
         font: String::new(),
         nav_icons: HashMap::new(),
+        keeps: IndexMap::new(),
     }
 }
 
@@ -4634,6 +4636,27 @@ impl<'a> Parser<'a> {
             self.app.as_mut().unwrap().name = toks[3].value.clone();
             // the name on the home screen
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_name", vec![text(&toks[3].value)]))))));
+        }
+        if n >= 2 && w(0, &["app"]) && k[1] == "KEEP" {
+            // the app keeps shards
+            let bad = "Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.";
+            let mut kept = Vec::new();
+            for part in split_top(&toks[2..], &["COMMA", "AND"]) {
+                if part.is_empty() || part.iter().any(|t| t.kind != "WORD" || t.value.starts_with(USER)) {
+                    return self.err(bad);
+                }
+                let name = part.iter().map(|t| t.value.clone()).collect::<Vec<_>>().join(" ");
+                let said = part.iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+                if self.app.as_ref().unwrap().keeps.contains_key(&name) {
+                    return self.err(format!("The app already keeps {}.", said));
+                }
+                self.app.as_mut().unwrap().keeps.insert(name.clone(), said.clone());
+                kept.push(self.define(&Tok::word(&name, &said)));
+            }
+            if kept.is_empty() {
+                return self.err(bad);
+            }
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_keeps", kept))))));
         }
         if n >= 3 && w(0, &["app"]) && w(1, &["uses"]) {
             let rest = &toks[2..];
@@ -5440,11 +5463,44 @@ impl<'a> Parser<'a> {
 
     /// Replace screens, taps and the start of the app with the rules of a site.
     fn lower_app(&mut self, root: Vec<S>) -> Res<Vec<S>> {
+        let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
+        // the app keeps shards: one list every visitor shares, empty at first
+        let mut kept_root: Vec<S> = Vec::new();
+        for s in root {
+            if let St::Eval(e) = &s.k {
+                if let Some(args) = app_marker(e, "app_keeps") {
+                    for v in args {
+                        kept_root.push(Rc::new(Stmt { line: s.line, file: s.file.clone(), k: St::Assign { target: v.clone(), expr: ex(Ex::ListLit(vec![])) } }));
+                    }
+                    continue;
+                }
+            }
+            kept_root.push(s);
+        }
+        let root = kept_root;
+        let keeps = self.app.as_ref().unwrap().keeps.clone();
+        for st in walk(&root) {
+            if let St::Eval(e) = &st.k {
+                if app_marker(e, "app_keeps").is_some() {
+                    return Err(fail("What the app keeps is said once for the whole app, outside screens, taps and commands: the app keeps shards.".into(), &st));
+                }
+            }
+            for e in stmt_exprs(&st) {
+                let mut all = Vec::new();
+                walk_expr(&e, &mut all);
+                for x in all {
+                    if let Ex::Var(r) = &x.k {
+                        if let Some(said) = r.name.strip_prefix(USER).and_then(|n| keeps.get(n)) {
+                            return Err(fail(format!("The app keeps {} for every visitor, so they are no one's own: write the {}, not their {}.", said, said, said), &st));
+                        }
+                    }
+                }
+            }
+        }
         let screens: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_screen")).cloned().collect();
         let taps: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_tap")).cloned().collect();
         let starts: Vec<S> = root.iter().filter(|s| is_app_handler(s) == Some("app_start")).cloned().collect();
         let rest: Vec<S> = root.iter().filter(|s| is_app_handler(s).is_none()).cloned().collect();
-        let fail = |msg: String, node: &S| -> EngError { EngError::new(msg, node.line, &node.file) };
         if screens.is_empty() {
             if let Some(node) = taps.iter().chain(starts.iter()).next() {
                 return Err(fail("An app needs at least one screen: on the \"Home\" screen ... that's all.".into(), node));
