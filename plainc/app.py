@@ -79,6 +79,7 @@ def nearest_color(words):
 # The parts a screen can show: "show a ..." followed by one of these words.
 PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup",
           "table")
+ICON_PIECES = ("heading", "title", "card", "stat", "link", "button")     # the parts that can have an icon
 PIECE_LIST = ("heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, "
               "decimal box, choice and popup; any other text is shown with show or say")
 
@@ -102,7 +103,7 @@ def ink_for(hex6):
 
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
-            "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": ""}
+            "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": "", "nav icons": {}}
 
 
 def heading_of(words):
@@ -160,15 +161,18 @@ def app_sentence(p, toks):
             app["badges"][part[0].value] = color_of(p, part[2:])[0]
         return "done"
     if len(toks) >= 3 and is_word(toks[0], "navigation") and is_word(toks[1], "bar") and is_word(toks[2], "has"):
-        names, j = [], 3
+        names, icons, j = [], {}, 3
         while j < len(toks) and toks[j].kind == "STR":
             names.append(toks[j].value)
             j += 1
+            if j + 2 < len(toks) and is_word(toks[j], "with") and is_word(toks[j + 1], "icon"):   # "Home" with the icon "home"
+                icons[names[-1]] = icon_name(p, toks[j + 2])
+                j += 3
             if j < len(toks) and toks[j].kind in ("COMMA", "AND"):
                 j += 1
         if not names or j != len(toks):
             p.err('Write it like: the navigation bar has "Dashboard", "Add Workout" and "Analytics".')
-        app["nav"] = names
+        app["nav"], app["nav icons"] = names, icons
         app["line"] = p.line
         return "done"
     if k[0] == "ON_OPEN" and len(toks) >= 2 and is_word(toks[1], "app"):          # when someone opens the app
@@ -385,6 +389,27 @@ def text_of(p, toks, what):
     return p.choose(cands, what, toks)
 
 
+def icon_name(p, tok):
+    """The name of an icon from the built-in set (runtime/icons.txt), checked."""
+    from .values import ICONS
+    if tok.kind != "STR":
+        p.err('Write the icon in quotes, like: with the icon "shield".')
+    name = tok.value
+    if name not in ICONS:
+        near = close(name.lower(), ICONS)
+        p.err(f'There is no icon "{name}".' + (f' Did you mean "{near}"?' if near else "") +
+              f' The icons are: {", ".join(ICONS)}.')
+    return name
+
+
+def icon_of(p, toks):
+    """... with the icon "shield" at the end of a part: the part without it, and the icon's name ("" if none)."""
+    from .parser import is_word
+    if len(toks) >= 3 and is_word(toks[-3], "with") and is_word(toks[-2], "icon"):
+        return toks[:-3], icon_name(p, toks[-1])
+    return toks, ""
+
+
 def their_var(p, tok, piece):
     from .parser import USER
     if tok is None or tok.kind != "WORD" or not tok.value.startswith(USER):
@@ -397,9 +422,12 @@ def app_piece(p, toks):
     """show a heading ..., show a card with ..., show a text box "Name" as their name, ..."""
     from .parser import is_word, split_top
     w = toks[0].value
-    rest = toks[1:]
-    show = lambda kind, *args: p.at(Eval(Builtin("app_show", [Text(kind), *args])))
-    if w in ("heading", "title", "popup"):
+    rest, sign = icon_of(p, toks[1:]) if w in ICON_PIECES else (toks[1:], "")
+    sign_part = [Text(sign)] if sign else []         # the icon goes last (a card keeps it with the kinds of its lines)
+    show = lambda kind, *args: p.at(Eval(Builtin("app_show", [Text(kind), *args] + (sign_part if kind != "card" else []))))
+    if w in ("heading", "title"):
+        return show(w, text_of(p, rest, f"the {w}"))
+    if w == "popup":
         return show(w, text_of(p, rest, f"the {w}"))
     if w == "card":
         if not rest or not is_word(rest[0], "with"):
@@ -409,7 +437,7 @@ def app_piece(p, toks):
             part, badge = as_badge(part)
             kinds += "b" if badge else "t"
             lines.append(text_of(p, part, "a line of the card"))
-        return show("card", Text(kinds), *lines)
+        return show("card", Text(kinds + ("|" + sign if sign else "")), *lines)
     if w == "table":
         return table_piece(p, rest, show)
     if w == "progress":
@@ -546,7 +574,7 @@ def lower(root, p):
                     buttons.setdefault(label, [])
                     if screen not in buttons[label]:
                         buttons[label].append(screen)
-                    parts = [Text(label), Text("/tap/" + slug(label))]
+                    parts = [Text(label), Text("/tap/" + slug(label))] + list(args[1:])     # and its icon
                 elif kind.endswith(" box") or kind == "choice":
                     v = args[1]
                     field = "f-" + slug(v.name[len(USER):])
@@ -586,6 +614,8 @@ def lower(root, p):
     rest = convert(rest, "top", None)
     start_body = convert(starts[0].body, "start", None) if starts else []
     nav = [Text(n) for n in app["nav"]] + [Text(names[n]) for n in app["nav"]]
+    if app["nav icons"]:
+        nav += [Text(app["nav icons"].get(n, "")) for n in app["nav"]]
     made = []
     for s in screens:
         name = s.cond.args[0].value

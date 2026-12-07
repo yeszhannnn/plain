@@ -1545,6 +1545,31 @@ with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
           encoding="utf-8") as _f:
     APP_JS = minify_js(_f.read())
 
+def read_icons(path):
+    """runtime/icons.txt: a name, a tab and the inside of an SVG on each line; # starts a comment."""
+    out = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            line = line.rstrip("\n")
+            if line and not line.startswith("#"):
+                name, inner = line.split("\t", 1)
+                out[name] = inner
+    return out
+
+
+ICONS = read_icons(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "icons.txt"))
+
+
+def icon(name):
+    """The icon called name as an SVG (screen readers skip it: the words next to it say what it is), or nothing."""
+    inner = ICONS.get(name)
+    return f'<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">{inner}</svg>' if inner else ""
+
+
+def nth(parts, i):
+    return parts[i] if i < len(parts) else ""
+
+
 RING_LENGTH = 32673       # the length of the ring's circle (r = 52), in hundredths
 
 
@@ -1722,12 +1747,13 @@ def app_piece(kind, parts):
                 + f'<form method="post" action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
     if kind == "page end":
         here, n = parts[0], int(parts[1])
-        labels, paths, brand = parts[2:2 + n], parts[2 + n:2 + 2 * n], parts[2 + 2 * n]
+        icons = parts[2 + 2 * n:2 + 3 * n] if len(parts) == 3 + 3 * n else [""] * n     # when a screen has an icon
+        labels, paths, brand = parts[2:2 + n], parts[2 + n:2 + 2 * n], parts[-1]
         out = "</form></main>"
         if n:
             out += ('<nav class="bar" aria-label="Screens">' + (f'<b class="brand">{e(brand)}</b>' if brand else "")
                     + "".join(f'<a href="{e(p)}"{" class=\"here\" aria-current=\"page\"" if p == here else ""}>'
-                              f'{e(l)}</a>' for l, p in zip(labels, paths)) + "</nav>")
+                              f'{icon(i)}{e(l)}</a>' for l, p, i in zip(labels, paths, icons)) + "</nav>")
         return out + f"<script>{APP_JS}</script></body></html>"
     if kind == "table start":
         return ('<div class="table" data-table><input type="search" class="search" placeholder="Search" '
@@ -1745,18 +1771,20 @@ def app_piece(kind, parts):
     if kind == "group end":
         return "</div>"
     if kind == "heading":
-        return f"<h1>{e(parts[0])}</h1>"
+        return f"<h1>{icon(nth(parts, 1))}{e(parts[0])}</h1>"
     if kind == "title":
-        return f"<h2>{e(parts[0])}</h2>"
+        return f"<h2>{icon(nth(parts, 1))}{e(parts[0])}</h2>"
     if kind == "text":
         return f"<p>{e(parts[0])}</p>"
     if kind == "card":
         kinds, lines = parts[0], parts[1:]
+        kinds, _, sign = kinds.partition("|")         # "tb|server": the kinds of the lines, then the icon
         if not lines:
-            return '<div class="card"></div>'
-        return ('<div class="card">'
-                + "".join(badge(x) if k == "b" else f"<strong>{e(x)}</strong>" if i == 0 else f"<span>{e(x)}</span>"
-                          for i, (k, x) in enumerate(zip(kinds.ljust(len(lines), "t"), lines))) + "</div>")
+            return f'<div class="card">{icon(sign)}</div>'
+        return ('<div class="card">' + (icon(sign) if kinds[:1] == "b" else "")
+                + "".join(badge(x) if k == "b" else f"<strong>{icon(sign)}{e(x)}</strong>" if i == 0 else
+                          f"<span>{e(x)}</span>" for i, (k, x) in enumerate(zip(kinds.ljust(len(lines), "t"), lines)))
+                + "</div>")
     if kind == "badge":
         return badge(parts[0])
     if kind in ("bar chart", "line chart", "pie chart"):
@@ -1776,13 +1804,13 @@ def app_piece(kind, parts):
                 f"</svg><div><b>{e(value)}</b><small>/ {e(total)}</small>"
                 + (f"<span>{e(label)}</span>" if label else "") + "</div></div>")
     if kind == "stat":
-        return f'<div class="stat"><span>{e(parts[0])}</span><b>{e(parts[1])}</b></div>'
+        return f'<div class="stat"><span>{icon(nth(parts, 2))}{e(parts[0])}</span><b>{e(parts[1])}</b></div>'
     if kind == "picture":
         return f'<img src="{e(parts[0])}" alt="">'
     if kind == "link":
-        return f'<a class="link" href="{e(parts[1])}">{e(parts[0])}</a>'
+        return f'<a class="link" href="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</a>'
     if kind == "button":
-        return f'<button type="submit" formaction="{e(parts[1])}">{e(parts[0])}</button>'
+        return f'<button type="submit" formaction="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</button>'
     if kind in ("text box", "number box", "decimal box"):
         label, name, value = parts
         typ = {"text box": "", "number box": ' type="number" inputmode="numeric"',

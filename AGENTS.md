@@ -423,6 +423,9 @@ that's all.
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
+- Icons: a heading, title, card, stat, link or button ends with `with the icon "shield"`; a screen in the navigation
+  bar too: `the navigation bar has "Home" with the icon "home" and "Add" with the icon "plus".` The 72 names are in
+  `SPEC.md`; a wrong one gets "Did you mean …?".
 - `when someone taps "Save"`: the boxes of that screen are already in their names. `show a popup "…"` shows a
   message once; `go to the "X" screen` picks the next screen (without it the same screen shows again).
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.

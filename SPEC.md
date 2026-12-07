@@ -899,7 +899,7 @@ The app as a whole (at the top level, anywhere in the program):
 | `the app uses sharp corners.` | small corners instead of round ones |
 | `the app uses the font "Inter".`, `… a serif font.` (`monospace`, `rounded`) | the font of all text; a named font must be on the visitor's device or in your style (`@font-face` in a served CSS file), else the system font is used |
 | `the app uses the style "look.css".` | a stylesheet of your own, linked after the built-in style so it wins; a name without `/` or `http` is a file in the served folder (9.7.3) |
-| `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | the screens to go between: a bar at the bottom on a phone or tablet, a sidebar on the left (with the app's name) on a computer; the screen shown is marked |
+| `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | the screens to go between: a bar at the bottom on a phone or tablet, a sidebar on the left (with the app's name) on a computer; the screen shown is marked. A screen may have an icon: `"Dashboard" with the icon "dashboard"` (over its name on a phone, before it on a computer) |
 | `a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.` | the color of a badge showing each of these words (any color an accent can be); other words get a gray one |
 | `the app uses the full width.` | on a computer the screens fill the width beside the sidebar, for wide tables and dashboards (else up to 1040 pixels) |
 
@@ -943,6 +943,17 @@ buttons keep a size made for reading. A group arranges the parts written in it, 
 
 A group on one line takes a comma: `side by side, for every s in their shards, show a card with the name of s.`
 
+Icons. A heading, title, card, stat, link or button may end with `with the icon "shield"`: a small drawing from the
+built-in set, before its words (on a card, before the first line), in the accent color (on a button, in the color of
+its words). Screen readers skip it, so the words must say what it means. The icons are `activity`, `alert`, `bell`,
+`bolt`, `book`, `box`, `branch`, `calendar`, `camera`, `card`, `cart`, `chart`, `check`, `clock`, `close`, `cloud`,
+`code`, `coffee`, `cpu`, `dashboard`, `database`, `disk`, `done`, `download`, `dumbbell`, `file`, `flame`, `folder`,
+`gauge`, `globe`, `grid`, `heart`, `home`, `image`, `info`, `key`, `line-chart`, `link`, `list`, `lock`, `mail`,
+`message`, `moon`, `music`, `package`, `pencil`, `phone`, `pie-chart`, `pin`, `plus`, `refresh`, `rocket`, `search`,
+`server`, `settings`, `shield`, `shield-check`, `sign-in`, `sign-out`, `star`, `sun`, `tag`, `target`, `terminal`,
+`trash`, `trophy`, `truck`, `upload`, `user`, `users`, `wallet` and `wifi` (drawn after Lucide, ISC License). A name
+not in the set is an error that says the nearest one.
+
 Charts. `show a bar chart of V by L for every s in X` (also `where …` after the list) works out a point for each
 thing: its value V, a number, decimal or money, and its label L, any text or number. Points with the same label are
 added up, so `show a pie chart of 1 by the state of s for every s in their shards` counts the shards in each state.
@@ -958,7 +969,7 @@ blindness can tell apart, a step brighter on a dark theme), its words in the col
 thousands separators (money with its places and name), the lines of a line chart in short form from 10,000 (`20K`).
 A chart with no points says "Nothing to show yet.". A line chart also has a table of its points for screen readers.
 
-What the compiler checks: a chart of values that are not numbers; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
+What the compiler checks: a chart of values that are not numbers; an icon not in the set; a part of a screen or a group outside a screen (or in a command of your own); a popup or `go to the "X" screen` outside a tap; a button no tap rule answers and a tap rule for a button no screen shows; a screen named in the navigation bar or in `go to` that doesn't exist; a color or a part it doesn't know (the message lists those it knows). Every text shown is escaped for HTML.
 
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.

@@ -3,7 +3,8 @@ Note: open http://localhost:8080. On a computer the screens are in a sidebar; on
 
 the app is called "Stratus".
 the app uses a dark theme with the accent color indigo.
-the navigation bar has "Overview", "Shards" and "New shard".
+the navigation bar has "Overview" with the icon "gauge", "Shards" with the icon "database" and
+  "New shard" with the icon "plus".
 a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.
 
 a shard has a name, a zone, a state and iops (number).
@@ -23,9 +24,11 @@ that's all.
 on the "Overview" screen
   show a heading "Overview".
   side by side
-    show a stat "Shards" with the number of items in their shards.
-    show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards) with thousands separators.
-    show a stat "Rebalancing" with the number of items in (every s in their shards where the state of s is "Rebalancing").
+    show a stat "Shards" with the number of items in their shards with the icon "server".
+    show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards) with thousands separators with
+      the icon "activity".
+    show a stat "Rebalancing" with the number of items in (every s in their shards where the state of s is "Rebalancing") with
+      the icon "refresh".
   that's all.
   show a title "IOPS today".
   show a line chart of the iops of r by the time of r for every r in their readings.
@@ -57,7 +60,7 @@ on the "New shard" screen
     show a choice "Zone" of "eu-west", "us-east" and "ap-south" as their zone.
   that's all.
   show a number box "IOPS" as their iops.
-  show a button "Create shard".
+  show a button "Create shard" with the icon "plus".
 that's all.
 
 when someone taps "Create shard"

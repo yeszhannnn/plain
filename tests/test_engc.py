@@ -634,7 +634,9 @@ class Apps(unittest.TestCase):
                                                 "f-iops": "900"}), ("GET", "/shards", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
         overview = got[0][2]
-        self.assertIn('<div class="row">\n<div class="stat"><span>Shards</span><b>6</b></div>', overview)
+        self.assertIn('<div class="row">\n<div class="stat"><span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'
+                      '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/>', overview)
+        self.assertIn('</svg>Shards</span><b>6</b></div>', overview)
         self.assertIn('<div class="cols cols-2">\n<div class="card"><strong>SHD-EU-01</strong>', overview)
         self.assertNotIn("SHD-AP-03", overview)       # for every shard in their shards where ...
         self.assertIn('<div class="cols cols-3">', got[1][2])
@@ -719,6 +721,43 @@ class Apps(unittest.TestCase):
         self.assertIn(':root{--accent:#10b981;--ink:#000000}:root{--font:"IBM Plex Sans",var(--system)}</style>', got[0][2])
         if os.path.exists(PLAIN_RS):
             exe = os.path.join(BUILD, "looks-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, BUILD), got)
+
+    def test_icons(self):
+        """with the icon "..." puts an icon from the built-in set before the words of a heading, title, card, stat,
+        link, button or a screen in the navigation bar; screen readers skip it. The same page from every compiler."""
+        program = os.path.join(BUILD, "icons.eng")
+        with open(program, "w") as f:
+            f.write('the navigation bar has "Home" with the icon "home" and "Help".\n'
+                    'on the "Home" screen\n  show a heading "Hi" with the icon "sun".\n'
+                    '  show a title "Soon" with the icon "clock".\n'
+                    '  show a card with "Disk", "eu" with the icon "disk".\n'
+                    '  show a stat "Load" with 7 with the icon "gauge".\n'
+                    '  show a link "Docs" to "/docs" with the icon "book".\n'
+                    '  show a button "Go" with the icon "check".\nthat\'s all.\n'
+                    'on the "Help" screen\n  show a heading "Help".\nthat\'s all.\n'
+                    'when someone taps "Go", go to the "Help" screen.\n')
+        steps = [("GET", "/home", {}), ("GET", "/help", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        page = got[0][2]
+        svg = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">'
+        self.assertIn('<h1>' + svg + '<circle cx="12" cy="12" r="4"/>', page)
+        self.assertIn('</svg>Hi</h1>', page)
+        self.assertIn('<h2>' + svg, page)
+        self.assertIn('<div class="card"><strong>' + svg, page)
+        self.assertIn('</svg>Disk</strong><span>eu</span></div>', page)
+        self.assertIn('<div class="stat"><span>' + svg, page)
+        self.assertIn('<a class="link" href="/docs">' + svg, page)
+        self.assertIn('<button type="submit" formaction="/tap/go">' + svg, page)
+        self.assertIn('<a href="/home" class="here" aria-current="page">' + svg, page)
+        self.assertIn('<a href="/help">Help</a></nav>', page)
+        self.assertIn('<h1>Help</h1>', got[1][2])
+        exe = os.path.join(BUILD, "icons")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            exe = os.path.join(BUILD, "icons-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
             self.assertEqual(browse([exe], steps, BUILD), got)
 
@@ -1924,6 +1963,12 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('on the "A" screen\n  show a heading "X" with the icon "sheild".\nthat\'s all.\n',
+     'There is no icon "sheild". Did you mean "shield"? The icons are: activity, alert,'),
+    ('on the "A" screen\n  show a title "X" with the icon 5.\nthat\'s all.\n',
+     'Write the icon in quotes, like: with the icon "shield".'),
+    ('the navigation bar has "A" with the icon "hom".\non the "A" screen\n  say 1.\nthat\'s all.\n',
+     'Did you mean "home"?'),
     ('the app uses glas cards.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Cards can\'t look "glas". Did you mean "glass"?'),
     ('the app uses a compakt layout.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Did you mean "compact"?'),
     ('the app uses a serf font.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Did you mean "serif"?'),

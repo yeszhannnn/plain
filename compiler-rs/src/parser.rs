@@ -4082,6 +4082,16 @@ const ACCENTS: [(&str, &str, &str); 26] = [
     ("slate", "#64748b", "#ffffff"),
 ];
 
+/// The icons an app can show (with the icon "shield"): a name, a tab and an SVG on each line of runtime/icons.txt.
+const ICONS_TXT: &str = include_str!("../../runtime/icons.txt");
+
+fn icon_names() -> Vec<String> {
+    ICONS_TXT.lines().filter(|l| !l.is_empty() && !l.starts_with('#')).filter_map(|l| l.split('\t').next()).map(String::from).collect()
+}
+
+/// The parts that can have an icon.
+const ICON_PIECES: [&str; 6] = ["heading", "title", "card", "stat", "link", "button"];
+
 const PIECES: [&str; 12] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup", "table"];
 const PIECE_LIST: &str = "heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, decimal box, choice and popup; any other text is shown with show or say";
 
@@ -4100,6 +4110,7 @@ pub struct AppInfo {
     layout: String,
     corners: String,
     font: String,
+    nav_icons: HashMap<String, String>,
 }
 
 fn new_app() -> AppInfo {
@@ -4118,6 +4129,7 @@ fn new_app() -> AppInfo {
         layout: String::new(),
         corners: String::new(),
         font: String::new(),
+        nav_icons: HashMap::new(),
     }
 }
 
@@ -4432,10 +4444,16 @@ impl<'a> Parser<'a> {
             return Ok(Some(Node::Empty));
         }
         if n >= 3 && w(0, &["navigation"]) && w(1, &["bar"]) && w(2, &["has"]) {
-            let (mut names, mut j) = (Vec::new(), 3);
+            let (mut names, mut icons, mut j) = (Vec::new(), HashMap::new(), 3);
             while j < n && toks[j].kind == "STR" {
                 names.push(toks[j].value.clone());
                 j += 1;
+                if j + 2 < n && toks[j].is_word(&["with"]) && toks[j + 1].is_word(&["icon"]) {
+                    // "Home" with the icon "home"
+                    let icon = self.icon_name(&toks[j + 2])?;
+                    icons.insert(toks[j - 1].value.clone(), icon);
+                    j += 3;
+                }
                 if j < n && (toks[j].kind == "COMMA" || toks[j].kind == "AND") {
                     j += 1;
                 }
@@ -4446,6 +4464,7 @@ impl<'a> Parser<'a> {
             let line = self.line;
             let app = self.app.as_mut().unwrap();
             app.nav = names;
+            app.nav_icons = icons;
             app.line = line;
             return Ok(Some(Node::Empty));
         }
@@ -4742,16 +4761,45 @@ impl<'a> Parser<'a> {
         ))))
     }
 
+    /// The name of an icon from the built-in set (runtime/icons.txt), checked.
+    fn icon_name(&self, tok: &Tok) -> Res<String> {
+        if tok.kind != "STR" {
+            return self.err("Write the icon in quotes, like: with the icon \"shield\".");
+        }
+        let names = icon_names();
+        if !names.contains(&tok.value) {
+            let near = close_to(&tok.value.to_lowercase(), names.iter()).map(|c| format!(" Did you mean \"{}\"?", c)).unwrap_or_default();
+            return self.err(format!("There is no icon \"{}\".{} The icons are: {}.", tok.value, near, names.join(", ")));
+        }
+        Ok(tok.value.clone())
+    }
+
+    /// ... with the icon "shield" at the end of a part: the part without it, and the icon's name ("" if none).
+    fn icon_of<'t>(&self, toks: &'t [Tok]) -> Res<(&'t [Tok], String)> {
+        let n = toks.len();
+        if n >= 3 && toks[n - 3].is_word(&["with"]) && toks[n - 2].is_word(&["icon"]) {
+            return Ok((&toks[..n - 3], self.icon_name(&toks[n - 1])?));
+        }
+        Ok((toks, String::new()))
+    }
+
     fn app_piece(&mut self, toks: &[Tok]) -> Res<S> {
         let w = toks[0].value.clone();
-        let rest = &toks[1..];
+        let (rest, sign) = if ICON_PIECES.contains(&w.as_str()) { self.icon_of(&toks[1..])? } else { (&toks[1..], String::new()) };
         let show = |p: &Parser, kind: &str, args: Vec<E>| -> S {
             let mut all = vec![text(kind)];
             all.extend(args);
+            if !sign.is_empty() && kind != "card" {
+                all.push(text(&sign));
+            }
             p.at(St::Eval(builtin("app_show", all)))
         };
         match w.as_str() {
-            "heading" | "title" | "popup" => {
+            "heading" | "title" => {
+                let t = self.text_of(rest, &format!("the {}", w))?;
+                Ok(show(self, &w, vec![t]))
+            }
+            "popup" => {
                 let t = self.text_of(rest, &format!("the {}", w))?;
                 Ok(show(self, &w, vec![t]))
             }
@@ -4765,6 +4813,9 @@ impl<'a> Parser<'a> {
                     let (part, badge) = as_badge(part);
                     kinds.push(if badge { 'b' } else { 't' });
                     lines.push(self.text_of(part, "a line of the card")?);
+                }
+                if !sign.is_empty() {
+                    kinds = format!("{}|{}", kinds, sign);
                 }
                 lines.insert(0, text(&kinds));
                 Ok(show(self, "card", lines))
@@ -4976,7 +5027,9 @@ impl<'a> Parser<'a> {
                             if !on.contains(&screen.to_string()) {
                                 on.push(screen.to_string());
                             }
-                            vec![text(&label), text(&format!("/tap/{}", app_slug(&label)))]
+                            let mut parts = vec![text(&label), text(&format!("/tap/{}", app_slug(&label)))];
+                            parts.extend(args[1..].iter().cloned()); // and its icon
+                            parts
                         } else if kind.ends_with(" box") || kind == "choice" {
                             let v = args[1].clone();
                             let vname = match &v.k {
@@ -5083,6 +5136,10 @@ impl<'a> Parser<'a> {
         };
         let mut nav_parts: Vec<E> = nav.iter().map(|x| text(x)).collect();
         nav_parts.extend(nav.iter().map(|x| text(&names[x])));
+        let nav_icons = self.app.as_ref().unwrap().nav_icons.clone();
+        if !nav_icons.is_empty() {
+            nav_parts.extend(nav.iter().map(|x| text(nav_icons.get(x).map(String::as_str).unwrap_or(""))));
+        }
         let mut made: Vec<S> = Vec::new();
         for s in &screens {
             let name = cond_of(s);

@@ -100,8 +100,22 @@ nav.bar a {
   flex: 1; max-width: 180px; text-align: center; padding: 10px 4px; color: var(--muted); text-decoration: none;
   font-size: var(--text-s); border-radius: var(--radius-s); transition: background var(--fast) var(--ease), color var(--fast) var(--ease)
 }
+nav.bar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px }
 nav.bar a:hover { color: var(--fg) }
 nav.bar a.here { color: var(--accent); font-weight: 650; background: var(--bg) }
+
+/* icons: drawn with lines in the color of the words next to them; the words say what the icon means */
+.icon {
+  width: 1.15em; height: 1.15em; flex: none; vertical-align: -.2em; fill: none; stroke: currentColor; stroke-width: 2;
+  stroke-linecap: round; stroke-linejoin: round
+}
+h1 > .icon, h2 > .icon, .card strong > .icon, .stat span > .icon, a.link > .icon { color: var(--accent); margin-right: .42em }
+h1 > .icon { width: 1em; height: 1em; vertical-align: -.12em }
+h2 > .icon { width: 15px; height: 15px; vertical-align: -3px; stroke-width: 2.25 }
+.card > .icon { color: var(--accent); align-self: center }
+.stat span > .icon { width: 18px; height: 18px; vertical-align: -4px }
+button > .icon { width: 18px; height: 18px; vertical-align: -4px; margin-right: 8px }
+nav.bar .icon { width: 22px; height: 22px; vertical-align: 0 }
 
 /* badges: a word in a colored pill with a dot; "a badge saying "Healthy" is green" sets --b for that word */
 .badge {
@@ -280,7 +294,11 @@ body.sharp { --radius-s: 4px; --radius-m: 6px; --radius-l: 8px }
     display: block; font-size: 17px; font-weight: 700; letter-spacing: -.01em; color: var(--fg);
     padding: 0 14px var(--space-5)
   }
-  nav.bar a { flex: none; max-width: none; text-align: left; padding: 10px 14px; font-size: 15px }
+  nav.bar a {
+    flex: none; max-width: none; text-align: left; padding: 10px 14px; font-size: 15px; flex-direction: row;
+    justify-content: flex-start; gap: 11px
+  }
+  nav.bar .icon { width: 18px; height: 18px }
   nav.bar a.here { background: var(--soft) }
 }
 
