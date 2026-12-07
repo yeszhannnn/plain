@@ -671,6 +671,7 @@ pub fn english(e: &Expr, top: bool) -> String {
         Ex::OneOf(xs) => format!("one of {}", xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(", ")),
         Ex::RandomItem(x) => format!("one of {}", english(x, true)),
         Ex::Concat(xs) => wrap(xs.iter().map(|x| english(x, true)).collect::<Vec<_>>().join(" and then ")),
+        Ex::ListLit(xs) if xs.is_empty() => "an empty list".into(),
         Ex::ListLit(xs) => {
             let s = xs.iter().map(|x| english(x, xs.len() < 2)).collect::<Vec<_>>().join(", ");
             if top || xs.len() < 2 { s } else { format!("({})", s) }
@@ -698,6 +699,9 @@ pub fn english(e: &Expr, top: bool) -> String {
                 }
             }
             wrap(out.join(" "))
+        }
+        Ex::Builtin(n, xs) if n == "app_piece" && xs.len() == 2 && matches!(&xs[1].k, Ex::ListLit(items) if items.is_empty()) => {
+            format!("the {} of the screen", english(&xs[0], false)) // a part with nothing in it: "chart end"
         }
         Ex::Builtin(n, xs) if n == "db_query" && xs.len() >= 2 => {
             let mut s = format!("the query {} on {}", english(&xs[1], false), english(&xs[0], false));

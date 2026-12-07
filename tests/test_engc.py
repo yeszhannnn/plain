@@ -411,6 +411,26 @@ class NaturalWording(unittest.TestCase):
             f.write(self.TEXT)
         self.assertEqual(subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True).stdout, self.EXPECTED)
 
+    def test_empty(self):
+        """x is empty / are empty / is not empty / aren't empty, for texts, lists and tables."""
+        text = ('set xs to an empty list.\nif xs is empty, say "no items".\nadd 3 to xs.\n'
+                'if xs are not empty, say "some".\nif xs is not empty, say "still some".\nset name to "".\n'
+                'if name is empty and xs is not empty, say "no name".\nset the price of "tea" to 5.\n'
+                'if the price is empty, say "bad".\notherwise say "a price".\n')
+        expected = "no items\nsome\nstill some\nno name\na price\n"
+        self.assertEqual(run_text(text), expected)
+        self.assertEqual(native(text)[0], expected)
+        path = os.path.join(BUILD, "empty-cond.eng")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        self.assertEqual(subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True).stdout, expected)
+        with self.assertRaises(EngError) as e:
+            engc.compile_source("set n to 5.\nif n is empty, say 1.\n")
+        self.assertIn("Only texts, lists and tables have a length", e.exception.message)
+        own = ('a list is empty if the number of items in it is 2.\nset xs to 1 and 2.\n'
+               'if xs is empty, say "own words win".\n')
+        self.assertEqual(run_text(own), "own words win\n")
+
     def test_hints(self):
         for text, part in (("set xs to 1 and 2.\nsay the count of xs.\n", "write: the number of items in xs."),
                            ("set xs to 1 and 2.\nif the count of xs is 2, say 1.\n", "the number of items in xs."),
@@ -758,6 +778,26 @@ class Apps(unittest.TestCase):
         self.assertEqual(browse([exe], steps, BUILD), got)
         if os.path.exists(PLAIN_RS):
             exe = os.path.join(BUILD, "icons-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, BUILD), got)
+
+    def test_empty_states(self):
+        """when their shards are empty, ...: the parts in it are shown in an empty state; the same page from every
+        compiler."""
+        program = os.path.join(BUILD, "empty.eng")
+        with open(program, "w") as f:
+            f.write('on the "Home" screen\n  when their notes are empty\n'
+                    '    show a title "No notes yet" with the icon "file".\n    show a button "Add".\n  that\'s all.\n'
+                    '  for every note in their notes, say note.\nthat\'s all.\n'
+                    'when someone taps "Add", add "milk" to their notes.\n')
+        steps = [("GET", "/home", {}), ("POST", "/tap/add", {"_back": "/home"}), ("GET", "/home", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        self.assertIn('<div class="empty">\n<h2><svg class="icon"', got[0][2])
+        self.assertIn('</svg>No notes yet</h2>\n<button type="submit" formaction="/tap/add">Add</button>\n</div>', got[0][2])
+        self.assertNotIn('class="empty"', got[2][2])
+        self.assertIn("<p>milk</p>", got[2][2])
+        if os.path.exists(PLAIN_RS):
+            exe = os.path.join(BUILD, "empty-rs")
             subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
             self.assertEqual(browse([exe], steps, BUILD), got)
 

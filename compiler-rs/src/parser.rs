@@ -2440,6 +2440,10 @@ impl<'a> Parser<'a> {
                 for sig in &adjs {
                     tests.push(call(sig.clone(), vec![l.clone()]));
                 }
+                // "their shards are empty": a text, list or table of length 0, unless the program says what empty is
+                if last_word && toks[k + 1].value == "empty" && kind.is_none() && adjs.is_empty() {
+                    tests.push(cmp("==", builtin("length", vec![l.clone()]), num(0)));
+                }
                 let any = !tests.is_empty();
                 for test in tests {
                     res.push(if toks[k].kind == "IS" { test } else { logic("not", vec![test]) });
@@ -4361,6 +4365,16 @@ fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
     }
 }
 
+/// their shards are empty (or the number of items in their shards is 0).
+fn is_empty_test(c: &E) -> bool {
+    match &c.k {
+        Ex::Cmp { op, left, right, .. } => {
+            op == "==" && matches!(&left.k, Ex::Builtin(n, _) if n == "length") && matches!(right.k, Ex::Num(0))
+        }
+        _ => false,
+    }
+}
+
 fn is_app_handler(s: &S) -> Option<&'static str> {
     if let St::Handler { cond, .. } = &s.k {
         for m in ["app_screen", "app_tap", "app_start"] {
@@ -5094,9 +5108,14 @@ impl<'a> Parser<'a> {
                         let nb = convert(p, ctx, b, place, screen, buttons, inputs)?;
                         *body.borrow_mut() = nb;
                     }
-                    St::If { then, else_, .. } => {
+                    St::If { cond, then, else_ } => {
                         let t = then.borrow().clone();
-                        let nt = convert(p, ctx, t, place, screen, buttons, inputs)?;
+                        let mut nt = convert(p, ctx, t, place, screen, buttons, inputs)?;
+                        if place == "screen" && is_empty_test(cond) {
+                            // when their shards are empty, say "No shards yet": what a screen shows when there is nothing yet
+                            nt.insert(0, at(St::Reply { parts: vec![piece("group start", vec![text("empty")])], buttons: vec![] }, &s));
+                            nt.push(at(St::Reply { parts: vec![piece("group end", vec![])], buttons: vec![] }, &s));
+                        }
                         *then.borrow_mut() = nt;
                         let e = else_.borrow().clone();
                         if let Some(e) = e {

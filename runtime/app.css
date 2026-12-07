@@ -117,6 +117,24 @@ h2 > .icon { width: 15px; height: 15px; vertical-align: -3px; stroke-width: 2.25
 button > .icon { width: 18px; height: 18px; vertical-align: -4px; margin-right: 8px }
 nav.bar .icon { width: 22px; height: 22px; vertical-align: 0 }
 
+/* an empty state (when their shards are empty, ...): centered in a dashed frame; a title's icon sits in a soft circle */
+.empty {
+  display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; color: var(--muted);
+  padding: 36px var(--space-5); margin: 0 0 var(--space-3); border-radius: var(--radius-l);
+  border: 1.5px dashed color-mix(in srgb, var(--muted) 38%, transparent)
+}
+.empty h2 {
+  display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 0; color: var(--fg);
+  font-size: 17px; font-weight: 650; letter-spacing: -.01em; text-transform: none
+}
+.empty h2 > .icon {
+  width: 22px; height: 22px; margin: 0; padding: 13px; box-sizing: content-box; border-radius: 50%; stroke-width: 2;
+  background: color-mix(in srgb, var(--accent) 13%, transparent)
+}
+.empty p { margin: 0; max-width: 42ch }
+.empty button, .empty a.link { width: auto; min-width: 0; margin: 12px 0 0; padding: 11px 22px }
+.empty a.link { padding: 0 }
+
 /* badges: a word in a colored pill with a dot; "a badge saying "Healthy" is green" sets --b for that word */
 .badge {
   --b: var(--muted); display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px 2px 8px;

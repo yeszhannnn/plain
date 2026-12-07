@@ -717,6 +717,8 @@ def english(e, top=True):
         s = " and then ".join(english(x) for x in e.parts)
         return s if top else f"({s})"
     if isinstance(e, ListLit):
+        if not e.items:
+            return "an empty list"
         s = ", ".join(english(x, len(e.items) < 2) for x in e.items)
         return s if top or len(e.items) < 2 else f"({s})"
     if isinstance(e, EmptyMap):
@@ -749,6 +751,8 @@ def english(e, top=True):
             if len(e.args) > 2:
                 s += " with " + ", ".join(english(a, False) for a in e.args[2:])
             return s if top else f"({s})"
+        if e.name == "app_piece" and len(e.args) == 2 and isinstance(e.args[1], ListLit) and not e.args[1].items:
+            return f"the {english(e.args[0], False)} of the screen"      # a part with nothing in it: "chart end"
         form = BUILTIN_FORMS.get(e.name)
         if form is not None and form.count("{") == len(e.args):
             s = form.format(*[english(a, False) for a in e.args])

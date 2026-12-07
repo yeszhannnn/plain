@@ -1475,8 +1475,11 @@ class Parser:
             last_word = k == len(toks) - 2 and toks[k].kind in ("IS", "NE") and toks[-1].kind == "WORD"
             kind = self.kinds.by_name.get(toks[-1].value) if last_word else None
             adjs = self.adjectives.get(toks[-1].value, []) if last_word else []    # "n is even"
+            # "their shards are empty": a text, list or table of length 0, unless the program says what empty is
+            empty = last_word and toks[-1].value == "empty" and kind is None and not adjs
             for l in self.expr_full(toks[:k]):
                 tests = ([IsKind(l, kind)] if kind is not None else []) + [Call(sig, [l]) for sig in adjs]
+                tests += [Cmp("==", Builtin("length", [l]), Num(0))] if empty else []
                 res += [test if toks[k].kind == "IS" else Logic("not", [test]) for test in tests]
                 res += [Cmp(CMPOPS[toks[k].kind], l, r) for r in self.expr_full(toks[k + 1:])
                         if not (tests and isinstance(r, Text))]

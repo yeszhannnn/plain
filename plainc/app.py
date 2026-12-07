@@ -112,6 +112,12 @@ def heading_of(words):
     return spaced[:1].upper() + spaced[1:]
 
 
+def is_empty_test(c):
+    """their shards are empty (or the number of items in their shards is 0)."""
+    return (isinstance(c, Cmp) and c.op == "==" and isinstance(c.left, Builtin) and c.left.name == "length" and
+            isinstance(c.right, Num) and c.right.value == 0)
+
+
 def is_app_marker(e, name):
     return isinstance(e, Builtin) and e.name == name
 
@@ -598,6 +604,14 @@ def lower(root, p):
                 out.append(at(Reply([piece("group start", [s.cond.args[0]])]), s))
                 out += convert(s.body, where, screen)
                 out.append(at(Reply([piece("group end", [])]), s))
+                continue
+            if isinstance(s, If) and where == "screen" and is_empty_test(s.cond):
+                # when their shards are empty, say "No shards yet": what a screen shows when there is nothing yet
+                s.then = ([at(Reply([piece("group start", [Text("empty")])]), s)] + convert(s.then, where, screen)
+                          + [at(Reply([piece("group end", [])]), s)])
+                if s.else_:
+                    s.else_ = convert(s.else_, where, screen)
+                out.append(s)
                 continue
             if isinstance(s, Print) and where == "screen":
                 out.append(at(Reply([piece("text", [Concat(s.parts)])]), s))

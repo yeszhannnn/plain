@@ -180,6 +180,7 @@ an item has a cost (exact number).
 | `x as a decimal` | a decimal number; from text like `3` or `-2.5` |
 | `x as text` | the text as it would be printed |
 | `x is a number` | a condition: the text looks like a whole or decimal number |
+| `x is empty`, `x are empty`, `x is not empty` | a condition: a text, list or table with nothing in it (its length is 0); a program that says what `empty` means for itself (`a list is empty if …`) keeps its own meaning |
 
 ### 3.6 Text
 
@@ -704,7 +705,7 @@ use the package "colours".
 | Meaning | Forms |
 |---|---|
 | equal | `is`, `equals`, `is equal to`, `=` |
-| not equal | `is not`, `isn't`, `does not equal`, `is different from`, `!=` |
+| not equal | `is not`, `are not`, `isn't`, `does not equal`, `is different from`, `!=` |
 | more | `is more than`, `is greater than`, `is bigger than`, `is larger than`, `is higher than`, `is above`, `is over`, `exceeds`, `>` |
 | less | `is less than`, `is smaller than`, `is fewer than`, `is lower than`, `is below`, `is under`, `<` |
 | at least | `is at least`, `is not less than`, `>=` |
@@ -942,6 +943,18 @@ buttons keep a size made for reading. A group arranges the parts written in it, 
 | `in two columns … that's all.` (`three`, `four`) | in a grid: one column on a phone, two on a tablet, the number written on a computer |
 
 A group on one line takes a comma: `side by side, for every s in their shards, show a card with the name of s.`
+
+Empty states. `when their shards are empty, say "No shards yet".` (an `if` or `when` whose condition is `… is empty`
+or `the number of items in … is 0`) shows its parts in an empty state: centered in a dashed frame, the words muted.
+A title in it is larger, with its icon in a soft circle over it; a button in it is as wide as its words:
+
+```plain
+when their shards are empty
+  show a title "No shards yet" with the icon "database".
+  say "Shards you create show up here.".
+  show a button "New shard" with the icon "plus".
+that's all.
+```
 
 Icons. A heading, title, card, stat, link or button may end with `with the icon "shield"`: a small drawing from the
 built-in set, before its words (on a card, before the first line), in the accent color (on a button, in the color of

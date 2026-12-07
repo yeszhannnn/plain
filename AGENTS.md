@@ -123,7 +123,7 @@ repeat 3 times: say "hi"
 ```
 
 Comparisons: `is`, `is not`, `is more than`, `is less than`, `is at least`, `is at most`,
-`contains`, `starts with`. Join conditions with `and`, `or`, `not` (`and` binds tighter).
+`contains`, `starts with`, `is empty` (a text, list or table; also `are empty`, `is not empty`). Join conditions with `and`, `or`, `not` (`and` binds tighter).
 A group (`if`, `while`, `for every`, `repeat`, `to …`) without a comma is closed by `that's all`.
 `stop the loop` and `skip to the next one` work inside loops.
 
@@ -423,6 +423,8 @@ that's all.
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
+- Empty states: `when their shards are empty, say "No shards yet".` (or a group with a title, its icon and a button)
+  shows those parts centered in a dashed frame while the list is empty.
 - Icons: a heading, title, card, stat, link or button ends with `with the icon "shield"`; a screen in the navigation
   bar too: `the navigation bar has "Home" with the icon "home" and "Add" with the icon "plus".` The 72 names are in
   `SPEC.md`; a wrong one gets "Did you mean …?".
