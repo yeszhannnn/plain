@@ -1226,6 +1226,20 @@ impl<'a> Gen<'a> {
                 self.call("ptr", "pl_pad", &format!("ptr {}, i64 {}, i32 {}", text, vs[1], (n == "pad_left") as i32))
             }
             "repeat_text" => self.call("ptr", "pl_repeat_text", &format!("ptr {}, i64 {}", a, vs[1])),
+            "thousands" if at.as_ref().unwrap().name().starts_with("Money:") => {
+                let at = at.unwrap();
+                let s = self.to_slot(a, &at);
+                let d = self.desc(&at);
+                let t = self.call("ptr", "pl_to_text", &format!("i64 {}, ptr {}", s, d));
+                self.call("ptr", "pl_group_digits", &format!("ptr {}", t))
+            }
+            "thousands" | "bytes" | "percent" | "compact" => {
+                let at = at.unwrap();
+                let whole = at.name() == "Int";
+                let mode = ["thousands", "bytes", "percent", "compact"].iter().position(|x| *x == n).unwrap();
+                let (d, i) = if whole { ("0.0".to_string(), a) } else { (self.conv(a, &at, &fl), "0".to_string()) };
+                self.call("ptr", "pl_format_number", &format!("double {}, i64 {}, i32 {}, i32 {}", d, i, whole as i32, mode))
+            }
             "decimals" => {
                 let v = self.conv(a, at.as_ref().unwrap(), &fl);
                 self.call("ptr", "pl_decimals", &format!("double {}, i64 {}", v, vs[1]))

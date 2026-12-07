@@ -19,7 +19,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    lambdas_in, walk_stmts, ToMoney, Foreign, Background, Await)
 from .errors import EngError
 from .parser import english_choices
-from .values import JSON_WANTS, TIME_UNITS, _parse_moment, pattern_problem
+from .values import JSON_WANTS, NUMBER_FORMATS, TIME_UNITS, _parse_moment, pattern_problem
 
 
 
@@ -1053,6 +1053,19 @@ class Checker:
             return TEXT
         if n == "password_hash":
             self.eq(a0, TEXT, lambda: f'Only text can be hashed as a password, and "{sub}" is {words(a0)}.')
+            return TEXT
+        if n in NUMBER_FORMATS:          # a number; money too with thousands separators
+            def step(final, a0=a0, n=n):
+                c = con(a0)
+                if c is None:
+                    if final:
+                        self.eq(a0, INT, num_msg)
+                    return final
+                if c.name not in NUMERIC and not (n == "thousands" and c.name.startswith("Money:")):
+                    self.fail(num_msg())
+                return True
+            if not step(False):
+                self.defer(step)
             return TEXT
         if n in ("upper", "lower", "trim"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')

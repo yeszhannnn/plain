@@ -254,6 +254,63 @@ char *pl_decimals(double x, int64_t places) {
     return pl_strdup(tmp);
 }
 
+/* 12.0 -> 12, -0 -> 0 */
+static void plain_number(char *t) {
+    size_t n = strlen(t);
+    if (n >= 2 && !strcmp(t + n - 2, ".0")) t[n - 2] = 0;
+    if (!strcmp(t, "-0")) strcpy(t, "0");
+}
+
+/* the digits a text starts with, in groups of three: 1234567.5 -> 1,234,567.5, also money (values.py: group_digits) */
+char *pl_group_digits(const char *t) {
+    Buf b = {0};
+    buf_puts(&b, "");
+    if (*t == '-') buf_putc(&b, *t++);
+    size_t digits = 0;
+    while (t[digits] >= '0' && t[digits] <= '9') digits++;
+    if (digits == 0 || t[digits] == 'e') {      /* inf, 1e+15 */
+        buf_puts(&b, t);
+        return buf_take(&b);
+    }
+    for (size_t i = 0; i < digits; i++) {
+        if (i > 0 && (digits - i) % 3 == 0) buf_putc(&b, ',');
+        buf_putc(&b, t[i]);
+    }
+    buf_puts(&b, t + digits);
+    return buf_take(&b);
+}
+
+/* x with thousands separators (0), as bytes (1), as a percent (2), in compact form (3); a whole number comes in n
+   (values.py: number_format, the same text) */
+char *pl_format_number(double x, int64_t n, int32_t whole, int32_t mode) {
+    char tmp[128], out[256];
+    if (mode == 0) {
+        if (whole) snprintf(tmp, sizeof tmp, "%lld", (long long)n);
+        else pl_format_float(tmp, sizeof tmp, x);
+        return pl_group_digits(tmp);
+    }
+    double v = whole ? (double)n : x;
+    if (mode == 2) {
+        snprintf(out, sizeof out, "%.1f", v * 100);
+        plain_number(out);
+        strcat(out, "%");
+        return pl_strdup(out);
+    }
+    static const char *bytes[] = {"B", "KB", "MB", "GB", "TB", "PB"}, *short_[] = {"", "K", "M", "B", "T"};
+    const char **units = mode == 1 ? bytes : short_;
+    int last = mode == 1 ? 5 : 4, i = 0;
+    double step = mode == 1 ? 1024 : 1000;
+    while ((v < 0 ? -v : v) >= step && i < last) {
+        v /= step;
+        i++;
+    }
+    snprintf(out, sizeof out, i == 0 && (whole || mode == 1) ? "%.0f" : "%.1f", v);
+    plain_number(out);
+    if (mode == 1) strcat(out, " ");
+    strcat(out, units[i]);
+    return pl_strdup(out);
+}
+
 /* ── splitting and joining ── */
 
 static void add_text(List *l, const char *s, size_t n) {

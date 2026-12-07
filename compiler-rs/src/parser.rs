@@ -95,6 +95,10 @@ fn postfix_builtin(kind: &str) -> Option<&'static str> {
         "ASTEXT" => "to_text",
         "EXACTLY" => "to_exact",
         "HASHED_PW" => "password_hash",
+        "THOUSANDS" => "thousands",
+        "ASBYTES" => "bytes",
+        "ASPERCENT" => "percent",
+        "COMPACT" => "compact",
         _ => return None,
     })
 }
@@ -4519,24 +4523,40 @@ impl<'a> Parser<'a> {
                 ));
             };
             let mut label = None;
-            if j < col.len() {
-                if col.len() != j + 2 || !col[j].is_word(&["as"]) || col[j + 1].kind != "STR" {
-                    return self.err(bad);
-                }
-                label = Some(col[j + 1].value.clone());
+            let mut col = col;
+            let m = col.len();
+            if m >= j + 2 && col[m - 2].is_word(&["as"]) && col[m - 1].kind == "STR" {
+                // iops as "IOPS"
+                label = Some(col[m - 1].value.clone());
+                col = &col[..m - 2];
             }
             let written = col[..j].iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
             heads.push(text(&label.unwrap_or_else(|| heading_of(&written))));
-            cols.push((key, written));
+            cols.push((key, written, j, col));
         }
         let n = {
             let app = self.app.as_mut().unwrap();
             app.tables += 1;
             app.tables
         };
-        let row = self.define(&Tok::word(&format!("__row{}", n), "row"));
+        let row_tok = Tok::word(&format!("__row{}", n), "row");
+        let row = self.define(&row_tok);
         let mut cells: Vec<E> = vec![text(&kinds)];
-        cells.extend(cols.iter().map(|(key, written)| ex(Ex::Concat(vec![field(row.clone(), key, written)]))));
+        for (key, written, j, col) in cols {
+            if j == col.len() {
+                cells.push(ex(Ex::Concat(vec![field(row.clone(), &key, &written)])));
+            } else {
+                // iops with thousands separators: the field of the row, then the rest
+                let mut v = col[..j].to_vec();
+                v.push(Tok::word("of", "of"));
+                v.push(row_tok.clone());
+                v.extend(col[j..].iter().cloned());
+                let v = Rc::new(v);
+                self.keep.push(v.clone()); // memo keys point into it
+                let e = self.one_expr(&v[..], "a column of the table")?;
+                cells.push(ex(Ex::Concat(vec![e])));
+            }
+        }
         Ok(self.at(St::Eval(builtin(
             "app_show",
             vec![text("table"), row, items, ex(Ex::ListLit(heads)), ex(Ex::ListLit(cells))],

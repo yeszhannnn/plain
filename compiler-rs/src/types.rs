@@ -826,6 +826,30 @@ impl Checker {
         Ok(())
     }
 
+    /// A number, or money (for "with thousands separators").
+    fn numeric_or_money(&mut self, t: Ty, what: Msg, money: bool) -> Res<()> {
+        fn step(c: &mut Checker, t: &Ty, what: &Msg, money: bool, fin: bool) -> Res<bool> {
+            match c.con(t) {
+                None => {
+                    if fin {
+                        c.eq(t, &int(), what.clone())?;
+                    }
+                    Ok(fin)
+                }
+                Some(k) => {
+                    if !(k.name == "Int" || k.name == "Float") && !(money && k.name.starts_with("Money:")) {
+                        return c.fail(what(c));
+                    }
+                    Ok(true)
+                }
+            }
+        }
+        if !step(self, &t, &what, money, false)? {
+            self.defer(Box::new(move |c, fin| step(c, &t, &what, money, fin)), false);
+        }
+        Ok(())
+    }
+
     /// Run decide(con) once t is known; at the end use default() if it never becomes known.
     fn when_known(
         &mut self,
@@ -1946,6 +1970,11 @@ impl Checker {
                     &text_t(),
                     Rc::new(move |c| format!("Only text can be hashed as a password, and \"{}\" is {}.", sub3, c.words(&a03, false))),
                 )?;
+                Ok(text_t())
+            }
+            "thousands" | "bytes" | "percent" | "compact" => {
+                // a number; money too with thousands separators
+                self.numeric_or_money(a0, num_msg, n == "thousands")?;
                 Ok(text_t())
             }
             "upper" | "lower" | "trim" => {

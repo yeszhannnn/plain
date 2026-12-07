@@ -634,7 +634,7 @@ class Apps(unittest.TestCase):
         self.assertIn('<th scope="col"><button type="button">Name</button></th>', got[1][2])
         self.assertIn('<button type="button">IOPS</button>', got[1][2])
         self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td><b class="badge" data-v="Healthy">Healthy</b></td>'
-                      '<td class="num">1240</td></tr>', got[1][2])
+                      '<td class="num">1,240</td></tr>', got[1][2])
         self.assertIn('.badge[data-v="Rebalancing"]{--b:#f59e0b}', got[1][2])
         self.assertIn('<div class="card"><strong>eu-west</strong><b class="badge" data-v="Healthy">Healthy</b>'
                       '<span>SHD-EU-01</span></div>', got[1][2])

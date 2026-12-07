@@ -223,16 +223,22 @@ def table_piece(p, rest, show):
             p.err(f'There is no field "{show_toks(col)}".{near} The columns of a table are fields of what it shows.')
         key, j = names[0]
         label = None
-        if j < len(col):
-            if len(col) != j + 2 or not is_word(col[j], "as") or col[j + 1].kind != "STR":
-                p.err(bad)
-            label = col[j + 1].value
+        if len(col) >= j + 2 and is_word(col[-2], "as") and col[-1].kind == "STR":     # iops as "IOPS"
+            label, col = col[-1].value, col[:-2]
         written = " ".join(t.text for t in col[:j])
         heads.append(Text(heading_of(written) if label is None else label))
-        cols.append((key, written))
+        cols.append((key, written, col))
     p.app["tables"] += 1
-    row = p.define(Tok("WORD", f"__row{p.app['tables']}", "row"))
-    cells = [Text(kinds)] + [Concat([Field(row, key, written)]) for key, written in cols]
+    row_tok = Tok("WORD", f"__row{p.app['tables']}", "row")
+    row = p.define(row_tok)
+    cells = [Text(kinds)]
+    for key, written, col in cols:
+        j = p.kinds.match_field(col, 0)[0][1]
+        if j == len(col):
+            cells.append(Concat([Field(row, key, written)]))
+        else:       # iops with thousands separators: the field of the row, then the rest
+            cells.append(Concat([p.one_expr(col[:j] + [Tok("WORD", "of", "of"), row_tok] + col[j:],
+                                            "a column of the table")]))
     return show("table", row, items, ListLit(heads), ListLit(cells))
 
 

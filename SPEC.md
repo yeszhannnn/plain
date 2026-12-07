@@ -130,6 +130,10 @@ Precedence:
 | `the sine of x`, `the cosine of x`, `the tangent of x` | a decimal, the angle in radians |
 | `the logarithm of x` | the natural logarithm; of zero and negative numbers, an error |
 | `x with 2 decimals` | text with two digits after the point: `3.14159 with 2 decimals` → `3.14` |
+| `x with thousands separators` | text with a comma between each three digits: `1234567` → `1,234,567`, `1234567.5 dollars` → `1,234,567.50 dollars` |
+| `x as a percent` (`as a percentage`) | x times 100 with at most one decimal and `%`: `0.425` → `42.5%`, `1` → `100%` |
+| `x as bytes` | a size in bytes, in units of 1024: `512` → `512 B`, `1536` → `1.5 KB`, then `MB`, `GB`, `TB`, `PB` |
+| `x in compact form` (`in short form`) | a short number with one decimal at most: `950` → `950`, `4200` → `4.2K`, `2100000` → `2.1M`, then `B`, `T` |
 
 ### 3.4.1 Money
 
@@ -912,7 +916,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a title T` | a small title over a group of parts |
 | `say T`, `show T` | a line of text |
 | `show a card with A, B and C` | a card: A large on the first line, the others under it (with three or more, the last on the right in the accent color) |
-| `show a table of their shards with the columns name, zone and iops as "IOPS"` | a table of a list of things: a column for each field named, titled with the field's name (`shardId` is "Shard id") or the words after `as`; numbers on the right. A click on a column's title sorts by it (a second click, the other way), and a table of more than 5 rows gets a search box. On a phone a wide table scrolls sideways. |
+| `show a table of their shards with the columns name, zone and iops as "IOPS"` | a table of a list of things: a column for each field named (with an ending if it has one: `iops with thousands separators`), titled with the field's name (`shardId` is "Shard id") or the words after `as`; numbers on the right. A click on a column's title sorts by it (a second click, the other way), and a table of more than 5 rows gets a search box. On a phone a wide table scrolls sideways. |
 | `show a progress ring of X out of Y with the label T` | a ring filled X / Y (empty below 0, full above Y), with X, "/ Y" and the label beside it |
 | `show T as a badge` | T in a small colored pill with a dot, colored as the app says (above); also a line of a card (`show a card with the name of s, the state of s as a badge`) and a column of a table (`state as a badge`) |
 | `show a stat T with V` | a name on the left and its value on the right |

@@ -89,6 +89,8 @@ say the square root of 16.
 say 7 mod 3.
 say 2 to the power of 10.
 say 3.14159 with 2 decimals.
+say 1234567 with thousands separators.
+say 0.425 as a percent and then (1536 as bytes) and then (2100000 in compact form).
 ```
 
 `of` takes the nearest value: `the factorial of n minus 1` is `(the factorial of n) minus 1`.

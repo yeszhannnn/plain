@@ -21,7 +21,7 @@ from fractions import Fraction
 from decimal import Decimal
 from .errors import EngError
 from .types import BOOL, FLOAT, INT, RATIO, TEXT, desc
-from .values import JSON_WANTS, TIME_UNITS
+from .values import JSON_WANTS, NUMBER_FORMATS, TIME_UNITS
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNTIME_DIR = os.path.join(HERE, "runtime")
@@ -678,6 +678,14 @@ class Gen:
         if n.startswith("ui_"):
             kind = ["ui_heading", "ui_paragraph", "ui_button", "ui_field", "ui_password", "ui_link"].index(n)
             return self.call("ptr", "pl_ui_part", f"i32 {kind}, ptr {a}, ptr {vs[1] if len(vs) > 1 else 'null'}")
+        if n in NUMBER_FORMATS and at.name.startswith("Money:"):
+            text = self.call("ptr", "pl_to_text", f"i64 {self.to_slot(a, at)}, ptr {self.desc(at)}")
+            return self.call("ptr", "pl_group_digits", f"ptr {text}")
+        if n in NUMBER_FORMATS:
+            whole = at.name == "Int"
+            return self.call("ptr", "pl_format_number", f"double {self.conv(a, at, FLOAT) if not whole else '0.0'}, "
+                                                        f"i64 {a if whole else 0}, i32 {int(whole)}, "
+                                                        f"i32 {NUMBER_FORMATS.index(n)}")
         if n in ("upper", "lower", "trim", "words", "lines", "letters"):
             return self.call("ptr", f"pl_{n}", f"ptr {a}")
         if n == "or_else":           # the phone of ana defaulting to "none"

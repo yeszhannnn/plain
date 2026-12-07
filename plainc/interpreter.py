@@ -23,7 +23,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    Await)
 from .errors import EngError
 from .types import prune
-from .values import (app_piece, served_file, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
+from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
                      PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
                      app_manifest, app_icon, ui_page, ui_part, json_text, lines_of, lower,
                      text_same, to_data, upper, words_of, wrap, CURRENCY, half_away, html_escape, fill_template,
@@ -584,6 +584,11 @@ class Interpreter:
             salt = os.urandom(16)
             key = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), salt, 600000)
             return f"pbkdf2-sha256$600000${salt.hex()}${key.hex()}"
+        if n in NUMBER_FORMATS:
+            at = self.T(e.args[0])
+            if at.name.startswith("Money:"):           # 1,234,567.50 dollars
+                return group_digits(fmt(a, at))
+            return number_format(a, at.name == "Int", n)
         if n == "upper":
             return upper(a)
         if n == "lower":

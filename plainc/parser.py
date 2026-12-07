@@ -40,7 +40,8 @@ MOMENT_FIELDS = ["year", "month", "day", "hour", "minute", "second", "weekday"]
 POSTFIX_BUILTINS = {"SQUARED": "squared", "ROUNDED": "round", "ROUNDUP": "round_up", "ROUNDDOWN": "round_down",
                     "UPPER": "upper", "LOWER": "lower", "TRIMMED": "trim", "ASNUMBER": "to_int",
                     "ASDECIMAL": "to_float", "ASTEXT": "to_text", "EXACTLY": "to_exact",
-                    "HASHED_PW": "password_hash"}
+                    "HASHED_PW": "password_hash", "THOUSANDS": "thousands", "ASBYTES": "bytes",
+                    "ASPERCENT": "percent", "COMPACT": "compact"}
 INDEX_WORDS = {"item", "letter", "character"}
 SLICE_WORDS = {"items", "letters", "characters"}
 VALUE_MARKERS = {"find", "calculate", "compute", "get"}

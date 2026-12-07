@@ -530,12 +530,16 @@ pub fn cmp_words(op: &str) -> &'static str {
 }
 
 /// How builtins are written: "{0} rounded", "the square root of {0}" (plainc has the same table).
-const BUILTIN_FORMS: [(&str, &str); 110] = [
+const BUILTIN_FORMS: [(&str, &str); 114] = [
     ("squared", "{0} squared"),
     ("round", "{0} rounded"),
     ("round_up", "{0} rounded up"),
     ("round_down", "{0} rounded down"),
     ("upper", "{0} in uppercase"),
+    ("thousands", "{0} with thousands separators"),
+    ("bytes", "{0} as bytes"),
+    ("percent", "{0} as a percent"),
+    ("compact", "{0} in compact form"),
     ("lower", "{0} in lowercase"),
     ("trim", "{0} trimmed"),
     ("to_int", "{0} as a number"),

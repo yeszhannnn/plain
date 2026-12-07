@@ -54,6 +54,41 @@ def fmt_float(x):
     return s
 
 
+NUMBER_FORMATS = ("thousands", "bytes", "percent", "compact")
+
+
+def plain_number(text):
+    """12.0 -> 12, -0 -> 0"""
+    text = text[:-2] if text.endswith(".0") else text
+    return "0" if text == "-0" else text
+
+
+def group_digits(text):
+    """The digits a text starts with, in groups of three: 1234567.5 -> 1,234,567.5, also money (runtime/text.c)."""
+    sign, text = ("-", text[1:]) if text.startswith("-") else ("", text)
+    digits = len(text) - len(text.lstrip("0123456789"))
+    if digits == 0 or text[digits:digits + 1] == "e":
+        return sign + text
+    head = text[:digits]
+    return sign + ",".join(head[max(0, k - 3):k] for k in range(len(head) % 3 or 3, len(head) + 1, 3)) + text[digits:]
+
+
+def number_format(x, whole, mode):
+    """x with thousands separators, as bytes, as a percent, in compact form (runtime/text.c: pl_format_number)."""
+    if mode == "thousands":
+        return group_digits(str(x) if whole else fmt_float(float(x)))
+    v = float(x)
+    if mode == "percent":
+        return plain_number(f"{v * 100:.1f}") + "%"
+    units, step = (("B", "KB", "MB", "GB", "TB", "PB"), 1024) if mode == "bytes" else (("", "K", "M", "B", "T"), 1000)
+    i = 0
+    while abs(v) >= step and i < len(units) - 1:
+        v /= step
+        i += 1
+    text = plain_number(f"{v:.0f}" if i == 0 and (whole or mode == "bytes") else f"{v:.1f}")
+    return text + (" " if mode == "bytes" else "") + units[i]
+
+
 def wrap(n):
     """64-bit wrap-around, like the machine code."""
     return ((n + 2 ** 63) % 2 ** 64) - 2 ** 63

@@ -502,6 +502,23 @@
     "ASTEXT": [
       "as text"
     ],
+    "THOUSANDS": [
+      "with thousands separators",
+      "with thousand separators",
+      "with thousands separator"
+    ],
+    "ASBYTES": [
+      "as bytes"
+    ],
+    "ASPERCENT": [
+      "as percent",
+      "as percentage"
+    ],
+    "COMPACT": [
+      "in compact form",
+      "in short form",
+      "as compact number"
+    ],
     "UI_PAGE": [
       "page titled"
     ],

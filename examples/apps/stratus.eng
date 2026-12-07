@@ -21,7 +21,7 @@ on the "Overview" screen
   show a heading "Overview".
   side by side
     show a stat "Shards" with the number of items in their shards.
-    show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards).
+    show a stat "Total IOPS" with the sum of (the iops of s for every s in their shards) with thousands separators.
     show a stat "Rebalancing" with the number of items in (every s in their shards where the state of s is "Rebalancing").
   that's all.
   show a title "Busiest shards".
@@ -34,7 +34,7 @@ that's all.
 
 on the "Shards" screen
   show a heading "Shards".
-  show a table of their shards with the columns name, zone, state as a badge and iops as "IOPS".
+  show a table of their shards with the columns name, zone, state as a badge and iops with thousands separators as "IOPS".
   show a title "By zone".
   in three columns
     for every shard in their shards, show a card with the zone of shard, the state of shard as a badge and the name of shard.
