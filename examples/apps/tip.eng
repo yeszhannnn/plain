@@ -9,7 +9,7 @@ serve the files in the folder "public".
 when someone opens the app, set their percent to 15.
 
 on the "Tip" screen
-  show a picture "logo.svg".
+  show a picture "logo.svg" as decoration.
   show a heading "Split the bill".
   show a decimal box "Bill" as their bill.
   show a number box "Tip, %" as their percent.

@@ -4222,7 +4222,77 @@ fn look_classes(a: &AppInfo) -> String {
 /// CSS made from the app's description: its font, then the colors of its badges.
 fn look_css(a: &AppInfo) -> String {
     let font = if a.font.is_empty() { String::new() } else { format!(":root{{--font:{}}}", a.font) };
-    font + &badge_css(&a.badges)
+    accent_css(a) + &font + &badge_css(a)
+}
+
+/// The background, the cards and the text of each theme (app.css): what text in a color has to be read on.
+fn surfaces(theme: &str) -> (&'static str, &'static str, &'static str) {
+    if theme == "dark" {
+        ("#0b0b0d", "#17171b", "#f4f4f5")
+    } else {
+        ("#f5f6f8", "#ffffff", "#111827")
+    }
+}
+
+fn hex_channels(color: &str) -> [i64; 3] {
+    [1, 3, 5].map(|i| i64::from_str_radix(&color[i..i + 2], 16).unwrap_or(0))
+}
+
+/// The relative luminance of a color like "#22c55e" (WCAG 2).
+fn luminance(color: &str) -> f64 {
+    let channel = |x: i64| {
+        let x = x as f64 / 255.0;
+        if x <= 0.04045 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [r, g, b] = hex_channels(color);
+    0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+fn contrast(a: &str, b: &str) -> f64 {
+    let (x, y) = (luminance(a), luminance(b));
+    let (low, high) = if x <= y { (x, y) } else { (y, x) };
+    (high + 0.05) / (low + 0.05)
+}
+
+/// Color a with k percent of color b, as CSS color-mix in sRGB does.
+fn mix(a: &str, b: &str, k: i64) -> String {
+    let (x, y) = (hex_channels(a), hex_channels(b));
+    let c: Vec<String> = (0..3).map(|i| format!("{:02x}", (x[i] * (100 - k) + y[i] * k + 50) / 100)).collect();
+    format!("#{}", c.concat())
+}
+
+/// The color, moved toward black or white only as far as it takes to be read on each of under (4.5 : 1).
+fn readable(color: &str, toward: &str, under: &[&str]) -> String {
+    for k in 0..=100 {
+        let c = mix(color, toward, k);
+        if under.iter().all(|s| contrast(&c, s) >= 4.5) {
+            return c;
+        }
+    }
+    toward.to_string()
+}
+
+/// The accent as text (links, the screen one is on) and under the ink of buttons, each readable (WCAG AA).
+fn accent_css(a: &AppInfo) -> String {
+    let (bg, card, _) = surfaces(&a.theme);
+    let text = readable(&a.accent, if a.theme == "dark" { "#ffffff" } else { "#000000" }, &[bg, card]);
+    let fill = readable(&a.accent, if a.ink == "#ffffff" { "#000000" } else { "#ffffff" }, &[a.ink.as_str()]);
+    let mut shades = Vec::new();
+    if text != a.accent {
+        shades.push(format!("--accent-text:{}", text));
+    }
+    if fill != a.accent {
+        shades.push(format!("--accent-fill:{}", fill));
+    }
+    if shades.is_empty() {
+        String::new()
+    } else {
+        format!(":root{{{}}}", shades.join(";"))
+    }
 }
 
 fn is_font_name(s: &str) -> bool {
@@ -4410,13 +4480,32 @@ fn as_badge(toks: &[Tok]) -> (&[Tok], bool) {
 }
 
 /// The color of each badge the app names, as CSS: .badge[data-v="Healthy"]{--b:#22c55e}.
-fn badge_css(badges: &IndexMap<String, String>) -> String {
+fn badge_css(a: &AppInfo) -> String {
     let quoted = |t: &str| -> String {
         t.chars()
             .map(|c| if c.is_ascii_alphanumeric() || " _-".contains(c) { c.to_string() } else { format!("\\{:x} ", c as u32) })
             .collect()
     };
-    badges.iter().map(|(t, c)| format!(".badge[data-v=\"{}\"]{{--b:{}}}", quoted(t), c)).collect()
+    let (bg, card, fg) = surfaces(&a.theme);
+    let toward = if a.theme == "dark" { "#ffffff" } else { "#000000" };
+    let words = |c: &str| readable(&mix(c, fg, 28), toward, &[mix(bg, c, 16).as_str(), mix(card, c, 16).as_str()]);
+    a.badges.iter().map(|(t, c)| format!(".badge[data-v=\"{}\"]{{--b:{};--bt:{}}}", quoted(t), c, words(c))).collect()
+}
+
+const WORDED: [&str; 10] = ["heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "choice", "popup"];
+const VAGUE_LINKS: [&str; 13] = [
+    "here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go", "details", "more details", "see more",
+];
+
+/// Whether these sentences show a heading (as written, or already made into a part of the page).
+fn has_heading(stmts: &[S]) -> bool {
+    walk(stmts).iter().any(|st| match &st.k {
+        St::Eval(e) => app_marker(e, "app_show").is_some_and(|a| matches!(&a[0].k, Ex::Text(t) if t == "heading")),
+        St::Reply { parts, .. } => {
+            parts.first().and_then(|p| app_marker(p, "app_piece")).is_some_and(|a| matches!(&a[0].k, Ex::Text(t) if t == "heading"))
+        }
+        _ => false,
+    })
 }
 
 fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
@@ -5136,14 +5225,31 @@ impl<'a> Parser<'a> {
                 Ok(show(self, "stat", vec![name, value]))
             }
             "picture" => {
-                if rest.len() != 1 || rest[0].kind != "STR" {
-                    return self.err("Write it like: show a picture \"logo.png\" (a file in the served folder, or an address).");
+                if rest.is_empty() || rest[0].kind != "STR" {
+                    return self.err("Write it like: show a picture \"logo.png\" described as \"The Tip logo\" (a file in the served folder, or an address).");
                 }
-                let mut src = rest[0].value.clone();
+                let written = rest[0].value.clone();
+                let mut src = written.clone();
                 if !(src.starts_with('/') || src.starts_with("http://") || src.starts_with("https://")) {
                     src = format!("/{}", src);
                 }
-                Ok(show(self, "picture", vec![text(&src)]))
+                if rest.len() == 1 {
+                    return self.err(format!(
+                        "A picture needs words for people who can't see it: show a picture \"{}\" described as \"What it shows\". A picture that only decorates: show a picture \"{}\" as decoration.",
+                        written, written
+                    ));
+                }
+                if rest.len() == 3 && rest[1].is_word(&["as"]) && rest[2].is_word(&["decoration"]) {
+                    return Ok(show(self, "picture", vec![text(&src), text("")]));
+                }
+                if rest.len() < 4 || !rest[1].is_word(&["described"]) || !rest[2].is_word(&["as"]) {
+                    return self.err(format!(
+                        "Write it like: show a picture \"{}\" described as \"What it shows\", or show a picture \"{}\" as decoration.",
+                        written, written
+                    ));
+                }
+                let alt = self.text_of(&rest[3..], "what the picture shows")?;
+                Ok(show(self, "picture", vec![text(&src), alt]))
             }
             "link" => {
                 let to = rest.iter().position(|t| t.kind == "TO");
@@ -5340,6 +5446,26 @@ impl<'a> Parser<'a> {
                                 format!("A {} is shown on a screen: put it in on the \"...\" screen, or in a part of your own (to show a shard tile for a shard ... that's all).", shown),
                                 &s,
                             ));
+                        }
+                        // the words of the part when they are written in the program ("Save", or "Save" made into text)
+                        let said = match args.first().map(|a| &a.k) {
+                            Some(Ex::Text(t)) => Some(t.trim().to_string()),
+                            Some(Ex::Concat(xs)) if xs.len() == 1 => match &xs[0].k {
+                                Ex::Text(t) => Some(t.trim().to_string()),
+                                _ => None,
+                            },
+                            _ => None,
+                        };
+                        if said.as_deref() == Some("") && WORDED.contains(&kind.as_str()) {
+                            return Err(fail(format!("A {} needs words: they are what people read and what a screen reader says.", kind), &s));
+                        }
+                        if let Some(w) = said.as_ref().filter(|_| kind == "link") {
+                            if VAGUE_LINKS.contains(&w.to_lowercase().trim_matches(|c| " .!?:".contains(c))) {
+                                return Err(fail(
+                                    format!("A link says where it goes: \"{}\" says nothing on its own, and screen readers list links by their words. Write it like: show a link \"Pricing\" to \"/pricing\".", w),
+                                    &s,
+                                ));
+                            }
                         }
                         if kind.ends_with(" chart") {
                             // the points of the chart are worked out on the screen
@@ -5659,7 +5785,12 @@ impl<'a> Parser<'a> {
         for s in &screens {
             let name = cond_of(s);
             let path = names[&name].clone();
-            let b = convert(self, &ctx, body_of(s), "screen", &name, &mut buttons, &mut inputs)?;
+            let unnamed = !has_heading(&body_of(s)) && !screen_parts[&name].values().any(|sig| has_heading(&sig.body.borrow()));
+            let mut b = convert(self, &ctx, body_of(s), "screen", &name, &mut buttons, &mut inputs)?;
+            if unnamed {
+                // a screen reader starts with the screen's heading: its name, for it alone
+                b.insert(0, at(St::Reply { parts: vec![piece("screen name", vec![text(&name)])], buttons: vec![] }, s));
+            }
             let mut first: Vec<S> = Vec::new();
             if let Some(st) = starts.first() {
                 let started = self.app_var("__started", "their start");

@@ -928,7 +928,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show T as a badge` | T in a small colored pill with a dot, colored as the app says (above); also a line of a card (`show a card with the name of s, the state of s as a badge`) and a column of a table (`state as a badge`) |
 | `show a stat T with V` | a name on the left and its value on the right |
 | `show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards` | a chart (below); the title in quotes is optional |
-| `show a picture "logo.png"` | a picture; a name without `/` or `http` is a file in the served folder |
+| `show a picture "logo.png" described as "The Shop logo"` | a picture; a name without `/` or `http` is a file in the served folder. The words after `described as` are what a screen reader says; a picture that only decorates is `show a picture "wave.png" as decoration` |
 | `show a link T to U` | a link |
 | `show a text box "Label" as their name` | a box to type in; what is in `their name` is shown in it, and a tap puts what was typed there |
 | `show a number box "Label" as their age`, `show a decimal box …` | the same for a whole number or a decimal (what is not a number becomes 0); phones show a keyboard of digits |
@@ -962,6 +962,22 @@ Ready parts: the package `parts` (`use the package "parts".`) has `show a page t
 `show a number summary of numbers` (count, total, average, lowest, highest; an empty state for none),
 `show a fact list of names and values`, `show a step list of steps`, `show a bullet list of entries`,
 `show a tally of values` (how many times each comes) and `show a share of 3 out of 8 titled "Healthy"`.
+
+Accessible by default. The compiler checks what a person who can't see well, can't see at all or doesn't use a
+mouse needs, and makes what it can:
+
+- Contrast: text in the accent color (links, the screen one is on in the navigation bar, the last line of a card, the
+  focus ring) and the button's own color under its words are moved toward black or white only as far as it takes to
+  read at 4.5 : 1 (WCAG AA) on the theme's background and cards, and each badge's words on its tint the same way. The
+  accent stays as written for rings, charts and lines. The themes' own grays and reds read at 4.5 : 1 too.
+- Words: a heading, title, button, link, stat, box, choice and popup need words ("A button needs words: ..."); a
+  picture needs `described as "…"` or `as decoration`; a link's words say where it goes, so `here`, `click here`,
+  `more`, `read more`, … are errors.
+- Screen readers: a screen without a heading gets one with the screen's name that only screen readers find; a popup
+  is said once through a live region; a wrong box says its message (`aria-describedby`, `aria-invalid`); the screen one
+  is on is `aria-current`; tabs, sections, dialogs and tables say what they are; icons and rings are not read twice.
+- Keyboard: every part is a real link, button or box, so Tab reaches it; tabs move with the arrow keys; a dialog keeps
+  the focus inside and Escape closes it; the focus is always shown; on a new screen it goes to the heading.
 
 Boxes that check themselves. After a box's name, a comma and the checks it makes (joined with `,` or `and`):
 

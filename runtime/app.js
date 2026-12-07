@@ -86,6 +86,20 @@
     if (d.querySelector("[aria-invalid=true]")) d.showModal();
   });
   document.querySelectorAll("form").forEach(function (f) { f.noValidate = true; });
+  // A popup is said by screen readers through one region that stays on the page, a moment after the screen comes:
+  // text that is already there when a page loads is not said.
+  var said = document.getElementById("said"), pop = document.querySelector(".popup");
+  if (!said) {
+    said = document.body.appendChild(document.createElement("div"));
+    said.id = "said";
+    said.className = "sr";
+    said.setAttribute("role", "status");
+  }
+  if (pop) {
+    pop.removeAttribute("role");
+    pop.setAttribute("aria-hidden", "true");
+    setTimeout(function () { said.textContent = pop.textContent; }, 300);
+  } else said.textContent = "";
   };
   start();
   // Boxes that check themselves: a tap checks the boxes it uses (data-checks) before it is sent. A wrong box gets

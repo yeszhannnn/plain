@@ -131,7 +131,7 @@ An app is a program with screens. What it can say:
 | `show a card with A, B and C.` | a card: the first line large, the others under it |
 | `show a progress ring of X out of Y with the label "…".` | a ring filled X / Y |
 | `show a stat "Total" with X.` | a name and a value on one line |
-| `show a picture "logo.png".`, `show a link "Help" to "/help".` | a picture and a link |
+| `show a picture "logo.png" described as "The Shop logo".`, `show a link "Help" to "/help".` | a picture and a link |
 | `show a text box "Name" as their name.` | also `number box`, `decimal box`, and `show a choice "Category" of "A", "B" and "C" as their category`; what is typed is kept in `their …` |
 | `show a button "Save".` | a button; it needs `when someone taps "Save"` |
 | `when someone taps "Save" … that's all.` | what a tap does; the boxes of that screen are already read into their names |

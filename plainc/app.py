@@ -310,8 +310,51 @@ def look_classes(app):
 
 
 def look_css(app):
-    """CSS made from the app's description: its font, then the colors of its badges."""
-    return (f':root{{--font:{app["font"]}}}' if app["font"] else "") + badge_css(app["badges"])
+    """CSS made from the app's description: the accent made readable, its font, then the colors of its badges."""
+    return accent_css(app) + (f':root{{--font:{app["font"]}}}' if app["font"] else "") + badge_css(app)
+
+
+# The background, the cards and the text of each theme (app.css): what text in a color has to be read on.
+SURFACES = {"light": ("#f5f6f8", "#ffffff", "#111827"), "dark": ("#0b0b0d", "#17171b", "#f4f4f5")}
+
+
+def luminance(color):
+    """The relative luminance of a color like "#22c55e" (WCAG 2)."""
+    def channel(x):
+        x = x / 255
+        return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
+    r, g, b = (int(color[i:i + 2], 16) for i in (1, 3, 5))
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+
+
+def contrast(a, b):
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+def mix(a, b, k):
+    """Color a with k percent of color b, as CSS color-mix in sRGB does."""
+    return "#" + "".join(f"{(int(a[i:i + 2], 16) * (100 - k) + int(b[i:i + 2], 16) * k + 50) // 100:02x}"
+                         for i in (1, 3, 5))
+
+
+def readable(color, toward, under, need=4.5):
+    """The color, moved toward black or white only as far as it takes to be read on each of under (4.5 : 1)."""
+    for k in range(101):
+        c = mix(color, toward, k)
+        if all(contrast(c, s) >= need for s in under):
+            return c
+    return toward
+
+
+def accent_css(app):
+    """The accent as text (links, the screen one is on) and under the ink of buttons, each readable (WCAG AA)."""
+    bg, card, _ = SURFACES[app["theme"]]
+    accent, ink = app["accent"], app["ink"]
+    text = readable(accent, "#ffffff" if app["theme"] == "dark" else "#000000", (bg, card))
+    fill = readable(accent, "#000000" if ink == "#ffffff" else "#ffffff", (ink,))
+    shades = ([f"--accent-text:{text}"] if text != accent else []) + ([f"--accent-fill:{fill}"] if fill != accent else [])
+    return f':root{{{";".join(shades)}}}' if shades else ""
 
 
 def table_piece(p, rest, show):
@@ -399,11 +442,15 @@ def color_of(p, color):
           f'{", ".join(ACCENTS)}, or one written like "#22c55e".')
 
 
-def badge_css(badges):
-    """The color of each badge the app names, as CSS: .badge[data-v="Healthy"]{--b:#22c55e}."""
+def badge_css(app):
+    """The color of each badge the app names, and its text made readable on its tint, as CSS:
+    .badge[data-v="Healthy"]{--b:#22c55e;--bt:#15803d}."""
     def quoted(text):
         return "".join(c if c.isascii() and (c.isalnum() or c in " _-") else f"\\{ord(c):x} " for c in text)
-    return "".join(f'.badge[data-v="{quoted(t)}"]{{--b:{c}}}' for t, c in badges.items())
+    bg, card, fg = SURFACES[app["theme"]]
+    toward = "#ffffff" if app["theme"] == "dark" else "#000000"
+    words = lambda c: readable(mix(c, fg, 28), toward, (mix(bg, c, 16), mix(card, c, 16)))
+    return "".join(f'.badge[data-v="{quoted(t)}"]{{--b:{c};--bt:{words(c)}}}' for t, c in app["badges"].items())
 
 
 def as_badge(toks):
@@ -620,12 +667,21 @@ def app_piece(p, toks):
             p.err('Write it like: show a stat "Total time" with the sum of minutes.')
         return show("stat", text_of(p, rest[:cut], "the name of the stat"), text_of(p, rest[cut + 1:], "the stat"))
     if w == "picture":
-        if len(rest) != 1 or rest[0].kind != "STR":
-            p.err('Write it like: show a picture "logo.png" (a file in the served folder, or an address).')
+        if not rest or rest[0].kind != "STR":
+            p.err('Write it like: show a picture "logo.png" described as "The Tip logo" (a file in the served folder, '
+                  'or an address).')
         src = rest[0].value
         if not re.match(r"(/|https?://)", src):
             src = "/" + src
-        return show("picture", Text(src))
+        if len(rest) == 1:
+            p.err(f'A picture needs words for people who can\'t see it: show a picture "{rest[0].value}" described as '
+                  f'"What it shows". A picture that only decorates: show a picture "{rest[0].value}" as decoration.')
+        if len(rest) == 3 and is_word(rest[1], "as") and is_word(rest[2], "decoration"):
+            return show("picture", Text(src), Text(""))
+        if len(rest) < 4 or not is_word(rest[1], "described") or not is_word(rest[2], "as"):
+            p.err(f'Write it like: show a picture "{rest[0].value}" described as "What it shows", or show a picture '
+                  f'"{rest[0].value}" as decoration.')
+        return show("picture", Text(src), text_of(p, rest[3:], "what the picture shows"))
     if w == "link":
         to = next((i for i, t in enumerate(rest) if t.kind == "TO"), None)
         if to is None or to == 0:
@@ -657,6 +713,29 @@ def app_piece(p, toks):
 
 
 # ── turning an app into the rules of a site ──
+
+WORDED = ("heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "choice", "popup")
+VAGUE_LINKS = {"here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go",
+               "details", "more details", "see more"}
+
+
+def written(e):
+    """The words of a part when they are written in the program ("Save", or "Save" made into text), else None."""
+    if isinstance(e, Concat) and len(e.parts) == 1:
+        e = e.parts[0]
+    return e.value.strip() if isinstance(e, Text) else None
+
+
+def has_heading(stmts):
+    """Whether these sentences show a heading (as written, or already made into a part of the page)."""
+    for st in walk_stmts(stmts):
+        if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and st.expr.args[0].value == "heading":
+            return True
+        if isinstance(st, Reply) and st.parts and is_app_marker(st.parts[0], "app_piece") and \
+                isinstance(st.parts[0].args[0], Text) and st.parts[0].args[0].value == "heading":
+            return True
+    return False
+
 
 def lower(root, p):
     """Replace screens, taps and the start of the app with the rules of a site."""
@@ -774,6 +853,12 @@ def lower(root, p):
                     shown = "progress ring" if kind == "ring" else kind
                     fail(f'A {shown} is shown on a screen: put it in on the "..." screen, or in a part of your own '
                          f'(to show a shard tile for a shard ... that\'s all).', s)
+                said = written(args[0]) if args else None
+                if said == "" and kind in WORDED:
+                    fail(f'A {kind} needs words: they are what people read and what a screen reader says.', s)
+                if kind == "link" and said is not None and said.lower().strip(" .!?:") in VAGUE_LINKS:
+                    fail(f'A link says where it goes: "{said}" says nothing on its own, and screen readers list links by '
+                         f'their words. Write it like: show a link "Pricing" to "/pricing".', s)
                 if kind.endswith(" chart"):       # the points of the chart are worked out on the screen
                     out.append(at(Reply([piece("chart start", [args[1]])]), s))
                     out.append(at(Reply([Builtin("app_piece", [Text(kind), args[0]])]), s))
@@ -895,7 +980,10 @@ def lower(root, p):
     for s in screens:
         name = s.cond.args[0].value
         path = names[name]
+        unnamed = not has_heading(s.body) and not any(has_heading(sig.body) for sig in screen_parts[name].values())
         body = convert(s.body, "screen", name)
+        if unnamed:                       # a screen reader starts with the screen's heading: its name, for it alone
+            body = [at(Reply([piece("screen name", [Text(name)])]), s)] + body
         first = []
         if starts:
             first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),

@@ -665,7 +665,7 @@ class Apps(unittest.TestCase):
         self.assertIn('<button type="button">IOPS</button>', got[1][2])
         self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td><b class="badge" data-v="Healthy">Healthy</b></td>'
                       '<td class="num">1,240</td></tr>', got[1][2])
-        self.assertIn('.badge[data-v="Rebalancing"]{--b:#f59e0b}', got[1][2])
+        self.assertIn('.badge[data-v="Rebalancing"]{--b:#f59e0b;--bt:#f5b64d}', got[1][2])
         self.assertIn('<div class="card"><strong>eu-west</strong><b class="badge" data-v="Healthy">Healthy</b>'
                       '<span>SHD-EU-01</span></div>', got[1][2])
         self.assertIn('<script>(function () {', got[1][2])
@@ -918,6 +918,35 @@ class Apps(unittest.TestCase):
         self.assertEqual(got[3][:2], (303, "/one"))
         self.assertIn("<h2>Notes</h2>\n<p>hi</p>\n<label>", got[4][2])
         exe = os.path.join(BUILD, "own-parts")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(browse([exe], steps, BUILD), got)
+        if os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(browse([exe + "-rs"], steps, BUILD), got)
+
+    def test_accessible_by_default(self):
+        """Text in the accent and on buttons is readable (4.5 : 1), badges too; a screen without a heading gets one
+        for screen readers; a picture says what it shows; the same page from every compiler."""
+        program = os.path.join(BUILD, "a11y.eng")
+        with open(program, "w") as f:
+            f.write('the app uses a light theme with the accent color blue.\n'
+                    'a badge saying "Slow" is yellow.\n'
+                    'on the "Home" screen\n  show a picture "logo.png" described as "The Shop logo".\n'
+                    '  show a picture "wave.png" as decoration.\n  show "Slow" as a badge.\n'
+                    '  show a link "Pricing" to "/pricing".\nthat\'s all.\n'
+                    'on the "About" screen\n  show a heading "About us".\nthat\'s all.\n')
+        steps = [("GET", "/home", {}), ("GET", "/about", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        home = got[0][2]
+        self.assertIn(':root{--accent-text:#326dcf;--accent-fill:#3472d8}.badge[data-v="Slow"]{--b:#eab308;--bt:#83670d}',
+                      home)
+        self.assertIn('<h1 class="sr">Home</h1>\n<img src="/logo.png" alt="The Shop logo">\n<img src="/wave.png" alt="">',
+                      home)
+        self.assertNotIn('class="sr">About', got[1][2])
+        from plainc.app import contrast
+        for text, under in [("#326dcf", "#f5f6f8"), ("#326dcf", "#ffffff"), ("#ffffff", "#3472d8"), ("#676d7b", "#eef0f3")]:
+            self.assertGreaterEqual(contrast(text, under), 4.5, (text, under))
+        exe = os.path.join(BUILD, "a11y")
         engc.build(engc.compile_file(program), exe)
         self.assertEqual(browse([exe], steps, BUILD), got)
         if os.path.exists(PLAIN_RS):
@@ -2221,6 +2250,13 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('on the "A" screen\n  show a picture "logo.png".\nthat\'s all.\n',
+     'A picture needs words for people who can\'t see it: show a picture "logo.png" described as "What it shows". '
+     'A picture that only decorates: show a picture "logo.png" as decoration.'),
+    ('on the "A" screen\n  show a button "".\nthat\'s all.\nwhen someone taps "", say 1.\n',
+     'A button needs words: they are what people read and what a screen reader says.'),
+    ('on the "A" screen\n  show a link "click here" to "/help".\nthat\'s all.\n',
+     'A link says where it goes: "click here" says nothing on its own'),
     ('to show a tile, say "x".\non the "A" screen\n  say "a".\nthat\'s all.\nshow a tile.\n',
      '"show a tile" is a part of your own: it is shown on a screen'),
     ('to show a tile, say "x".\nto greet someone, show a tile.\non the "A" screen\n  show a tile.\nthat\'s all.\n',

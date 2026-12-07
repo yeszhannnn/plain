@@ -1793,6 +1793,8 @@ def app_piece(kind, parts):
         return "</dialog>"
     if kind == "heading":
         return f"<h1>{icon(nth(parts, 1))}{e(parts[0])}</h1>"
+    if kind == "screen name":
+        return f'<h1 class="sr">{e(parts[0])}</h1>'
     if kind == "title":
         return f"<h2>{icon(nth(parts, 1))}{e(parts[0])}</h2>"
     if kind == "text":
@@ -1820,14 +1822,14 @@ def app_piece(kind, parts):
         done = 0 if t <= 0 else int(v / t * 1000)
         done = max(0, min(done, 1000))
         dash = done * RING_LENGTH // 1000
-        return ('<div class="ring"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/>'
+        return ('<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52"/>'
                 f'<circle class="done" cx="60" cy="60" r="52" stroke-dasharray="{dash // 100}.{dash % 100:02d} 326.73"/>'
                 f"</svg><div><b>{e(value)}</b><small>/ {e(total)}</small>"
                 + (f"<span>{e(label)}</span>" if label else "") + "</div></div>")
     if kind == "stat":
         return f'<div class="stat"><span>{icon(nth(parts, 2))}{e(parts[0])}</span><b>{e(parts[1])}</b></div>'
     if kind == "picture":
-        return f'<img src="{e(parts[0])}" alt="">'
+        return f'<img src="{e(parts[0])}" alt="{e(nth(parts, 1))}">'
     if kind == "link":
         return f'<a class="link" href="{e(parts[1])}">{icon(nth(parts, 2))}{e(parts[0])}</a>'
     if kind == "button":

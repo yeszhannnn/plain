@@ -422,7 +422,8 @@ that's all.
   `a badge saying "Healthy" is green, "Degraded" is red.`),
   `show a bar chart "IOPS by zone" of the iops of s by the zone of s for every s in their shards` (also `line chart`,
   `pie chart`; the same labels are added up, so `a pie chart of 1 by the state of s …` counts),
-  `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
+  `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`,
+  `show a picture "x.png" described as "What it shows"` (or `as decoration`),
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.
 - Boxes check themselves: `show a text box "Code" as their code, required, like "SHD-[0-9]{2}", or say "Like SHD-12.".`
@@ -438,6 +439,9 @@ that's all.
   `SPEC.md`; a wrong one gets "Did you mean …?".
 - `when someone taps "Save"`: the boxes of that screen are already in their names. `show a popup "…"` shows a
   message once; `go to the "X" screen` picks the next screen (without it the same screen shows again).
+- Accessible by default: the compiler makes the accent's shades readable (4.5 : 1) for links and buttons, and each
+  badge's text; a picture needs `described as "…"` or `as decoration`; parts need words, and a link's words say
+  where it goes (not "here"). A screen without a heading gets one for screen readers.
 - Screens change without loading the page again (a short fade, a loading bar, Back works); nothing to write for it.
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider

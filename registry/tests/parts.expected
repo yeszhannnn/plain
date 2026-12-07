@@ -23,5 +23,5 @@
 <div class="stat"><span>Healthy</span><b>2</b></div>
 <div class="stat"><span>Degraded</span><b>1</b></div>
 </div>
-<div class="ring"><svg viewBox="0 0 120 120"><circle class="track" cx="60" cy="60" r="52"/><circle class="done" cx="60" cy="60" r="52" stroke-dasharray="217.60 326.73"/></svg><div><b>2</b><small>/ 3</small><span>Healthy</span></div></div>
+<div class="ring"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="track" cx="60" cy="60" r="52"/><circle class="done" cx="60" cy="60" r="52" stroke-dasharray="217.60 326.73"/></svg><div><b>2</b><small>/ 3</small><span>Healthy</span></div></div>
 </form></main>
