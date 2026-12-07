@@ -29,14 +29,26 @@ ACCENTS = {"neon green": ("#39ff14", "#000000"), "green": ("#22c55e", "#000000")
            "indigo": ("#6366f1", "#ffffff"), "purple": ("#a855f7", "#ffffff"), "pink": ("#ec4899", "#ffffff"),
            "red": ("#ef4444", "#ffffff"), "orange": ("#f97316", "#000000"), "amber": ("#f59e0b", "#000000"),
            "yellow": ("#eab308", "#000000"),
-           "gray": ("#6b7280", "#ffffff"), "black": ("#111111", "#ffffff"), "white": ("#ffffff", "#000000")}
+           "gray": ("#6b7280", "#ffffff"), "black": ("#111111", "#ffffff"), "white": ("#ffffff", "#000000"),
+           "violet": ("#8b5cf6", "#ffffff"), "fuchsia": ("#d946ef", "#ffffff"), "rose": ("#f43f5e", "#ffffff"),
+           "crimson": ("#dc2626", "#ffffff"), "coral": ("#fb7185", "#000000"), "sky": ("#0ea5e9", "#000000"),
+           "navy": ("#1e40af", "#ffffff"), "emerald": ("#10b981", "#000000"), "mint": ("#2dd4bf", "#000000"),
+           "slate": ("#64748b", "#ffffff")}
 
 # Words people use for a color, and the accent color nearest to each.
-COLOR_WORDS = {"azure": "blue", "charcoal": "black", "cobalt": "blue", "crimson": "red",
-               "emerald": "green", "gold": "yellow", "golden": "yellow", "grey": "gray", "jade": "green",
-               "lavender": "purple", "magenta": "pink", "mint": "teal", "navy": "indigo", "olive": "lime",
-               "rose": "pink", "ruby": "red", "sapphire": "blue", "scarlet": "red", "silver": "gray", "sky": "cyan",
-               "slate": "gray", "turquoise": "teal", "violet": "purple"}
+COLOR_WORDS = {"azure": "blue", "charcoal": "black", "cobalt": "blue", "gold": "yellow", "golden": "yellow",
+               "grey": "gray", "jade": "emerald", "lavender": "violet", "magenta": "fuchsia", "olive": "lime",
+               "ruby": "crimson", "salmon": "coral", "sapphire": "blue", "scarlet": "red", "silver": "slate",
+               "turquoise": "teal"}
+
+# How an app can look besides its colors: "the app uses glass cards", "a compact layout", "sharp corners", a font.
+CARDS = ("glass", "outlined", "flat")
+LAYOUTS = ("compact", "spacious")
+FONTS = {"serif": "var(--serif)", "monospace": "var(--mono)", "mono": "var(--mono)", "rounded": "var(--rounded)",
+         "system": ""}
+LOOK_HELP = ('Write it like: the app uses a dark theme with the accent color blue, the app uses glass cards (or outlined '
+             'or flat), a compact layout (or spacious), sharp corners, the font "Inter" (or a serif, monospace or '
+             'rounded font), the style "style.css", or: the app uses the full width.')
 
 
 def close(word, pool):
@@ -54,7 +66,14 @@ def nearest_color(words):
     for w in reversed(words):
         if w in COLOR_WORDS:
             return COLOR_WORDS[w]
-    return close(" ".join(words), ACCENTS)
+    whole = close(" ".join(words), ACCENTS)
+    if whole:
+        return whole
+    for w in reversed(words):        # electric violett -> violet
+        near = close(w, ACCENTS)
+        if near:
+            return near
+    return None
 
 
 # The parts a screen can show: "show a ..." followed by one of these words.
@@ -83,7 +102,7 @@ def ink_for(hex6):
 
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
-            "wide": False, "tables": 0, "badges": {}}
+            "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": ""}
 
 
 def heading_of(words):
@@ -118,6 +137,9 @@ def app_sentence(p, toks):
             style = rest[1].value
             app["style"] = style if re.match(r"(/|https?://)", style) else "/" + style    # a file in the served folder
             return "done"
+        look = app_look(p, rest)
+        if look:
+            return look
         if len(rest) >= 2 and is_word(rest[0], "dark", "light") and is_word(rest[1], "theme"):
             app["theme"] = rest[0].value
             rest = rest[2:]
@@ -127,8 +149,7 @@ def app_sentence(p, toks):
                     is_word(rest[2], "color", "colour"):
                 app["accent"], app["ink"] = color_of(p, rest[3:])
                 return "done"
-        p.err('Write it like: the app uses a dark theme with the accent color blue, the app uses the style '
-              '"style.css", or: the app uses the full width.')
+        p.err(LOOK_HELP)
     if len(toks) >= 4 and is_word(toks[0], "badge"):         # a badge saying "Healthy" is green, ...
         from .parser import split_top
         bad = 'Write it like: a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.'
@@ -200,6 +221,59 @@ def app_sentence(p, toks):
     if k[0] == "PRINT" and toks[0].value == "show" and as_badge(toks)[1]:      # show the state of shard as a badge
         return p.at(Eval(Builtin("app_show", [Text("badge"), text_of(p, toks[1:-2], "the badge")])))
     return None
+
+
+def app_look(p, rest):
+    """the app uses glass cards / a compact layout / sharp corners / the font "Inter" / a serif font /
+    the accent color violet: "done", or None if it is none of these."""
+    from .parser import is_word
+    app = p.app
+    word = rest[0].value if rest and rest[0].kind in ("WORD", "ROUNDED") else None
+    if len(rest) >= 3 and is_word(rest[0], "accent") and is_word(rest[1], "color", "colour"):
+        app["accent"], app["ink"] = color_of(p, rest[2:])
+        return "done"
+    if len(rest) != 2 or word is None and not is_word(rest[0], "font"):
+        return None
+    last = rest[1]
+    if is_word(last, "cards", "card"):
+        if word not in CARDS:
+            p.err(f'Cards can\'t look "{word}".{did_you_mean(word, CARDS)} They can be glass, outlined or flat.')
+        app["cards"] = word
+        return "done"
+    if is_word(last, "layout"):
+        if word not in LAYOUTS:
+            p.err(f'There is no "{word}" layout.{did_you_mean(word, LAYOUTS)} A layout can be compact or spacious.')
+        app["layout"] = word
+        return "done"
+    if is_word(last, "corners"):
+        if word not in ("sharp", "square", "round", "rounded"):
+            p.err(f'Corners can\'t be "{word}". They can be sharp or round.')
+        app["corners"] = "sharp" if word in ("sharp", "square") else ""
+        return "done"
+    if is_word(rest[0], "font") and last.kind == "STR":           # the app uses the font "Inter"
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-]*", last.value):
+            p.err(f'"{last.value}" is not the name of a font: write it like "Inter" (letters, digits, spaces and -).')
+        app["font"] = f'"{last.value}",var(--system)'
+        return "done"
+    if is_word(last, "font"):
+        if word not in FONTS:
+            p.err(f'There is no "{word}" font.{did_you_mean(word, FONTS)} Name one in quotes, like the font "Inter", '
+                  f'or use a serif, monospace or rounded font.')
+        app["font"] = FONTS[word]
+        return "done"
+    return None
+
+
+def look_classes(app):
+    """The classes of a screen's body: the theme, then how the app looks."""
+    return (app["theme"] + (" has-nav" if app["nav"] else "") + (" wide" if app["wide"] else "")
+            + (f' cards-{app["cards"]}' if app["cards"] else "") + (f' {app["layout"]}' if app["layout"] else "")
+            + (" sharp" if app["corners"] else ""))
+
+
+def look_css(app):
+    """CSS made from the app's description: its font, then the colors of its badges."""
+    return (f':root{{--font:{app["font"]}}}' if app["font"] else "") + badge_css(app["badges"])
 
 
 def table_piece(p, rest, show):
@@ -521,10 +595,9 @@ def lower(root, p):
         if starts:
             first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
                             starts[0]))
-        look = app["theme"] + (" has-nav" if app["nav"] else "") + (" wide" if app["wide"] else "")
-        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(look),
+        first.append(at(Reply([piece("page start", [Text(app["name"] or name), Text(name), Text(look_classes(app)),
                                                     Text(app["accent"]), Text(app["ink"]), Text(path), popup(),
-                                                    Text(app["style"]), Text(badge_css(app["badges"]))])]), s))
+                                                    Text(app["style"]), Text(look_css(app))])]), s))
         first.append(at(Assign(popup(), Text("")), s))
         end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
         made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + body + [end]), s))

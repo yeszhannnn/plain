@@ -893,7 +893,11 @@ The app as a whole (at the top level, anywhere in the program):
 |---|---|
 | `the app is called "Fit".` | the name in the title of every screen, in the manifest and on the icon of the home screen (else the file's name) |
 | `the app uses a dark theme.`, `… a light theme.` | the colors of the background, text and cards; light if not said |
-| `… with the accent color neon green.` | the color of buttons, rings, the chosen screen and popups: `neon green`, `green`, `lime`, `teal`, `cyan`, `blue` (the default), `indigo`, `purple`, `pink`, `red`, `orange`, `amber`, `yellow`, `gray`, `black`, `white`, or written like `"#22c55e"`; text on it is black or white, whichever reads better |
+| `… with the accent color neon green.`, `the app uses the accent color violet.` | the color of buttons, rings, charts, the chosen screen and popups: `neon green`, `green`, `emerald`, `mint`, `lime`, `teal`, `cyan`, `sky`, `blue` (the default), `navy`, `indigo`, `violet`, `purple`, `fuchsia`, `pink`, `rose`, `coral`, `red`, `crimson`, `orange`, `amber`, `yellow`, `slate`, `gray`, `black`, `white`, or any color written like `"#22c55e"`; text on it is black or white, whichever reads better. A color it doesn't know gets the nearest (`electric violett`: "Did you mean violet?") |
+| `the app uses glass cards.` (`outlined`, `flat`) | how cards, stats, charts and tables look: glass is see-through and blurred over a glow of the accent color, outlined has only a line, flat only a fill; else raised, with a line and a light shadow |
+| `the app uses a compact layout.` (`spacious`) | less room between and inside the parts, for screens full of data (or more) |
+| `the app uses sharp corners.` | small corners instead of round ones |
+| `the app uses the font "Inter".`, `… a serif font.` (`monospace`, `rounded`) | the font of all text; a named font must be on the visitor's device or in your style (`@font-face` in a served CSS file), else the system font is used |
 | `the app uses the style "look.css".` | a stylesheet of your own, linked after the built-in style so it wins; a name without `/` or `http` is a file in the served folder (9.7.3) |
 | `the navigation bar has "Dashboard", "Add Workout" and "Analytics".` | the screens to go between: a bar at the bottom on a phone or tablet, a sidebar on the left (with the app's name) on a computer; the screen shown is marked |
 | `a badge saying "Healthy" is green, "Rebalancing" is amber and "Degraded" is red.` | the color of a badge showing each of these words (any color an accent can be); other words get a gray one |

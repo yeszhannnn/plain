@@ -443,7 +443,7 @@ Design (M15, M17):
    `show the state of shard as a badge`, in cards and tables too. (done)
 7. Number formats: `with thousands separators` (money too), `as bytes`, `as a percent`, `in compact form` (2.1M). (done)
 8. Charts: bars, lines, a pie; `show a bar chart of the iops of s by the zone of s for every s in their shards`. (done)
-9. Themes and styles: more named colors and any color, styles of cards (glass, outlined, flat), density, fonts.
+9. Themes and styles: more named colors and any color, styles of cards (glass, outlined, flat), density, fonts. (done)
 10. Icons from a built-in set: `… with the icon "shield"`.
 11. Empty states: `when their shards are empty, say "No shards yet"`.
 12. Tabs, parts that open and close, dialogs, `ask "Delete this shard?" before …`.

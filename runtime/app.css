@@ -8,7 +8,10 @@
    lets it fill the screen). "side by side" and "in two columns" arrange parts in a grid. */
 
 :root {
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --system: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif; --font: var(--system);
+  --serif: ui-serif, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --rounded: ui-rounded, "SF Pro Rounded", Nunito, var(--system);
   --text-xs: 12px; --text-s: 14px; --text-m: 16px; --text-l: 20px; --text-xl: 28px; --text-2xl: 34px;
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px;
   --space-8: 32px; --space-10: 40px; --space-12: 48px;
@@ -205,6 +208,43 @@ body.dark {
 .legend span { overflow-wrap: anywhere }
 .legend b { font-weight: 600; font-variant-numeric: tabular-nums }
 .legend small { color: var(--muted); text-align: right; font-variant-numeric: tabular-nums }
+
+/* looks: "the app uses glass cards" (or outlined, flat), "a compact layout" (or spacious), "sharp corners" */
+body.cards-glass {
+  background:
+    radial-gradient(60rem 40rem at 0% -10%, color-mix(in srgb, var(--accent) 28%, transparent), transparent 70%),
+    radial-gradient(50rem 40rem at 100% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    var(--bg);
+  background-attachment: fixed
+}
+.cards-glass .card, .cards-glass .stat, .cards-glass .ring, .cards-glass .chart, .cards-glass .table .scroll,
+.cards-glass nav.bar, .cards-glass input, .cards-glass select {
+  background-color: color-mix(in srgb, var(--card) 58%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 11%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5)
+}
+.cards-glass .table th { background: color-mix(in srgb, var(--soft) 50%, transparent) }
+.cards-outlined .card, .cards-outlined .stat, .cards-outlined .ring, .cards-outlined .chart,
+.cards-outlined .table .scroll { background: transparent; box-shadow: none }
+.cards-flat .card, .cards-flat .stat, .cards-flat .ring, .cards-flat .chart, .cards-flat .table .scroll {
+  background: var(--soft); border-color: transparent; box-shadow: none
+}
+body.sharp { --radius-s: 4px; --radius-m: 6px; --radius-l: 8px }
+.compact main { padding-top: 20px }
+.compact h1 { margin-bottom: var(--space-3) }
+.compact h2 { margin: 20px 0 8px }
+.compact .card, .compact .stat { padding: 10px 14px; margin-bottom: 8px }
+.compact .ring, .compact .chart { padding: var(--space-3) var(--space-4) }
+.compact .table th, .compact .table td { padding: 8px 12px }
+.compact input, .compact select { padding: 9px 12px }
+.compact label { margin-bottom: 10px }
+.compact button { padding-top: 10px; padding-bottom: 10px }
+.compact .row, .compact .cols { gap: var(--space-2) }
+.spacious h2 { margin: 40px 0 14px }
+.spacious .card, .spacious .stat { padding: 20px 22px; margin-bottom: 14px }
+.spacious .chart { padding: var(--space-6) }
+.spacious .table th, .spacious .table td { padding: 16px 20px }
+.spacious .row, .spacious .cols { gap: var(--space-6) }
 
 /* side by side: as many as fit, at least 150px each; in N columns: one on a phone, two on a tablet, N on a computer */
 .row, .cols { display: grid; gap: var(--space-3); margin: 0 0 var(--space-3) }

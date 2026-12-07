@@ -412,6 +412,8 @@ that's all.
 
 - Settings: `the app is called "…"`, `the app uses a dark theme` / `a light theme` (`with the accent color blue`, or a
   color like `"#22c55e"`), `the app uses the style "look.css"` (your own CSS), `the navigation bar has "A" and "B"`.
+  Looks: `the app uses glass cards` (`outlined`, `flat`), `a compact layout` (`spacious`), `sharp corners`,
+  `the font "Inter"` (`a serif font`, `monospace`, `rounded`), `the accent color violet` (26 named colors).
 - Parts of a screen: `show a heading …`, `show a title …`, `say …` (plain text), `show a card with A, B and C`,
   `show a table of their shards with the columns name, zone and iops as "IOPS"` (sorts by a column, searches),
   `show the state of shard as a badge` (also a card's line or a table's column `state as a badge`; colors from

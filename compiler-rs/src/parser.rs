@@ -4013,13 +4013,20 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
 
 /// The accent colors an app can name, and the color of text on them.
 /// Words people use for a color, and the accent color nearest to each.
-const COLOR_WORDS: [(&str, &str); 23] = [
-    ("azure", "blue"), ("charcoal", "black"), ("cobalt", "blue"), ("crimson", "red"),
-    ("emerald", "green"), ("gold", "yellow"), ("golden", "yellow"), ("grey", "gray"), ("jade", "green"),
-    ("lavender", "purple"), ("magenta", "pink"), ("mint", "teal"), ("navy", "indigo"), ("olive", "lime"),
-    ("rose", "pink"), ("ruby", "red"), ("sapphire", "blue"), ("scarlet", "red"), ("silver", "gray"), ("sky", "cyan"),
-    ("slate", "gray"), ("turquoise", "teal"), ("violet", "purple"),
+const COLOR_WORDS: [(&str, &str); 16] = [
+    ("azure", "blue"), ("charcoal", "black"), ("cobalt", "blue"), ("gold", "yellow"), ("golden", "yellow"),
+    ("grey", "gray"), ("jade", "emerald"), ("lavender", "violet"), ("magenta", "fuchsia"), ("olive", "lime"),
+    ("ruby", "crimson"), ("salmon", "coral"), ("sapphire", "blue"), ("scarlet", "red"), ("silver", "slate"),
+    ("turquoise", "teal"),
 ];
+
+/// How an app can look besides its colors: "the app uses glass cards", "a compact layout", "sharp corners", a font.
+const CARDS: [&str; 3] = ["glass", "outlined", "flat"];
+const LAYOUTS: [&str; 2] = ["compact", "spacious"];
+const FONTS: [(&str, &str); 5] = [
+    ("serif", "var(--serif)"), ("monospace", "var(--mono)"), ("mono", "var(--mono)"), ("rounded", "var(--rounded)"), ("system", ""),
+];
+const LOOK_HELP: &str = "Write it like: the app uses a dark theme with the accent color blue, the app uses glass cards (or outlined or flat), a compact layout (or spacious), sharp corners, the font \"Inter\" (or a serif, monospace or rounded font), the style \"style.css\", or: the app uses the full width.";
 
 /// The name in pool written almost like word, if there is one.
 fn close_to<'a>(word: &str, pool: impl Iterator<Item = &'a String>) -> Option<String> {
@@ -4039,10 +4046,14 @@ fn nearest_color(words: &[String]) -> Option<String> {
         }
     }
     let names: Vec<String> = ACCENTS.iter().map(|a| a.0.to_string()).collect();
-    close_to(&words.join(" "), names.iter())
+    if let Some(c) = close_to(&words.join(" "), names.iter()) {
+        return Some(c);
+    }
+    // electric violett -> violet
+    words.iter().rev().find_map(|w| close_to(w, names.iter()))
 }
 
-const ACCENTS: [(&str, &str, &str); 16] = [
+const ACCENTS: [(&str, &str, &str); 26] = [
     ("neon green", "#39ff14", "#000000"),
     ("green", "#22c55e", "#000000"),
     ("lime", "#84cc16", "#000000"),
@@ -4059,6 +4070,16 @@ const ACCENTS: [(&str, &str, &str); 16] = [
     ("gray", "#6b7280", "#ffffff"),
     ("black", "#111111", "#ffffff"),
     ("white", "#ffffff", "#000000"),
+    ("violet", "#8b5cf6", "#ffffff"),
+    ("fuchsia", "#d946ef", "#ffffff"),
+    ("rose", "#f43f5e", "#ffffff"),
+    ("crimson", "#dc2626", "#ffffff"),
+    ("coral", "#fb7185", "#000000"),
+    ("sky", "#0ea5e9", "#000000"),
+    ("navy", "#1e40af", "#ffffff"),
+    ("emerald", "#10b981", "#000000"),
+    ("mint", "#2dd4bf", "#000000"),
+    ("slate", "#64748b", "#ffffff"),
 ];
 
 const PIECES: [&str; 12] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup", "table"];
@@ -4075,6 +4096,10 @@ pub struct AppInfo {
     wide: bool,
     tables: usize,
     badges: IndexMap<String, String>,
+    cards: String,
+    layout: String,
+    corners: String,
+    font: String,
 }
 
 fn new_app() -> AppInfo {
@@ -4089,7 +4114,43 @@ fn new_app() -> AppInfo {
         wide: false,
         tables: 0,
         badges: IndexMap::new(),
+        cards: String::new(),
+        layout: String::new(),
+        corners: String::new(),
+        font: String::new(),
     }
+}
+
+/// The classes of a screen's body: the theme, then how the app looks.
+fn look_classes(a: &AppInfo) -> String {
+    let mut s = a.theme.clone();
+    if !a.nav.is_empty() {
+        s.push_str(" has-nav");
+    }
+    if a.wide {
+        s.push_str(" wide");
+    }
+    if !a.cards.is_empty() {
+        s.push_str(&format!(" cards-{}", a.cards));
+    }
+    if !a.layout.is_empty() {
+        s.push_str(&format!(" {}", a.layout));
+    }
+    if !a.corners.is_empty() {
+        s.push_str(" sharp");
+    }
+    s
+}
+
+/// CSS made from the app's description: its font, then the colors of its badges.
+fn look_css(a: &AppInfo) -> String {
+    let font = if a.font.is_empty() { String::new() } else { format!(":root{{--font:{}}}", a.font) };
+    font + &badge_css(&a.badges)
+}
+
+fn is_font_name(s: &str) -> bool {
+    let mut c = s.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphanumeric()) && s.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == ' ' || ch == '-')
 }
 
 /// skip whitespace from i; the index after it
@@ -4338,6 +4399,9 @@ impl<'a> Parser<'a> {
                 self.app.as_mut().unwrap().style = style;
                 return Ok(Some(Node::Empty));
             }
+            if self.app_look(rest)? {
+                return Ok(Some(Node::Empty));
+            }
             if rest.len() >= 2 && rest[0].is_word(&["dark", "light"]) && rest[1].is_word(&["theme"]) {
                 self.app.as_mut().unwrap().theme = rest[0].value.clone();
                 let rest = &rest[2..];
@@ -4352,7 +4416,7 @@ impl<'a> Parser<'a> {
                     return Ok(Some(Node::Empty));
                 }
             }
-            return self.err("Write it like: the app uses a dark theme with the accent color blue, the app uses the style \"style.css\", or: the app uses the full width.");
+            return self.err(LOOK_HELP);
         }
         if n >= 4 && w(0, &["badge"]) {
             // a badge saying "Healthy" is green, ...
@@ -4498,6 +4562,69 @@ impl<'a> Parser<'a> {
             near,
             names.join(", ")
         ))
+    }
+
+    /// the app uses glass cards / a compact layout / sharp corners / the font "Inter" / a serif font /
+    /// the accent color violet: whether it was one of these.
+    fn app_look(&mut self, rest: &[Tok]) -> Res<bool> {
+        let word = rest.first().filter(|t| t.kind == "WORD" || t.kind == "ROUNDED").map(|t| t.value.clone());
+        if rest.len() >= 3 && rest[0].is_word(&["accent"]) && rest[1].is_word(&["color", "colour"]) {
+            let (accent, ink) = self.color_of(&rest[2..])?;
+            let app = self.app.as_mut().unwrap();
+            app.accent = accent;
+            app.ink = ink;
+            return Ok(true);
+        }
+        let Some(word) = word else { return Ok(false) };
+        if rest.len() != 2 {
+            return Ok(false);
+        }
+        let last = &rest[1];
+        let pool = |xs: &[&str]| -> Vec<String> { xs.iter().map(|x| x.to_string()).collect() };
+        if last.is_word(&["cards", "card"]) {
+            if !CARDS.contains(&word.as_str()) {
+                let near = did_you_mean(&word, pool(&CARDS).iter());
+                return self.err(format!("Cards can't look \"{}\".{} They can be glass, outlined or flat.", word, near));
+            }
+            self.app.as_mut().unwrap().cards = word;
+            return Ok(true);
+        }
+        if last.is_word(&["layout"]) {
+            if !LAYOUTS.contains(&word.as_str()) {
+                let near = did_you_mean(&word, pool(&LAYOUTS).iter());
+                return self.err(format!("There is no \"{}\" layout.{} A layout can be compact or spacious.", word, near));
+            }
+            self.app.as_mut().unwrap().layout = word;
+            return Ok(true);
+        }
+        if last.is_word(&["corners"]) {
+            if !["sharp", "square", "round", "rounded"].contains(&word.as_str()) {
+                return self.err(format!("Corners can't be \"{}\". They can be sharp or round.", word));
+            }
+            self.app.as_mut().unwrap().corners = if word == "sharp" || word == "square" { "sharp".into() } else { String::new() };
+            return Ok(true);
+        }
+        if rest[0].is_word(&["font"]) && last.kind == "STR" {
+            // the app uses the font "Inter"
+            if !is_font_name(&last.value) {
+                return self.err(format!("\"{}\" is not the name of a font: write it like \"Inter\" (letters, digits, spaces and -).", last.value));
+            }
+            self.app.as_mut().unwrap().font = format!("\"{}\",var(--system)", last.value);
+            return Ok(true);
+        }
+        if last.is_word(&["font"]) {
+            let Some(f) = FONTS.iter().find(|f| f.0 == word) else {
+                let names: Vec<String> = FONTS.iter().map(|f| f.0.to_string()).collect();
+                let near = did_you_mean(&word, names.iter());
+                return self.err(format!(
+                    "There is no \"{}\" font.{} Name one in quotes, like the font \"Inter\", or use a serif, monospace or rounded font.",
+                    word, near
+                ));
+            };
+            self.app.as_mut().unwrap().font = f.1.to_string();
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// show a bar chart of the iops of s by the zone of s for every s in their shards [where ...].
@@ -4952,8 +5079,7 @@ impl<'a> Parser<'a> {
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {
             let a = self.app.as_ref().unwrap();
-            let look = format!("{}{}{}", a.theme, if a.nav.is_empty() { "" } else { " has-nav" }, if a.wide { " wide" } else { "" });
-            (a.name.clone(), look, a.accent.clone(), a.ink.clone(), a.style.clone(), badge_css(&a.badges))
+            (a.name.clone(), look_classes(a), a.accent.clone(), a.ink.clone(), a.style.clone(), look_css(a))
         };
         let mut nav_parts: Vec<E> = nav.iter().map(|x| text(x)).collect();
         nav_parts.extend(nav.iter().map(|x| text(&names[x])));

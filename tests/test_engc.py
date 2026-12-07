@@ -704,6 +704,24 @@ class Apps(unittest.TestCase):
             subprocess.run([PLAIN_RS, "build", program, "-o", exe2], check=True, capture_output=True)
             self.assertEqual(browse([exe2], steps, BUILD), got)
 
+    def test_looks(self):
+        """Glass, outlined or flat cards, a compact or spacious layout, sharp corners and fonts are classes and CSS
+        of the page, the same from every compiler."""
+        program = os.path.join(BUILD, "looks.eng")
+        with open(program, "w") as f:
+            f.write('the app is called "Look".\nthe app uses a dark theme.\nthe app uses the accent color emerald.\n'
+                    'the app uses glass cards.\nthe app uses a compact layout.\nthe app uses sharp corners.\n'
+                    'the app uses the font "IBM Plex Sans".\n'
+                    'on the "Home" screen\n  show a stat "Shards" with 6.\nthat\'s all.\n')
+        steps = [("GET", "/home", {})]
+        got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
+        self.assertIn('<body class="dark cards-glass compact sharp">', got[0][2])
+        self.assertIn(':root{--accent:#10b981;--ink:#000000}:root{--font:"IBM Plex Sans",var(--system)}</style>', got[0][2])
+        if os.path.exists(PLAIN_RS):
+            exe = os.path.join(BUILD, "looks-rs")
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, BUILD), got)
+
     def test_one_stylesheet(self):
         """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_files.py."""
         p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_files.py"), "--check"],
@@ -1906,6 +1924,13 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
                 'when someone opens the app, add a new shard with zone "x" and iops 3 to their shards.\n')
 
 APP_ERRORS = [
+    ('the app uses glas cards.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Cards can\'t look "glas". Did you mean "glass"?'),
+    ('the app uses a compakt layout.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Did you mean "compact"?'),
+    ('the app uses a serf font.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'Did you mean "serif"?'),
+    ('the app uses the font "a;b".\non the "A" screen\n  say 1.\nthat\'s all.\n', 'is not the name of a font'),
+    ('the app uses wavy corners.\non the "A" screen\n  say 1.\nthat\'s all.\n', 'They can be sharp or round.'),
+    ('the app uses the accent color electric violett.\non the "A" screen\n  say 1.\nthat\'s all.\n',
+     'Did you mean "violet"?'),
     (CHART_SHARDS + 'on the "A" screen\n  show a bar chart of the zone of s by the zone of s for every s in their shards.\n'
      'that\'s all.\n', 'A chart shows numbers, and "the zone of s" is text.'),
     (CHART_SHARDS + 'on the "A" screen\n  show a pie chart of the iops of s for every s in their shards.\nthat\'s all.\n',
