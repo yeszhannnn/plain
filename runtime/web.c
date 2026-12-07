@@ -539,21 +539,48 @@ static const char APP_CSS[] =
     "px calc(8px + env(safe-area-inset-bottom))}nav.bar .brand{display:none}nav.bar a{flex:1;max-width:180px;text-a"
     "lign:center;padding:10px 4px;color:var(--muted);text-decoration:none;font-size:var(--text-s);border-radius:var"
     "(--radius-s);transition:background var(--fast) var(--ease),color var(--fast) var(--ease)}nav.bar a:hover{color"
-    ":var(--fg)}nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}.row,.cols{display:grid;gap"
-    ":var(--space-3);margin:0 0 var(--space-3)}.row{grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1f"
-    "r))}.cols{grid-template-columns:minmax(0,1fr)}.row>*,.cols>*{margin:0;min-width:0}.row>.stat{flex-direction:co"
-    "lumn;align-items:flex-start;gap:2px}.row>.stat b{font-size:26px;line-height:1.2;text-align:left}.row>button{al"
-    "ign-self:end}@media (min-width:600px){main{max-width:720px;padding:36px 28px 112px}.cols-2,.cols-3,.cols-4{gri"
-    "d-template-columns:repeat(2,minmax(0,1fr))}}@media (min-width:960px){body.has-nav{padding-left:var(--sidebar)}"
-    "main{max-width:var(--content);padding:48px 48px 64px}body.wide main{max-width:none}h1{font-size:var(--text-2xl"
-    ");margin-bottom:var(--space-6)}label{max-width:var(--field)}button{width:auto;min-width:180px;padding:13px 28p"
-    "x}.row label,.cols label{max-width:none}.row>button,.cols>button{width:100%}.cols-3{grid-template-columns:repe"
-    "at(3,minmax(0,1fr))}.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}.row,.cols{gap:var(--space-4)}nav.ba"
-    "r{top:0;right:auto;width:var(--sidebar);flex-direction:column;justify-content:flex-start;gap:2px;padding:var(-"
-    "-space-6) var(--space-3);border-top:0;border-right:1px solid var(--line)}nav.bar .brand{display:block;font-siz"
-    "e:17px;font-weight:700;letter-spacing:-.01em;color:var(--fg);padding:0 14px var(--space-5)}nav.bar a{flex:none"
-    ";max-width:none;text-align:left;padding:10px 14px;font-size:15px}nav.bar a.here{background:var(--soft)}}@media"
-    " (prefers-reduced-motion:reduce){*,*::before,*::after{transition-duration:1ms !important}}";
+    ":var(--fg)}nav.bar a.here{color:var(--accent);font-weight:650;background:var(--bg)}.table{margin:0 0 var(--spa"
+    "ce-4)}.table .search{margin:0 0 var(--space-3);max-width:320px}.table .scroll{overflow-x:auto;background:var(-"
+    "-card);border:1px solid var(--line);border-radius:var(--radius-l);box-shadow:var(--shadow-1)}.table table{widt"
+    "h:100%;border-collapse:collapse;font-size:15px}.table th,.table td{padding:12px var(--space-4);text-align:left"
+    ";white-space:nowrap}.table th{border-bottom:1px solid var(--line);background:var(--soft);position:sticky;top:0"
+    "}.table th button{all:unset;cursor:pointer;font-size:var(--text-xs);font-weight:600;letter-spacing:.06em;text-"
+    "transform:uppercase;color:var(--muted)}.table th button:focus-visible{outline:2px solid var(--accent);outline-"
+    "offset:4px;border-radius:4px}.table th[aria-sort] button{color:var(--fg)}.table th[aria-sort=ascending] button"
+    "::after{content:\" \\2191\"}.table th[aria-sort=descending] button::after{content:\" \\2193\"}.table td{border-botto"
+    "m:1px solid var(--line)}.table tbody tr:last-child td{border-bottom:0}.table tbody tr:hover td{background:var("
+    "--soft)}.table .num{text-align:right;font-variant-numeric:tabular-nums}.table .none{color:var(--muted);padding"
+    ":var(--space-3) var(--space-4)}.row,.cols{display:grid;gap:var(--space-3);margin:0 0 var(--space-3)}.row{grid-"
+    "template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr))}.cols{grid-template-columns:minmax(0,1fr)}.row>*"
+    ",.cols>*{margin:0;min-width:0}.row>.stat{flex-direction:column;align-items:flex-start;gap:2px}.row>.stat b{fon"
+    "t-size:26px;line-height:1.2;text-align:left}.row>button{align-self:end}@media (min-width:600px){main{max-width"
+    ":720px;padding:36px 28px 112px}.cols-2,.cols-3,.cols-4{grid-template-columns:repeat(2,minmax(0,1fr))}}@media ("
+    "min-width:960px){body.has-nav{padding-left:var(--sidebar)}main{max-width:var(--content);padding:48px 48px 64px"
+    "}body.wide main{max-width:none}h1{font-size:var(--text-2xl);margin-bottom:var(--space-6)}label{max-width:var(-"
+    "-field)}button{width:auto;min-width:180px;padding:13px 28px}.row label,.cols label{max-width:none}.row>button,"
+    ".cols>button{width:100%}.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.cols-4{grid-template-columns:re"
+    "peat(4,minmax(0,1fr))}.row,.cols{gap:var(--space-4)}nav.bar{top:0;right:auto;width:var(--sidebar);flex-directi"
+    "on:column;justify-content:flex-start;gap:2px;padding:var(--space-6) var(--space-3);border-top:0;border-right:1"
+    "px solid var(--line)}nav.bar .brand{display:block;font-size:17px;font-weight:700;letter-spacing:-.01em;color:v"
+    "ar(--fg);padding:0 14px var(--space-5)}nav.bar a{flex:none;max-width:none;text-align:left;padding:10px 14px;fo"
+    "nt-size:15px}nav.bar a.here{background:var(--soft)}}@media (prefers-reduced-motion:reduce){*,*::before,*::afte"
+    "r{transition-duration:1ms !important}}";
+
+static const char APP_JS[] =
+    "(function () {\ndocument.querySelectorAll(\"[data-table]\").forEach(function (box) {\nvar table = box.querySelecto"
+    "r(\"table\"), body = table.tBodies[0], rows = [].slice.call(body.rows);\nvar heads = [].slice.call(table.tHead.ro"
+    "ws[0].cells), by = -1, dir = 1;\nvar value = function (row, i) {\nvar cell = row.cells[i];\nreturn cell.className"
+    " == \"num\" ? parseFloat(cell.textContent.replace(/,/g, \"\")) : cell.textContent.toLowerCase();\n};\nheads.forEach("
+    "function (th, i) {\nif (rows.length && rows.every(function (r) { return r.cells[i].className == \"num\"; })) th.c"
+    "lassName = \"num\";\nth.querySelector(\"button\").addEventListener(\"click\", function () {\ndir = by == i ? -dir : 1;"
+    "\nby = i;\nheads.forEach(function (h) { h.removeAttribute(\"aria-sort\"); });\nth.setAttribute(\"aria-sort\", dir == "
+    "1 ? \"ascending\" : \"descending\");\nrows.sort(function (a, b) {\nvar x = value(a, i), y = value(b, i);\nreturn (x <"
+    " y ? -1 : x > y ? 1 : 0) * dir;\n});\nrows.forEach(function (r) { body.appendChild(r); });\n});\n});\nvar search = "
+    "box.querySelector(\".search\"), none = box.querySelector(\".none\");\nif (rows.length > 5) {\nsearch.hidden = false;"
+    "\nsearch.addEventListener(\"keydown\", function (e) { if (e.key == \"Enter\") e.preventDefault(); });\nsearch.addEve"
+    "ntListener(\"input\", function () {\nvar words = search.value.toLowerCase().trim(), shown = 0;\nrows.forEach(funct"
+    "ion (r) {\nr.hidden = words != \"\" && r.textContent.toLowerCase().indexOf(words) < 0;\nif (!r.hidden) shown++;\n})"
+    ";\nnone.hidden = shown > 0;\n});\n}\n});\n})();";
 
 static const char *part(List *l, int64_t i) { return i < l->len ? nz((const char *)(intptr_t)l->items[i]) : ""; }
 
@@ -574,6 +601,19 @@ static double number_of(const char *s) {
     memcpy(num, s, (size_t)(p - s));
     num[p - s] = 0;
     return strtod(num, NULL);
+}
+
+/* a number as a table shows it, to put on the right: 12, -3.5, 1,200 (values.py: is_numeral) */
+static int is_numeral(const char *s) {
+    if (*s == '+' || *s == '-') s++;
+    if (*s < '0' || *s > '9') return 0;
+    while ((*s >= '0' && *s <= '9') || *s == ',') s++;
+    if (*s == '.') {
+        s++;
+        if (*s < '0' || *s > '9') return 0;
+        while (*s >= '0' && *s <= '9') s++;
+    }
+    return *s == 0;
 }
 
 char *pl_app_piece(const char *kind, List *l) {
@@ -632,7 +672,28 @@ char *pl_app_piece(const char *kind, List *l) {
             }
             buf_puts(&b, "</nav>");
         }
-        buf_puts(&b, "</body></html>");
+        buf_puts(&b, "<script>");
+        buf_puts(&b, APP_JS);
+        buf_puts(&b, "</script></body></html>");
+    } else if (!strcmp(kind, "table start")) {
+        buf_puts(&b, "<div class=\"table\" data-table><input type=\"search\" class=\"search\" placeholder=\"Search\" "
+                     "aria-label=\"Search the table\" hidden><div class=\"scroll\"><table><thead><tr>");
+        for (int64_t i = 0; i < l->len; i++) {
+            buf_puts(&b, "<th scope=\"col\"><button type=\"button\">");
+            put_html(&b, part(l, i));
+            buf_puts(&b, "</button></th>");
+        }
+        buf_puts(&b, "</tr></thead><tbody>");
+    } else if (!strcmp(kind, "table row")) {
+        buf_puts(&b, "<tr>");
+        for (int64_t i = 0; i < l->len; i++) {
+            buf_puts(&b, is_numeral(part(l, i)) ? "<td class=\"num\">" : "<td>");
+            put_html(&b, part(l, i));
+            buf_puts(&b, "</td>");
+        }
+        buf_puts(&b, "</tr>");
+    } else if (!strcmp(kind, "table end")) {
+        buf_puts(&b, "</tbody></table></div><p class=\"none\" hidden>Nothing matches the search.</p></div>");
     } else if (!strcmp(kind, "group start")) {
         buf_puts(&b, "<div class=\"");
         put_html(&b, part(l, 0));

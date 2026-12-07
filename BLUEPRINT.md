@@ -437,8 +437,8 @@ Design (M15, M17):
 
 4. A layout for computers: a sidebar instead of the bar at the bottom, the full width, a grid;
    `side by side … that's all.`, `in two columns … that's all.` (done)
-5. Tables: `show a table of their shards with columns shardId, zone, state and iops`, sorting by a column and
-   searching.
+5. Tables: `show a table of their shards with the columns shardId, zone, state and iops`, sorting by a column and
+   searching. (done)
 6. Badges with colors: `show the state of shard as a badge: "Quorum-Locked" is green, "Rebalancing" is amber`.
 7. Number formats: `with thousands separators`, `as bytes`, `as a percent`, `compact` (2.1M), money in its currency.
 8. Charts: bars, lines, a pie; `show a bar chart of the iops of s by the zone of s for every s in their shards`.

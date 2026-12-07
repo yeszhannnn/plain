@@ -11,6 +11,9 @@ when someone opens the app
   add a new shard with name "SHD-EU-01", zone "eu-west", state "Healthy" and iops 1240 to their shards.
   add a new shard with name "SHD-US-02", zone "us-east", state "Healthy" and iops 860 to their shards.
   add a new shard with name "SHD-AP-03", zone "ap-south", state "Rebalancing" and iops 430 to their shards.
+  add a new shard with name "SHD-EU-04", zone "eu-north", state "Healthy" and iops 2210 to their shards.
+  add a new shard with name "SHD-US-05", zone "us-west", state "Degraded" and iops 95 to their shards.
+  add a new shard with name "SHD-AP-06", zone "ap-east", state "Healthy" and iops 1730 to their shards.
 that's all.
 
 on the "Overview" screen
@@ -30,8 +33,10 @@ that's all.
 
 on the "Shards" screen
   show a heading "Shards".
+  show a table of their shards with the columns name, zone, state and iops as "IOPS".
+  show a title "By zone".
   in three columns
-    for every shard in their shards, show a card with the name of shard, the state of shard and the zone of shard.
+    for every shard in their shards, show a card with the zone of shard, the name of shard and the state of shard.
   that's all.
 that's all.
 

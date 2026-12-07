@@ -911,6 +911,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a title T` | a small title over a group of parts |
 | `say T`, `show T` | a line of text |
 | `show a card with A, B and C` | a card: A large on the first line, the others under it (with three or more, the last on the right in the accent color) |
+| `show a table of their shards with the columns name, zone and iops as "IOPS"` | a table of a list of things: a column for each field named, titled with the field's name (`shardId` is "Shard id") or the words after `as`; numbers on the right. A click on a column's title sorts by it (a second click, the other way), and a table of more than 5 rows gets a search box. On a phone a wide table scrolls sideways. |
 | `show a progress ring of X out of Y with the label T` | a ring filled X / Y (empty below 0, full above Y), with X, "/ Y" and the label beside it |
 | `show a stat T with V` | a name on the left and its value on the right |
 | `show a picture "logo.png"` | a picture; a name without `/` or `http` is a file in the served folder |

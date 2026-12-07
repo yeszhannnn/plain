@@ -1487,8 +1487,14 @@ def served_file(folder, path):
 # ───────────── apps: how the parts of a screen are drawn ─────────────
 # runtime/web.c: pl_app_piece draws them byte for byte the same.
 
+def minify_js(text):
+    """The app's script without comment lines and indentation."""
+    lines = [line.strip() for line in text.split("\n")]
+    return "\n".join(line for line in lines if line and not line.startswith("//"))
+
+
 def minify_css(text):
-    """CSS without comments and the spaces it doesn't need (tools/make_app_css.py does the same for web.c)."""
+    """CSS without comments and the spaces it doesn't need (tools/make_app_files.py does the same for web.c)."""
     text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
     text = re.sub(r"\s+", " ", text)
     text = re.sub(r" ?([{};:,>]) ?", r"\1", text)
@@ -1500,8 +1506,16 @@ def minify_css(text):
 with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "app.css"),
           encoding="utf-8") as _f:
     APP_CSS = minify_css(_f.read())
+with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "app.js"),
+          encoding="utf-8") as _f:
+    APP_JS = minify_js(_f.read())
 
 RING_LENGTH = 32673       # the length of the ring's circle (r = 52), in hundredths
+
+
+def is_numeral(text):
+    """A number as a table shows it, to put on the right: 12, -3.5, 1,200."""
+    return re.fullmatch(r"[+-]?[0-9][0-9,]*(\.[0-9]+)?", text) is not None
 
 
 def number_of(text):
@@ -1531,7 +1545,17 @@ def app_piece(kind, parts):
             out += ('<nav class="bar" aria-label="Screens">' + (f'<b class="brand">{e(brand)}</b>' if brand else "")
                     + "".join(f'<a href="{e(p)}"{" class=\"here\" aria-current=\"page\"" if p == here else ""}>'
                               f'{e(l)}</a>' for l, p in zip(labels, paths)) + "</nav>")
-        return out + "</body></html>"
+        return out + f"<script>{APP_JS}</script></body></html>"
+    if kind == "table start":
+        return ('<div class="table" data-table><input type="search" class="search" placeholder="Search" '
+                'aria-label="Search the table" hidden><div class="scroll"><table><thead><tr>'
+                + "".join(f'<th scope="col"><button type="button">{e(h)}</button></th>' for h in parts)
+                + "</tr></thead><tbody>")
+    if kind == "table row":
+        return "<tr>" + "".join(f'<td class="num">{e(c)}</td>' if is_numeral(c) else f"<td>{e(c)}</td>"
+                                for c in parts) + "</tr>"
+    if kind == "table end":
+        return '</tbody></table></div><p class="none" hidden>Nothing matches the search.</p></div>'
     if kind == "group start":
         return f'<div class="{e(parts[0])}">'
     if kind == "group end":

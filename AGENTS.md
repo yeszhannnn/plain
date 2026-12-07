@@ -411,6 +411,7 @@ that's all.
 - Settings: `the app is called "…"`, `the app uses a dark theme` / `a light theme` (`with the accent color blue`, or a
   color like `"#22c55e"`), `the app uses the style "look.css"` (your own CSS), `the navigation bar has "A" and "B"`.
 - Parts of a screen: `show a heading …`, `show a title …`, `say …` (plain text), `show a card with A, B and C`,
+  `show a table of their shards with the columns name, zone and iops as "IOPS"` (sorts by a column, searches),
   `show a progress ring of X out of Y with the label "…"`, `show a stat "Name" with X`, `show a picture "x.png"`,
   `show a link "Help" to "/help"`, `show a text box "Label" as their name` (also `number box`, `decimal box`),
   `show a choice "Label" of "A", "B" and "C" as their pick`, `show a button "Save"`.

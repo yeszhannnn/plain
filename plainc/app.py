@@ -57,8 +57,9 @@ def nearest_color(words):
 
 
 # The parts a screen can show: "show a ..." followed by one of these words.
-PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup")
-PIECE_LIST = ("heading, title, card, progress ring, stat, picture, link, button, text box, number box, "
+PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup",
+          "table")
+PIECE_LIST = ("heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, "
               "decimal box, choice and popup; any other text is shown with show or say")
 
 
@@ -81,7 +82,13 @@ def ink_for(hex6):
 
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
-            "wide": False}
+            "wide": False, "tables": 0}
+
+
+def heading_of(words):
+    """The title of a column from a field's name: "shardId" -> "Shard id", "iops" -> "Iops"."""
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", words).lower()
+    return spaced[:1].upper() + spaced[1:]
 
 
 def is_app_marker(e, name):
@@ -194,6 +201,41 @@ def app_sentence(p, toks):
     return None
 
 
+def table_piece(p, rest, show):
+    """show a table of their shards with the columns name, zone and iops as "IOPS"."""
+    from .parser import Tok, is_word, split_top
+    from .core import Field
+    from .syntax import show as show_toks
+    bad = 'Write it like: show a table of their shards with the columns name, zone and iops as "IOPS".'
+    if not rest or not is_word(rest[0], "of"):
+        p.err(bad)
+    body = rest[1:]
+    cut = next((i for i in range(len(body) - 1) if is_word(body[i], "with") and is_word(body[i + 1], "columns", "column")),
+               None)
+    if not cut or cut + 2 >= len(body):
+        p.err(bad)
+    items = p.one_expr(body[:cut], "what the table shows")
+    heads, cols = [], []
+    for col in split_top(body[cut + 2:], ("COMMA", "AND")):
+        names = p.kinds.match_field(col, 0)
+        if not names:
+            near = did_you_mean(col[0].value, [f for f in p.kinds.fields if "_" not in f]) if col else ""
+            p.err(f'There is no field "{show_toks(col)}".{near} The columns of a table are fields of what it shows.')
+        key, j = names[0]
+        label = None
+        if j < len(col):
+            if len(col) != j + 2 or not is_word(col[j], "as") or col[j + 1].kind != "STR":
+                p.err(bad)
+            label = col[j + 1].value
+        written = " ".join(t.text for t in col[:j])
+        heads.append(Text(heading_of(written) if label is None else label))
+        cols.append((key, written))
+    p.app["tables"] += 1
+    row = p.define(Tok("WORD", f"__row{p.app['tables']}", "row"))
+    cells = [Concat([Field(row, key, written)]) for key, written in cols]
+    return show("table", row, items, ListLit(heads), ListLit(cells))
+
+
 def text_of(p, toks, what):
     """The parts of a text ("Welcome back," and then their nickname) as one Concat."""
     if not toks:
@@ -224,6 +266,8 @@ def app_piece(p, toks):
             p.err("Write it like: show a card with the name of workout, the time of workout and the calories of workout.")
         lines = [text_of(p, part, "a line of the card") for part in split_top(rest[1:], ("COMMA", "AND"))]
         return show("card", *lines)
+    if w == "table":
+        return table_piece(p, rest, show)
     if w == "progress":
         bad = 'Write it like: show a progress ring of burned out of their goal with the label "kcal".'
         if not rest or not is_word(rest[0], "ring") or len(rest) < 2 or not is_word(rest[1], "of"):
@@ -342,6 +386,12 @@ def lower(root, p):
                 if where != "screen":
                     shown = "progress ring" if kind == "ring" else kind
                     fail(f'A {shown} is shown on a screen: put it in on the "..." screen.', s)
+                if kind == "table":
+                    row, items, heads, cells = args
+                    out.append(at(Reply([piece("table start", heads.items)]), s))
+                    out.append(at(ForEach(row, items, [at(Reply([piece("table row", cells.items)]), s)]), s))
+                    out.append(at(Reply([piece("table end", [])]), s))
+                    continue
                 if kind == "button":
                     label = args[0].value
                     buttons.setdefault(label, [])

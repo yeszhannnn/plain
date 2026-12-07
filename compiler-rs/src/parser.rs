@@ -4053,8 +4053,8 @@ const ACCENTS: [(&str, &str, &str); 15] = [
     ("white", "#ffffff", "#000000"),
 ];
 
-const PIECES: [&str; 11] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup"];
-const PIECE_LIST: &str = "heading, title, card, progress ring, stat, picture, link, button, text box, number box, decimal box, choice and popup; any other text is shown with show or say";
+const PIECES: [&str; 12] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup", "table"];
+const PIECE_LIST: &str = "heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, decimal box, choice and popup; any other text is shown with show or say";
 
 pub struct AppInfo {
     name: String,
@@ -4065,6 +4065,7 @@ pub struct AppInfo {
     nav: Vec<String>,
     line: u32,
     wide: bool,
+    tables: usize,
 }
 
 fn new_app() -> AppInfo {
@@ -4077,6 +4078,7 @@ fn new_app() -> AppInfo {
         nav: vec![],
         line: 0,
         wide: false,
+        tables: 0,
     }
 }
 
@@ -4229,6 +4231,24 @@ fn ink_for(hex6: &str) -> &'static str {
 
 fn is_hex_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].chars().all(|c| c.is_ascii_hexdigit())
+}
+
+/// The title of a column from a field's name: "shardId" -> "Shard id", "iops" -> "Iops".
+fn heading_of(words: &str) -> String {
+    let chars: Vec<char> = words.chars().collect();
+    let mut spaced = String::new();
+    for (i, &c) in chars.iter().enumerate() {
+        if i > 0 && c.is_ascii_uppercase() && (chars[i - 1].is_ascii_lowercase() || chars[i - 1].is_ascii_digit()) {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+    }
+    let spaced = spaced.to_lowercase();
+    let mut it = spaced.chars();
+    match it.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + it.as_str(),
+        None => String::new(),
+    }
 }
 
 fn app_marker<'e>(e: &'e E, name: &str) -> Option<&'e Vec<E>> {
@@ -4429,6 +4449,56 @@ impl<'a> Parser<'a> {
     }
 
     /// show a heading ..., show a card with ..., show a text box "Name" as their name, ...
+    /// show a table of their shards with the columns name, zone and iops as "IOPS".
+    fn table_piece(&mut self, rest: &[Tok]) -> Res<S> {
+        let bad = "Write it like: show a table of their shards with the columns name, zone and iops as \"IOPS\".";
+        if rest.is_empty() || !rest[0].is_word(&["of"]) {
+            return self.err(bad);
+        }
+        let body = &rest[1..];
+        let cut = (0..body.len().saturating_sub(1)).find(|&i| body[i].is_word(&["with"]) && body[i + 1].is_word(&["columns", "column"]));
+        let cut = match cut {
+            Some(c) if c > 0 && c + 2 < body.len() => c,
+            _ => return self.err(bad),
+        };
+        let items = self.one_expr(&body[..cut], "what the table shows")?;
+        let mut heads = Vec::new();
+        let mut cols = Vec::new();
+        for col in split_top(&body[cut + 2..], &["COMMA", "AND"]) {
+            let names = self.kinds.match_field(col, 0);
+            let Some((key, j)) = names.first().cloned() else {
+                let pool: Vec<String> = self.kinds.fields.keys().filter(|f| !f.contains('_')).cloned().collect();
+                let near = col.first().map(|t| did_you_mean(&t.value, pool.iter())).unwrap_or_default();
+                return self.err(format!(
+                    "There is no field \"{}\".{} The columns of a table are fields of what it shows.",
+                    show(col),
+                    near
+                ));
+            };
+            let mut label = None;
+            if j < col.len() {
+                if col.len() != j + 2 || !col[j].is_word(&["as"]) || col[j + 1].kind != "STR" {
+                    return self.err(bad);
+                }
+                label = Some(col[j + 1].value.clone());
+            }
+            let written = col[..j].iter().map(|t| t.text.clone()).collect::<Vec<_>>().join(" ");
+            heads.push(text(&label.unwrap_or_else(|| heading_of(&written))));
+            cols.push((key, written));
+        }
+        let n = {
+            let app = self.app.as_mut().unwrap();
+            app.tables += 1;
+            app.tables
+        };
+        let row = self.define(&Tok::word(&format!("__row{}", n), "row"));
+        let cells: Vec<E> = cols.iter().map(|(key, written)| ex(Ex::Concat(vec![field(row.clone(), key, written)]))).collect();
+        Ok(self.at(St::Eval(builtin(
+            "app_show",
+            vec![text("table"), row, items, ex(Ex::ListLit(heads)), ex(Ex::ListLit(cells))],
+        ))))
+    }
+
     fn app_piece(&mut self, toks: &[Tok]) -> Res<S> {
         let w = toks[0].value.clone();
         let rest = &toks[1..];
@@ -4467,6 +4537,7 @@ impl<'a> Parser<'a> {
                 let label = if lab < b.len() { self.text_of(&b[lab + 2..], "the label")? } else { ex(Ex::Concat(vec![text("")])) };
                 Ok(show(self, "ring", vec![value, total, label]))
             }
+            "table" => self.table_piece(rest),
             "stat" => {
                 let cut = rest.iter().position(|t| t.is_word(&["with"]));
                 let Some(cut) = cut.filter(|&c| c > 0) else {
@@ -4627,6 +4698,20 @@ impl<'a> Parser<'a> {
                         if place != "screen" {
                             let shown = if kind == "ring" { "progress ring" } else { kind.as_str() };
                             return Err(fail(format!("A {} is shown on a screen: put it in on the \"...\" screen.", shown), &s));
+                        }
+                        if kind == "table" {
+                            let list_of = |e: &E| match &e.k {
+                                Ex::ListLit(xs) => xs.clone(),
+                                _ => vec![],
+                            };
+                            out.push(at(St::Reply { parts: vec![piece("table start", list_of(&args[2]))], buttons: vec![] }, &s));
+                            let row = at(St::Reply { parts: vec![piece("table row", list_of(&args[3]))], buttons: vec![] }, &s);
+                            out.push(at(
+                                St::ForEach { var: args[0].clone(), items: args[1].clone(), body: body(vec![row]), kind: RefCell::new(String::new()) },
+                                &s,
+                            ));
+                            out.push(at(St::Reply { parts: vec![piece("table end", vec![])], buttons: vec![] }, &s));
+                            continue;
                         }
                         let parts: Vec<E> = if kind == "button" {
                             let label = match &args[0].k {

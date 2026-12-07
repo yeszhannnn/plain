@@ -627,10 +627,14 @@ class Apps(unittest.TestCase):
                                                 "f-iops": "900"}), ("GET", "/shards", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
         overview = got[0][2]
-        self.assertIn('<div class="row">\n<div class="stat"><span>Shards</span><b>3</b></div>', overview)
+        self.assertIn('<div class="row">\n<div class="stat"><span>Shards</span><b>6</b></div>', overview)
         self.assertIn('<div class="cols cols-2">\n<div class="card"><strong>SHD-EU-01</strong>', overview)
         self.assertNotIn("SHD-AP-03", overview)       # for every shard in their shards where ...
         self.assertIn('<div class="cols cols-3">', got[1][2])
+        self.assertIn('<th scope="col"><button type="button">Name</button></th>', got[1][2])
+        self.assertIn('<button type="button">IOPS</button>', got[1][2])
+        self.assertIn('<tr><td>SHD-EU-01</td><td>eu-west</td><td>Healthy</td><td class="num">1240</td></tr>', got[1][2])
+        self.assertIn('<script>(function () {', got[1][2])
         self.assertIn('<div class="cols cols-2">\n<label>Name<input name="f-name"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/shards"))
         self.assertIn("SHD-X", got[4][2])
@@ -643,8 +647,8 @@ class Apps(unittest.TestCase):
             self.assertEqual(browse([exe2], steps, self.FOLDER), got)
 
     def test_one_stylesheet(self):
-        """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_css.py."""
-        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_css.py"), "--check"],
+        """runtime/app.css is the one copy of the design system; web.c holds it as made by tools/make_app_files.py."""
+        p = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "make_app_files.py"), "--check"],
                            capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
 
@@ -1841,6 +1845,9 @@ class Bridge(unittest.TestCase):
 PLAIN_RS = os.path.join(ROOT, "compiler-rs", "target", "release", "plain")
 
 APP_ERRORS = [
+    ('a shard has a name and a zone.\non the "A" screen\n  show a table of their shards with the columns name and zon.\nthat\'s all.\n',
+     'There is no field "zon". Did you mean "zone"?'),
+    ('a shard has a name.\non the "A" screen\n  show a table of their shards.\nthat\'s all.\n', "with the columns name, zone and iops"),
     ('side by side, say "x".\non the "A" screen\n  say "y".\nthat\'s all.\n', "arrange the parts of a screen"),
     ('on the "A" screen\n  in 5 columns\n    say "x".\n  that\'s all.\nthat\'s all.\n', "in two columns (two, three or four)"),
     ('the app uses the half width.\non the "A" screen\n  say "y".\nthat\'s all.\n', "the app uses the full width"),
