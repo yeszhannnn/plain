@@ -1786,6 +1786,14 @@ class Patterns(unittest.TestCase):
             self.assertEqual(run_text(text), expected)
             self.assertEqual(native(text)[0], expected)
 
+    def test_kept_pattern_outlives_collection(self):
+        """The compiled pattern kept for the next use stays alive while the collector frees what was made meanwhile."""
+        text = ('set kept to an empty list.\nfor every n from 1 to 3\n'
+                '  if "SHD-12" matches the pattern "SHD-[0-9]{2}", say "yes".\n'
+                '  for every k from 1 to 300000, add "x" and then k to kept.\n'
+                '  set kept to an empty list.\nthat\'s all.\n')
+        self.assertEqual(native(text)[0], "yes\nyes\nyes\n")
+
 
 class Dates(unittest.TestCase):
     def test_time_zones_agree_with_zoneinfo(self):

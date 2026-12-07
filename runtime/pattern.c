@@ -3,6 +3,7 @@
  * and ^, \d \w \s \D \W \S (ASCII), ^ and $ (start and end of the text), * + ? {m} {m,} {m,n} (greedy, or
  * lazy with a ? after), ( ), (?: ) and |. Text is matched letter by letter (code points), leftmost first,
  * as Python's re does, so the interpreter and native programs agree. */
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -362,12 +363,22 @@ typedef struct {
     int whole;
 } Cached;
 
-static _Thread_local Cached cache[2];
+/* The last pattern of each sort, kept compiled. It is shared by every thread and kept in static memory, which the
+ * collector scans (it does not scan thread-local memory, so a program kept there would be freed under it); each use
+ * takes a copy of the compiled program, which stays alive on that thread's stack. */
+static Cached cache[2];
+static pthread_mutex_t cache_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static Prog *compile(const char *pattern, int whole) {
+static Prog compile(const char *pattern, int whole) {
     pattern = nz(pattern);
     Cached *c = &cache[whole];
-    if (c->key && !strcmp(c->key, pattern)) return &c->g;
+    pthread_mutex_lock(&cache_lock);
+    if (c->key && !strcmp(c->key, pattern)) {
+        Prog kept = c->g;
+        pthread_mutex_unlock(&cache_lock);
+        return kept;
+    }
+    pthread_mutex_unlock(&cache_lock);
     Prog g;
     memset(&g, 0, sizeof g);
     g.source = pattern;
@@ -378,10 +389,13 @@ static Prog *compile(const char *pattern, int whole) {
     if (whole) emit(&g, EOL, 0, 0);
     emit(&g, MATCH, 0, 0);
     if (g.why) pl_fail_kind("pattern", "The pattern \"%s\" is not understood: %s.", pattern, g.why);
+    g.source = pl_strdup(pattern);
+    pthread_mutex_lock(&cache_lock);
     c->g = g;
-    c->key = pl_strdup(pattern);
+    c->key = g.source;
     c->whole = whole;
-    return &c->g;
+    pthread_mutex_unlock(&cache_lock);
+    return g;
 }
 
 static int in_class(const Class *c, int32_t ch) {
@@ -468,7 +482,8 @@ static char *slice(const int32_t *t, int a, int b) {
 
 /* whole: the whole text matches; otherwise the pattern is somewhere in it */
 int32_t pl_pattern_match(const char *text, const char *pattern, int32_t whole) {
-    const Prog *g = compile(pattern, whole);
+    Prog kept = compile(pattern, whole);
+    const Prog *g = &kept;
     int n;
     int32_t *t = decode(nz(text), &n);
     if (whole) return run(g, t, n, 0) >= 0;
@@ -505,14 +520,16 @@ static List *matches(const int32_t *t, int n, const Prog *g, int **starts, int *
 }
 
 List *pl_pattern_all(const char *pattern, const char *text) {
-    const Prog *g = compile(pattern, 0);
+    Prog kept = compile(pattern, 0);
+    const Prog *g = &kept;
     int n, *s, *e;
     int32_t *t = decode(nz(text), &n);
     return matches(t, n, g, &s, &e);
 }
 
 char *pl_pattern_replace(const char *text, const char *pattern, const char *with) {
-    const Prog *g = compile(pattern, 0);
+    Prog kept = compile(pattern, 0);
+    const Prog *g = &kept;
     int n, *s, *e;
     int32_t *t = decode(nz(text), &n);
     List *found = matches(t, n, g, &s, &e);
