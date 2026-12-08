@@ -13,6 +13,11 @@ fn handler_head(cond: &E) -> String {
     if let Ex::Truth = &cond.k {
         return "when someone sends anything:".into();
     }
+    if let Ex::Builtin(name, _) = &cond.k {
+        if name == "every" {
+            return format!("{}:", job_words(cond));
+        }
+    }
     if let Ex::Builtin(name, args) = &cond.k {
         if name == "web_is" && args.iter().all(|a| matches!(a.k, Ex::Text(_))) {
             let how = if matches!(&args[0].k, Ex::Text(m) if m == "GET") { "opens" } else { "posts to" };

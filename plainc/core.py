@@ -916,6 +916,50 @@ def stmt_exprs(s):
     return []
 
 
+WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+PERIODS = {"second": 1, "minute": 60, "hour": 3600, "day": 86400, "week": 604800}
+
+
+def is_job(s):
+    """every 5 minutes, …: work a site does on a schedule (a Handler whose condition is Builtin "every")."""
+    return isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "every"
+
+
+def job_timing(cond):
+    """(seconds between runs, the second of the day it runs at or -1, the weekday 0 Monday … 6 Sunday or -1)."""
+    n, unit, at = cond.args[0].value, cond.args[1].value, cond.args[2].value
+    second = -1
+    if at:
+        p = [int(x) for x in at.split(":")]
+        second = p[0] * 3600 + p[1] * 60 + (p[2] if len(p) > 2 else 0)
+    if unit in WEEKDAYS:
+        return 604800, second, WEEKDAYS.index(unit)
+    return n * PERIODS[unit], second, -1
+
+
+def job_first_run(timing, now):
+    """When a job first runs after now (seconds since 1970, UTC); runtime/web.c works it out the same way."""
+    every, at, weekday = timing
+    if at < 0 and weekday < 0:
+        return now + every
+    day = int(now) // 86400 * 86400
+    t = day + max(at, 0)
+    if weekday >= 0:
+        t += (weekday - (int(now) // 86400 + 3) % 7) % 7 * 86400     # 1970-01-01 was a Thursday
+        if t <= now:
+            t += 7 * 86400
+    elif t <= now:
+        t += 86400
+    return t
+
+
+def job_words(cond):
+    """every 5 minutes, every day at 03:00, every monday at 09:00"""
+    n, unit, at = cond.args[0].value, cond.args[1].value, cond.args[2].value
+    s = f"every {unit}" if n == 1 else f"every {n} {unit}s"
+    return s + (f" at {at}" if at else "")
+
+
 def is_as_one(s):
     """do the following as one change: a Try whose handler undoes what its body changed and fails again."""
     return isinstance(s, Try) and s.handler is not None and len(s.handler) == 1 and isinstance(s.handler[0], Eval) \
@@ -1022,8 +1066,8 @@ def rule_temporaries(prog):
                     if isinstance(e, Var) and e.scope == "global" and e.name not in out:
                         out.append(e.name)
         return out
-    handlers = [s for s in prog if isinstance(s, Handler)]
-    outside = set(mentioned([s for s in prog if not isinstance(s, (Handler, FuncDef))]))
+    handlers = [s for s in prog if isinstance(s, Handler) and not is_job(s)]
+    outside = set(mentioned([s for s in prog if not isinstance(s, (Handler, FuncDef)) or is_job(s)]))
     for s in prog:
         if isinstance(s, FuncDef):
             outside |= set(mentioned(s.sig.body))
@@ -1145,7 +1189,7 @@ def rule_kinds(prog, temps):
         return k
 
     kinds = []
-    for h in [s for s in prog if isinstance(s, Handler)]:
+    for h in [s for s in prog if isinstance(s, Handler) and not is_job(s)]:
         own = lambda v: v.scope == "global" and v.name in temps
         kinds.append(body_kind(h.body, own, fresh(h.body, temps)))
     return kinds

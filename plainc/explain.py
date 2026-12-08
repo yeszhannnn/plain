@@ -3,7 +3,7 @@
 Brackets show what goes with what: "say (price times 3) and then ((price times 0.15) rounded)".
 compiler-rs/src/explain.rs prints exactly the same."""
 
-from .core import (AddTo, Ask, Assign, Await, Break, Builtin, CallStmt, Continue, DeleteFile, Eval, Exit, Fail, ForEach,
+from .core import (job_words, AddTo, Ask, Assign, Await, Break, Builtin, CallStmt, Continue, DeleteFile, Eval, Exit, Fail, ForEach,
                    ForRange, FuncDef, Handler, If, Persist, Print, RemoveAt, RemoveKey, RemoveValue, Repeat, Reply,
                    Return, Reverse, Sort, Text, Truth, Try, While, WriteFile, english, is_as_one)
 import os
@@ -18,6 +18,8 @@ def parts(xs):
 def handler_head(cond):
     if isinstance(cond, Truth):
         return "when someone sends anything:"
+    if isinstance(cond, Builtin) and cond.name == "every":
+        return job_words(cond) + ":"
     if isinstance(cond, Builtin) and cond.name == "web_is" and all(isinstance(a, Text) for a in cond.args):
         how = "opens" if cond.args[0].value == "GET" else "posts to"
         return f"when someone {how} {english(cond.args[1])}:"

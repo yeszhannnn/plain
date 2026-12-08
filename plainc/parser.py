@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
-                   ToMoney, Foreign, Background, Await, is_as_one)
+                   ToMoney, Foreign, Background, Await, is_as_one, is_job, walk_stmts, WEEKDAYS, PERIODS)
 from .app import PIECE_LIST, app_sentence, is_screen_header, lower as lower_app, new_app
 from .errors import AmbiguityError, EngError
 from .values import JSON_WANTS
@@ -1527,6 +1527,38 @@ class Parser:
             raise AmbiguityError(ambiguity_text([english(c) for c in cands]), self.line, self.file)
         return cands[0]
 
+    def schedule(self, toks):
+        """every 5 minutes, … / every day at 03:00, … / at 03:00 every day, … / every monday at 09:00, …"""
+        how = ("Write it like: every 5 minutes, … or: every day at 03:00, … or: every monday at 09:00, … "
+               "(times are UTC).")
+        cut = next((i for i, t in enumerate(toks) if t.kind == "COMMA"), len(toks))
+        head, at = toks[:cut], ""
+        if is_word(head[0], "at"):
+            at, head = head[1].value, head[2:]
+        elif len(head) > 2 and is_word(head[-2], "at"):
+            if head[-1].kind != "STR":
+                self.err(how)
+            at, head = head[-1].value, head[:-2]
+        if at and not re.fullmatch(r"\d\d:\d\d(:\d\d)?", at):
+            self.err(f'"{at}" is not a time of day. {how}')
+        words = head[1:]
+        n = 1
+        if words and words[0].kind == "NUM":
+            n, words = words[0].value, words[1:]
+            if n < 1:
+                self.err(f"Every {n} … is not a schedule: the number must be at least 1. {how}")
+        unit = words[0].value.lower() if len(words) == 1 and words[0].kind == "WORD" else None
+        if unit is not None and unit.endswith("s") and unit[:-1] in PERIODS:
+            unit = unit[:-1]
+        if unit not in PERIODS and unit not in WEEKDAYS or (unit in WEEKDAYS and n != 1):
+            self.err(how)
+        if at and unit not in WEEKDAYS and unit != "day":
+            self.err(f"A time of day goes with every day or a day of the week, not every {unit}. {how}")
+        cond = Builtin("every", [Num(n), Text(unit), Text(at)])
+        if cut == len(toks):
+            return self.at(Handler(cond))
+        return self.at(Handler(cond, [self.sentence(strip_commas(toks[cut + 1:]))]))
+
     def message_cond(self, toks):
         """What a "when someone sends ..." rule waits for."""
         kinds = [t.kind for t in toks]
@@ -1698,6 +1730,10 @@ class Parser:
                 self.err(f"I don't know how to show {what.group(1).lower()} {what.group(2).lower()}. "
                          f"The parts of a screen are: {PIECE_LIST}." if what and what.group(2) else
                          f"I don't know how to show that. The parts of a screen are: {PIECE_LIST}.")
+        if k == "WORD" and len(toks) > 1 and (toks[0].value == "every" or (
+                toks[0].value == "at" and toks[1].kind == "STR" and re.fullmatch(r"\d\d:\d\d(:\d\d)?", toks[1].value)
+                and len(toks) > 2 and is_word(toks[2], "every"))):
+            return self.schedule(toks)
         if k in ("ON_OPEN", "ON_POST"):           # when someone opens "/notes"
             if len(toks) < 2 or toks[1].kind != "STR" or not toks[1].value.startswith("/") or \
                     (len(toks) > 2 and toks[2].kind != "COMMA"):
@@ -2371,8 +2407,16 @@ def parse_program(src, file="", lx=None, as_written=False):
         if as_written:
             return root, p.funcs
         root = lower_app(root, p)
-    rules = [s for s in root if isinstance(s, Handler)]
+    jobs = [s for s in root if is_job(s)]
+    inside = [s for s in walk_stmts(root) if is_job(s) and not any(s is t for t in root)]
+    if inside:
+        raise EngError("Work on a schedule is written on its own, not inside another group: start the sentence "
+                       "\"every …\" at the left, outside rules, screens and commands.", inside[0].line, inside[0].file)
+    rules = [s for s in root if isinstance(s, Handler) and not is_job(s)]
     web = [s for s in rules if is_web_rule(s)]
+    if jobs and not web:
+        raise EngError('Work on a schedule needs a site or an app, a program that keeps running: add a rule like '
+                       'when someone opens "/", or a screen.', jobs[0].line, jobs[0].file)
     if web and len(web) != len(rules):
         raise EngError("A program can be a site or a bot, not both: use either \"when someone opens ...\" or "
                        "\"when someone sends ...\".", web[0].line, web[0].file)

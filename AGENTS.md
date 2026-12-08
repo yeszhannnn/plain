@@ -204,7 +204,8 @@ say call written in the format "Weekday, DD Month YYYY at hh:mm".
 say "5.12.2026" read in the format "DD.MM.YYYY".
 ```
 
-Dates and times are text in ISO 8601 (`"2026-12-01"`, `"2026-12-01T10:30:00"`, `"…Z"`, `"…+05:00"`). Units:
+Dates and times are text in ISO 8601 (`"2026-12-01"`, `"2026-12-01T10:30:00"`, `"…Z"`, `"…+05:00"`); a time of day
+written as `9:30` is the text `"09:30"`. Units:
 `seconds` … `years`. `the current moment` is the time now in UTC.
 
 ## Kinds of things
@@ -489,6 +490,9 @@ that's all.
   a tap rule and every tap rule a button: the compiler checks.
 - Pictures, CSS and fonts: `serve the files in the folder "public".` Keep things between runs:
   `remember everything in "app.json".`
+- Work on a schedule, in an app or a site: `every 5 minutes, add 1 to checks.`, `every day at 03:00 … that's all.`,
+  `at 9:30 every day, …`, `every monday at 09:00, …` (UTC). It has no visitor, so no `their …` or `reply` in it; it
+  changes what the app keeps for everyone, runs alone, and a run that fails is reported and the next one comes.
 - Run it with `plain run app.eng` and open `http://localhost:8080`. `plain explain` shows the pages and forms each
   screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`, `examples/apps/stratus.eng`,
   `examples/apps/team.eng` (accounts and roles).

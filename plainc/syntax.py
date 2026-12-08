@@ -1,5 +1,6 @@
 """From source text to canonical tokens: sentences, tokens, normalization, synonyms."""
 
+import re
 import json
 import os
 from dataclasses import dataclass, field
@@ -122,7 +123,7 @@ def split_sentences(src, file=""):
                 if buf.strip():
                     out.append(Sentence(buf.strip(), lineno, file))
                 buf = ""
-            elif ch == ":":
+            elif ch == ":" and not (0 < i < len(raw) - 1 and raw[i - 1].isdigit() and raw[i + 1].isdigit()):
                 rest = raw[i + 1:].strip().strip(".").strip()
                 if buf.strip():
                     out.append(Sentence(buf.strip(), lineno, file, header_colon=bool(rest)))
@@ -138,6 +139,18 @@ def split_sentences(src, file=""):
 
 
 ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "'": "'"}
+
+
+def time_of_day(s, i, j, line, file):
+    """9:30 or 09:30:15, a time of day: text, like a date ("09:30")."""
+    raw = s[i:j + 3]
+    parts = [int(s[i:j]), int(s[j + 1:j + 3])]
+    if s[j + 3:j + 4] == ":" and re.fullmatch(r"\d\d", s[j + 4:j + 6]):
+        raw = s[i:j + 6]
+        parts.append(int(s[j + 4:j + 6]))
+    if parts[0] > 23 or any(p > 59 for p in parts[1:]):
+        raise EngError(f"There is no time {raw}: hours go from 0 to 23, minutes and seconds from 0 to 59.", line, file)
+    return Tok("STR", ":".join(f"{p:02d}" for p in parts), raw)
 
 
 def tokenize(s, line, file=""):
@@ -161,6 +174,10 @@ def tokenize(s, line, file=""):
             j = i
             while j < len(s) and s[j].isdigit():
                 j += 1
+            if j - i <= 2 and s[j:j + 1] == ":" and re.fullmatch(r"\d\d", s[j + 1:j + 3]) and not s[j + 3:j + 4].isdigit():
+                toks.append(time_of_day(s, i, j, line, file))
+                i += len(toks[-1].text)
+                continue
             if j + 1 < len(s) and s[j] == "." and s[j + 1].isdigit():
                 j += 1
                 while j < len(s) and s[j].isdigit():

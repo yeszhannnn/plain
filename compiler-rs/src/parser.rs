@@ -188,6 +188,13 @@ pub fn split_top<'t>(toks: &'t [Tok], kinds: &[&str]) -> Vec<&'t [Tok]> {
     parts
 }
 
+/// 09:30 or 09:30:15 (the lexer writes a time of day this way)
+fn is_time_of_day(s: &str) -> bool {
+    let b = s.as_bytes();
+    let d = |i: usize| b[i].is_ascii_digit();
+    (b.len() == 5 || b.len() == 8) && d(0) && d(1) && b[2] == b':' && d(3) && d(4) && (b.len() == 5 || (b[5] == b':' && d(6) && d(7)))
+}
+
 fn strip_commas(mut toks: &[Tok]) -> &[Tok] {
     while !toks.is_empty() && toks[0].kind == "COMMA" {
         toks = &toks[1..];
@@ -2528,6 +2535,52 @@ impl<'a> Parser<'a> {
     }
 
     /// What a "when someone sends ..." rule waits for.
+    /// every 5 minutes, … / every day at 03:00, … / at 03:00 every day, … / every monday at 09:00, …
+    fn schedule(&mut self, toks: &[Tok]) -> Res<Node> {
+        let how = "Write it like: every 5 minutes, … or: every day at 03:00, … or: every monday at 09:00, … (times are UTC).";
+        let cut = toks.iter().position(|t| t.kind == "COMMA").unwrap_or(toks.len());
+        let mut head = &toks[..cut];
+        let mut at = String::new();
+        if head[0].is_word(&["at"]) {
+            at = head[1].value.clone();
+            head = &head[2..];
+        } else if head.len() > 2 && head[head.len() - 2].is_word(&["at"]) {
+            if head[head.len() - 1].kind != "STR" {
+                return self.err(how);
+            }
+            at = head[head.len() - 1].value.clone();
+            head = &head[..head.len() - 2];
+        }
+        if !at.is_empty() && !is_time_of_day(&at) {
+            return self.err(format!("\"{}\" is not a time of day. {}", at, how));
+        }
+        let mut words = &head[1..];
+        let mut n = 1;
+        if !words.is_empty() && words[0].kind == "NUM" {
+            n = words[0].num;
+            words = &words[1..];
+            if n < 1 {
+                return self.err(format!("Every {} … is not a schedule: the number must be at least 1. {}", n, how));
+            }
+        }
+        let mut unit = if words.len() == 1 && words[0].kind == "WORD" { Some(words[0].value.to_lowercase()) } else { None };
+        if let Some(u) = &unit {
+            if u.ends_with('s') && period_seconds(&u[..u.len() - 1]).is_some() {
+                unit = Some(u[..u.len() - 1].to_string());
+            }
+        }
+        let unit = match unit {
+            Some(u) if period_seconds(&u).is_some() || (WEEKDAYS.contains(&u.as_str()) && n == 1) => u,
+            _ => return self.err(how),
+        };
+        if !at.is_empty() && !WEEKDAYS.contains(&unit.as_str()) && unit != "day" {
+            return self.err(format!("A time of day goes with every day or a day of the week, not every {}. {}", unit, how));
+        }
+        let cond = builtin("every", vec![num(n), text(&unit), text(&at)]);
+        let body = if cut == toks.len() { vec![] } else { vec![self.inline(strip_commas(&toks[cut + 1..]))?] };
+        Ok(Node::Stmt(self.at(St::Handler { cond, body: RefCell::new(body) })))
+    }
+
     fn message_cond(&mut self, toks: &[Tok]) -> Res<E> {
         let kinds: Vec<&str> = toks.iter().map(|t| t.kind.as_str()).collect();
         if kinds == ["ANYTHING"] || kinds == ["MSG"] {
@@ -2830,6 +2883,13 @@ impl<'a> Parser<'a> {
                     None => self.err(format!("I don't know how to show that. The parts of a screen are: {}.", PIECE_LIST)),
                 };
             }
+        }
+        if k == "WORD"
+            && n > 1
+            && (toks[0].value == "every"
+                || (toks[0].value == "at" && toks[1].kind == "STR" && is_time_of_day(&toks[1].value) && is_word(toks.get(2), &["every"])))
+        {
+            return self.schedule(toks);
         }
         if k == "ON_OPEN" || k == "ON_POST" {
             // when someone opens "/notes"
@@ -4180,8 +4240,24 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
     if kept_as_written {
         return Ok((root, funcs));
     }
-    let rules: Vec<S> = root.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
+    let jobs: Vec<S> = root.iter().filter(|s| is_job(s)).cloned().collect();
+    let inside = walk(&root).into_iter().find(|s| is_job(s) && !root.iter().any(|t| Rc::ptr_eq(s, t)));
+    if let Some(s) = inside {
+        return Err(EngError::new(
+            "Work on a schedule is written on its own, not inside another group: start the sentence \"every …\" at the left, outside rules, screens and commands.",
+            s.line,
+            &s.file,
+        ));
+    }
+    let rules: Vec<S> = root.iter().filter(|s| matches!(s.k, St::Handler { .. }) && !is_job(s)).cloned().collect();
     let web: Vec<S> = rules.iter().filter(|s| is_web_rule(s)).cloned().collect();
+    if !jobs.is_empty() && web.is_empty() {
+        return Err(EngError::new(
+            "Work on a schedule needs a site or an app, a program that keeps running: add a rule like when someone opens \"/\", or a screen.",
+            jobs[0].line,
+            &jobs[0].file,
+        ));
+    }
     if !web.is_empty() && web.len() != rules.len() {
         return Err(EngError::new(
             "A program can be a site or a bot, not both: use either \"when someone opens ...\" or \"when someone sends ...\".",

@@ -476,6 +476,57 @@ pub fn dump_program(prog: &[S]) -> String {
     prog.iter().flat_map(|s| s.dump("")).collect::<Vec<_>>().join("\n")
 }
 
+pub const WEEKDAYS: [&str; 7] = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/// Seconds in one second, minute, hour, day or week.
+pub fn period_seconds(unit: &str) -> Option<i64> {
+    match unit {
+        "second" => Some(1),
+        "minute" => Some(60),
+        "hour" => Some(3600),
+        "day" => Some(86400),
+        "week" => Some(604800),
+        _ => None,
+    }
+}
+
+/// every 5 minutes, …: work a site does on a schedule (a Handler whose condition is Builtin "every").
+pub fn is_job(s: &Stmt) -> bool {
+    matches!(&s.k, St::Handler { cond, .. } if matches!(&cond.k, Ex::Builtin(n, _) if n == "every"))
+}
+
+fn job_parts(cond: &E) -> (i64, String, String) {
+    match &cond.k {
+        Ex::Builtin(_, a) => match (&a[0].k, &a[1].k, &a[2].k) {
+            (Ex::Num(n), Ex::Text(u), Ex::Text(t)) => (*n, u.clone(), t.clone()),
+            _ => unreachable!(),
+        },
+        _ => unreachable!(),
+    }
+}
+
+/// (seconds between runs, the second of the day it runs at or -1, the weekday 0 Monday … 6 Sunday or -1)
+pub fn job_timing(cond: &E) -> (i64, i64, i64) {
+    let (n, unit, at) = job_parts(cond);
+    let second = if at.is_empty() {
+        -1
+    } else {
+        let p: Vec<i64> = at.split(':').map(|x| x.parse().unwrap()).collect();
+        p[0] * 3600 + p[1] * 60 + p.get(2).copied().unwrap_or(0)
+    };
+    match WEEKDAYS.iter().position(|d| *d == unit) {
+        Some(w) => (604800, second, w as i64),
+        None => (n * period_seconds(&unit).unwrap(), second, -1),
+    }
+}
+
+/// every 5 minutes, every day at 03:00, every monday at 09:00
+pub fn job_words(cond: &E) -> String {
+    let (n, unit, at) = job_parts(cond);
+    let s = if n == 1 { format!("every {}", unit) } else { format!("every {} {}s", n, unit) };
+    if at.is_empty() { s } else { format!("{} at {}", s, at) }
+}
+
 pub fn is_bot(prog: &[S]) -> bool {
     prog.iter().any(|s| matches!(s.k, St::Handler { .. }))
 }
@@ -1325,8 +1376,9 @@ pub fn rule_temporaries(prog: &[S]) -> Vec<String> {
         }
         out
     }
-    let handlers: Vec<S> = prog.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
-    let rest: Vec<S> = prog.iter().filter(|s| !matches!(s.k, St::Handler { .. } | St::FuncDef(_))).cloned().collect();
+    let handlers: Vec<S> = prog.iter().filter(|s| matches!(s.k, St::Handler { .. }) && !is_job(s)).cloned().collect();
+    let rest: Vec<S> =
+        prog.iter().filter(|s| !matches!(s.k, St::Handler { .. } | St::FuncDef(_)) || is_job(s)).cloned().collect();
     let mut outside: std::collections::HashSet<String> = mentioned(&rest).into_iter().collect();
     for s in prog {
         if let St::FuncDef(sig) = &s.k {
@@ -1553,7 +1605,7 @@ pub fn rule_kinds(prog: &[S], temps: &[String]) -> Vec<i32> {
     let own = Own::Temps(Rc::new(set.clone()));
     let mut kk = K { prog, memo: std::collections::HashMap::new() };
     let mut out = Vec::new();
-    for s in prog {
+    for s in prog.iter().filter(|s| !is_job(s)) {
         if let St::Handler { body, .. } = &s.k {
             let b = body.borrow().clone();
             let made = fresh(&b, &set);

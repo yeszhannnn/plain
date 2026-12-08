@@ -464,7 +464,8 @@ Backend (M15, M16, M18):
 21. Ids: `a new id`, `a new id like "ZK-"`, never the same twice. (done: 16 letters that sort by when they were made)
 22. Rules running in parallel, and changes made as one: `do the following as one change`. (done: the compiler reads
     what each rule may change and takes a shared or a sole lock; a change made as one is undone when it fails)
-23. Background and scheduled work: `every 5 minutes, …`, `at 03:00 every day, …`.
+23. Background and scheduled work: `every 5 minutes, …`, `at 03:00 every day, …`. (done: also `every monday at
+    09:00`; a job runs alone, has no visitor, and a failing run is reported)
 24. Live updates: a screen changes when its data does (server-sent events).
 25. An API from the same description: `the app answers "/api/shards" with their shards as json`, and its
     documentation made from it.

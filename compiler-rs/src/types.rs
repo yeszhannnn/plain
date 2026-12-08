@@ -218,9 +218,10 @@ pub struct Checker {
     file: String,
     func: Option<Sig>,
     in_handler: bool,
+    in_job: bool, // every 5 minutes, …: no visitor, no request
     loops: u32,
     direct_bot: HashSet<String>,
-    calls: Vec<(Option<String>, Sig, bool, u32, String)>,
+    calls: Vec<(Option<String>, Sig, u8, u32, String)>, // where called: 0 outside rules, 1 in a rule, 2 in a job
     persist: Option<S>,
     handlers: bool,
     types: HashMap<usize, Ty>, // expression id -> type
@@ -275,6 +276,7 @@ impl Checker {
             file: String::new(),
             func: None,
             in_handler: false,
+            in_job: false,
             loops: 0,
             direct_bot: HashSet::new(),
             calls: Vec::new(),
@@ -886,9 +888,19 @@ impl Checker {
         if let Some(f) = &self.func {
             self.direct_bot.insert(f.name.clone());
         } else if !self.in_handler {
-            return self.fail(format!("\"{}\" only exists inside a rule: \"when someone sends ...\" or \"when someone opens ...\".", what));
+            return self.outside_rule(what);
         }
         Ok(())
+    }
+
+    fn outside_rule<T>(&mut self, what: &str) -> Res<T> {
+        if self.in_job {
+            return self.fail(format!(
+                "Work on a schedule has no visitor and answers no one, so \"{}\" can't be used in it. It can change what the app keeps for everyone.",
+                what
+            ));
+        }
+        self.fail(format!("\"{}\" only exists inside a rule: \"when someone sends ...\" or \"when someone opens ...\".", what))
     }
 
     pub fn ty(&self, e: &Expr) -> Ty {
@@ -914,7 +926,7 @@ impl Checker {
                     if let Some(f) = &self.func {
                         self.direct_bot.insert(f.name.clone());
                     } else if !self.in_handler {
-                        return self.fail(format!("\"{}\" only exists inside a rule: \"when someone sends ...\" or \"when someone opens ...\".", v.display));
+                        return self.outside_rule(&v.display);
                     }
                 }
                 Ok(self.var_type(v))
@@ -1746,7 +1758,8 @@ impl Checker {
                 }),
             )?;
         }
-        self.calls.push((self.func.as_ref().map(|f| f.name.clone()), sig.clone(), self.in_handler, self.line, self.file.clone()));
+        let place = if self.in_job { 2 } else { self.in_handler as u8 };
+        self.calls.push((self.func.as_ref().map(|f| f.name.clone()), sig.clone(), place, self.line, self.file.clone()));
         self.ensure_sig(&sig.name);
         Ok(self.ret[&sig.name].clone())
     }
@@ -1773,12 +1786,13 @@ impl Checker {
         });
         self.signature(&inst);
         self.instances.push(inst.clone());
-        let saved = (self.func.take(), self.loops, self.line, self.file.clone(), self.in_handler);
+        let saved = (self.func.take(), self.loops, self.line, self.file.clone(), self.in_handler, self.in_job);
         self.active.insert(sig.name.clone(), inst.clone());
         self.in_handler = false;
+        self.in_job = false;
         self.function(&inst)?;
         self.active.remove(&sig.name);
-        (self.func, self.loops, self.line, self.file, self.in_handler) = saved;
+        (self.func, self.loops, self.line, self.file, self.in_handler, self.in_job) = saved;
         Ok(inst)
     }
 
@@ -2162,7 +2176,7 @@ impl Checker {
                 Ok(boolean())
             }
             "kind_name" | "error_kind" => Ok(text_t()),
-            "web_is" => Ok(boolean()),
+            "web_is" | "every" => Ok(boolean()),
             "app_piece" => {
                 // a part of an app's screen, drawn as HTML (the app section of parser.rs makes these)
                 self.eq(&ts[1], &list_t(text_t()), Rc::new(|_| "internal: the parts of an app piece are texts".to_string()))?;
@@ -2494,13 +2508,16 @@ impl Checker {
                 self.persist = Some(s.clone());
             }
             St::Handler { cond, body } => {
+                let job = is_job(s);
                 self.handlers = true;
-                self.in_handler = true;
+                self.in_handler = !job;
+                self.in_job = job;
                 let t = self.expr(cond)?;
                 self.eq(&t, &boolean(), m(""))?;
                 let b = body.borrow().clone();
                 self.block(&b)?;
                 self.in_handler = false;
+                self.in_job = false;
             }
             St::FuncDef(sig) => {
                 if !self.generic.contains(&sig.name) {
@@ -2798,8 +2815,15 @@ impl Checker {
         for sig in self.sigs.iter().chain(self.instances.iter()) {
             sig.uses_bot.set(uses.contains(&sig.name));
         }
-        for (caller, callee, in_handler, line, file) in &self.calls {
-            if caller.is_none() && !in_handler && uses.contains(&callee.name) {
+        for (caller, callee, place, line, file) in &self.calls {
+            if caller.is_none() && *place == 2 && uses.contains(&callee.name) {
+                return Err(EngError::new(
+                    format!("\"{}\" uses the visitor or answers them, and work on a schedule has no visitor.", callee.display),
+                    *line,
+                    file,
+                ));
+            }
+            if caller.is_none() && *place == 0 && uses.contains(&callee.name) {
                 return Err(EngError::new(
                     format!(
                         "\"{}\" answers Telegram messages, so it can only be used inside a \"when someone sends ...\" rule.",

@@ -518,6 +518,68 @@ static void *rule_thread(void *file) {
     return NULL;
 }
 
+/* ── work on a schedule: "every 5 minutes", "at 03:00 every day", "every monday at 09:00" (UTC) ── */
+
+typedef struct {
+    int64_t every;      /* seconds between runs */
+    int32_t at;         /* the second of the day it runs at, or -1 */
+    int32_t weekday;    /* 0 Monday … 6 Sunday, or -1 */
+    void (*work)(void);
+} Job;
+static Job *jobs;
+static int njobs;
+static const char *site_file;   /* the program's file, for what a failing job reports */
+
+/* "every 5 minutes, …": kept until the site starts */
+void pl_schedule(int64_t every, int32_t at, int32_t weekday, void (*work)(void)) {
+    jobs = GC_REALLOC(jobs, (size_t)(njobs + 1) * sizeof *jobs);
+    jobs[njobs++] = (Job){every, at, weekday, work};
+}
+
+/* the first time a job runs, after now (seconds since 1970, UTC) */
+static double first_run(const Job *j, double now) {
+    if (j->at < 0 && j->weekday < 0) return now + (double)j->every;
+    int64_t day = (int64_t)now / 86400 * 86400, at = j->at < 0 ? 0 : j->at;
+    double t = (double)(day + at);
+    if (j->weekday >= 0) {
+        int today = (int)(((int64_t)now / 86400 + 3) % 7);   /* 1970-01-01 was a Thursday: 3 */
+        t += (double)((j->weekday - today + 7) % 7) * 86400;
+        if (t <= now) t += 7 * 86400;
+    } else if (t <= now) t += 86400;
+    return t;
+}
+
+static void *job_thread(void *arg) {
+    Job *j = arg;
+    pl_thread_begin(site_file);
+    rq = GC_MALLOC_UNCOLLECTABLE(sizeof *rq);   /* a job has no request: no visitor, nothing to answer */
+    client = -1;
+    method = path = (char *)"";
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    double next = first_run(j, (double)t.tv_sec + t.tv_nsec / 1e9);
+    for (;;) {
+        pthread_mutex_lock(&mu);
+        struct timespec until = {(time_t)next, (long)((next - (double)(time_t)next) * 1e9)};
+        while (!stopped && pthread_cond_timedwait(&stop_cv, &mu, &until) != ETIMEDOUT) {}
+        int stop = stopped;
+        pthread_mutex_unlock(&mu);
+        if (stop) return NULL;
+        pthread_rwlock_wrlock(&rules_lock);       /* a job runs alone, like a rule that changes what is shared */
+        jmp_buf *jb = (jmp_buf *)pl_try_push();
+        if (setjmp(*jb) == 0) {
+            j->work();
+            pl_try_pop();
+        } else fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
+        pl_memory_save();
+        pthread_rwlock_unlock(&rules_lock);
+        fflush(stdout);
+        clock_gettime(CLOCK_REALTIME, &t);
+        do next += (double)j->every;               /* a run that took too long skips the times it missed */
+        while (next <= (double)t.tv_sec + t.tv_nsec / 1e9);
+    }
+}
+
 /* Work on requests with as many rule threads as the computer has cores (PLAIN_WEB_THREADS to choose), until
    PLAIN_WEB_EXIT_AFTER requests were answered (for tests), or for ever. */
 void pl_web_serve(void (*the_rules)(void)) {
@@ -536,6 +598,11 @@ void pl_web_serve(void (*the_rules)(void)) {
     for (long i = 0; i < n; i++) {
         pthread_t t;
         if (pthread_create(&t, NULL, rule_thread, (void *)pl_file) == 0) pthread_detach(t);
+    }
+    site_file = pl_file;
+    for (int i = 0; i < njobs; i++) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, job_thread, &jobs[i]) == 0) pthread_detach(t);
     }
     pthread_mutex_lock(&mu);
     while (!stopped) pthread_cond_wait(&stop_cv, &mu);

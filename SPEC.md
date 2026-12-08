@@ -1150,6 +1150,23 @@ What the compiler checks: `their shards` in an app that keeps shards, and what t
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
+### 9.7.5 Work on a schedule
+
+```text
+every 5 minutes, add 1 to checks.
+every day at 03:00
+  set the shards to every shard in the shards where the state of shard is not "Retired".
+that's all.
+at 9:30 every day, say "morning report" and then (the number of items in the shards).
+every monday at 09:00, set weekly count to 0.
+```
+
+- `every N seconds` (`minutes`, `hours`, `days`, `weeks`, or one of them without a number), `every day at T`, `at T every day`, `every monday at T` (any day of the week; without `at` it runs at 00:00). Times are UTC. A body after a comma, or a group closed by `that's all`.
+- `every N …` first runs N units after the site starts; with a time of day it runs at the next such time. A run that takes longer than the time between runs skips the runs it missed; runs never overlap.
+- It works in a site or an app (a program that keeps running); anywhere else it is a compile error. It is written on its own, outside rules, screens and commands.
+- Work on a schedule has no visitor and answers no one: `their …`, `reply`, the form, `go to` and commands that use them are compile errors in it. It can change what the app keeps for everyone (`the app keeps shards`), files and databases. It runs alone, like a rule that changes what visitors share (9.7), and what it changed is saved after it (`remember everything in`).
+- `say` writes to the program's output (a log). A run that fails is reported on the error output with its line, and the next run comes as usual.
+
 ### 9.8 Databases
 
 ```text
@@ -1317,6 +1334,7 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 | `"2026-12-01"` | a date |
 | `"2026-12-01T10:30:00"` (also with a space for `T`, or without `:00`) | a time, without a time zone |
 | `"2026-12-01T10:30:00Z"`, `"2026-12-01T10:30:00+05:00"` | a moment: a time in UTC, or with its offset from UTC |
+| `9:30`, `09:30:15` (written without quotes, or as `"09:30"`) | a time of day: the text `"09:30"`, `"09:30:15"`; hours go from 0 to 23 |
 
 | Written | Result |
 |---|---|

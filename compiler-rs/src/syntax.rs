@@ -225,7 +225,7 @@ pub fn split_sentences(src: &str, file: &str) -> Res<Vec<Sentence>> {
             } else if ch == '.' && !(i > 0 && i + 1 < raw.len() && raw[i - 1].is_ascii_digit() && raw[i + 1].is_ascii_digit()) {
                 push(&mut out, &buf, false);
                 buf.clear();
-            } else if ch == ':' {
+            } else if ch == ':' && !(i > 0 && i + 1 < raw.len() && raw[i - 1].is_ascii_digit() && raw[i + 1].is_ascii_digit()) {
                 let rest: String = raw[i + 1..].iter().collect();
                 let rest = rest.trim().trim_matches('.').trim().to_string();
                 push(&mut out, &buf, !rest.is_empty());
@@ -278,6 +278,28 @@ pub fn tokenize(text: &str, line: u32, file: &str) -> Res<Vec<Tok>> {
             let mut j = i;
             while j < s.len() && s[j].is_ascii_digit() {
                 j += 1;
+            }
+            let digit = |k: usize| k < s.len() && s[k].is_ascii_digit();
+            if j - i <= 2 && j < s.len() && s[j] == ':' && digit(j + 1) && digit(j + 2) && !digit(j + 3) {
+                // 9:30 or 09:30:15, a time of day: text, like a date ("09:30")
+                let mut end = j + 3;
+                let mut parts: Vec<u32> = vec![slice(i, j).parse().unwrap(), slice(j + 1, j + 3).parse().unwrap()];
+                if end < s.len() && s[end] == ':' && digit(end + 1) && digit(end + 2) {
+                    parts.push(slice(end + 1, end + 3).parse().unwrap());
+                    end += 3;
+                }
+                let raw = slice(i, end);
+                if parts[0] > 23 || parts[1..].iter().any(|&p| p > 59) {
+                    return Err(EngError::new(
+                        &format!("There is no time {}: hours go from 0 to 23, minutes and seconds from 0 to 59.", raw),
+                        line,
+                        file,
+                    ));
+                }
+                let value: Vec<String> = parts.iter().map(|p| format!("{:02}", p)).collect();
+                toks.push(Tok::new("STR", &value.join(":"), &raw));
+                i = end;
+                continue;
             }
             if j + 1 < s.len() && s[j] == '.' && s[j + 1].is_ascii_digit() {
                 j += 1;

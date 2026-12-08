@@ -352,6 +352,7 @@ class Checker:
         self.line, self.file = 0, ""
         self.func = None
         self.in_handler = False
+        self.in_job = False       # every 5 minutes, …: no visitor, no request
         self.loops = 0
         self.direct_bot = set()   # functions that use bot words themselves
         self.calls = []           # (caller sig name or None, callee sig, in_handler, line, file)
@@ -491,7 +492,13 @@ class Checker:
         if self.func is not None:
             self.direct_bot.add(self.func.name)
         elif not self.in_handler:
-            self.fail(f'"{what}" only exists inside a rule: "when someone sends ..." or "when someone opens ...".')
+            self.outside_rule(what)
+
+    def outside_rule(self, what):
+        if self.in_job:
+            self.fail(f'Work on a schedule has no visitor and answers no one, so "{what}" can\'t be used in it. '
+                      f'It can change what the app keeps for everyone.')
+        self.fail(f'"{what}" only exists inside a rule: "when someone sends ..." or "when someone opens ...".')
 
     # ── expressions ──
 
@@ -513,7 +520,7 @@ class Checker:
                 if self.func is not None:
                     self.direct_bot.add(self.func.name)
                 elif not self.in_handler:
-                    self.fail(f'"{e.display}" only exists inside a rule: "when someone sends ..." or "when someone opens ...".')
+                    self.outside_rule(e.display)
             return self.var_type(e)
         if isinstance(e, (Msg, Name)):
             self.bot_word(english(e))
@@ -942,7 +949,8 @@ class Checker:
         for a, p in zip(e.args, self.params[sig.name]):
             self.flow(self.expr(a), p, lambda s, d: f'"{sig.display}" got {words(s)} for a value that is '
                                                     f'{words(d)} elsewhere.')
-        self.calls.append((self.func.name if self.func else None, sig, self.in_handler, self.line, self.file))
+        self.calls.append((self.func.name if self.func else None, sig, "job" if self.in_job else self.in_handler,
+                           self.line, self.file))
         return self.ret[sig.name]
 
     def apply(self, e):
@@ -965,12 +973,12 @@ class Checker:
                        param_kinds=sig.param_kinds, origin=sig)
         self.signature(inst)
         self.instances.append(inst)
-        saved = self.func, self.loops, self.line, self.file, self.in_handler
+        saved = self.func, self.loops, self.line, self.file, self.in_handler, self.in_job
         self.active[sig.name] = inst
-        self.in_handler = False
+        self.in_handler = self.in_job = False
         self.function(inst)
         del self.active[sig.name]
-        self.func, self.loops, self.line, self.file, self.in_handler = saved
+        self.func, self.loops, self.line, self.file, self.in_handler, self.in_job = saved
         return inst
 
     def builtin(self, e):
@@ -1174,7 +1182,7 @@ class Checker:
             return BOOL
         if n in ("kind_name", "error_kind"):
             return TEXT
-        if n == "web_is":
+        if n in ("web_is", "every"):
             return BOOL
         if n == "app_piece":          # a part of an app's screen, drawn as HTML (plainc/app.py makes these)
             self.eq(ts[1], ListT(TEXT), "internal: the parts of an app piece are texts")
@@ -1342,11 +1350,12 @@ class Checker:
             self.eq(self.expr(s.path), TEXT, "A file name must be text in quotes.")
             self.persist = s
         elif isinstance(s, Handler):
+            job = isinstance(s.cond, Builtin) and s.cond.name == "every"
             self.handlers = True
-            self.in_handler = True
+            self.in_handler, self.in_job = not job, job
             self.eq(self.expr(s.cond), BOOL, "")
             self.block(s.body)
-            self.in_handler = False
+            self.in_handler = self.in_job = False
         elif isinstance(s, FuncDef):
             if s.sig.name not in self.generic:
                 self.function(s.sig)
@@ -1498,6 +1507,9 @@ class Checker:
         for sig in self.funcs.sigs + self.instances:
             sig.uses_bot = sig.name in uses
         for caller, callee, in_handler, line, file in self.calls:
+            if caller is None and in_handler == "job" and callee.name in uses:
+                self.fail(f'"{callee.display}" uses the visitor or answers them, and work on a schedule has no '
+                          f'visitor.', line, file)
             if caller is None and not in_handler and callee.name in uses:
                 self.fail(f'"{callee.display}" answers Telegram messages, so it can only be used inside a '
                           f'"when someone sends ..." rule.', line, file)

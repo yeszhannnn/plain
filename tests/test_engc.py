@@ -2249,6 +2249,78 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class Schedules(unittest.TestCase):
+    """every 5 minutes, …: work a site does on a schedule."""
+
+    def test_times_of_day_are_text(self):
+        self.assertEqual(run_text('say 9:30 and then 23:59:01.\nset t to 07:05.\nif t starts with "07", say "yes".\n'),
+                         "09:30 23:59:01\nyes\n")
+
+    def test_first_run(self):
+        from plainc.core import job_first_run
+        monday_noon = 1796644800            # 2026-12-07T12:00:00Z, a Monday
+        self.assertEqual(job_first_run((300, -1, -1), monday_noon), monday_noon + 300)
+        self.assertEqual(job_first_run((86400, 3 * 3600, -1), monday_noon), monday_noon + 15 * 3600)
+        self.assertEqual(job_first_run((86400, 13 * 3600, -1), monday_noon), monday_noon + 3600)
+        self.assertEqual(job_first_run((604800, 9 * 3600, 0), monday_noon), monday_noon + 7 * 86400 - 3 * 3600)
+        self.assertEqual(job_first_run((604800, 9 * 3600, 2), monday_noon), monday_noon + 2 * 86400 - 3 * 3600)
+
+    def test_explain(self):
+        text = ('set ticks to 0.\nevery 2 minutes, add 1 to ticks.\nat 3:00 every day, set ticks to 0.\n'
+                'every sunday at 21:15:30\n  set ticks to 0.\nthat\'s all.\nwhen someone opens "/", reply ticks.\n')
+        program = engc.compile_source(text)
+        from plainc.explain import explain
+        got = explain(program.prog, program.types, program.file)
+        for line in ("every 2 minutes:", "every day at 03:00:", "every sunday at 21:15:30:"):
+            self.assertIn(line, got)
+
+    def test_work_on_a_schedule_in_every_mode(self):
+        """A job every second, one at a time of day two seconds from now, and one that fails each time: the site
+        keeps answering, the failure is reported, and every mode gives the same."""
+        import datetime
+        import time
+        import urllib.request
+        at = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=3)).strftime("%H:%M:%S")
+        text = ('set ticks to 0.\nset rang to "no".\nset nought to 0.\n'
+                'every second, add 1 to ticks.\n'
+                f'at {at} every day\n  set rang to "yes".\nthat\'s all.\n'
+                'every 2 seconds, say 1 / nought.\n'
+                'when someone opens "/state", reply ticks and then rang.\n')
+        path = os.path.join(BUILD, "jobs.eng")
+        with open(path, "w") as f:
+            f.write(text)
+        commands = [[sys.executable, os.path.join(ROOT, "engc.py"), "run", path]]
+        exe = os.path.join(BUILD, "jobs")
+        engc.build(engc.compile_file(path), exe)
+        commands.append([exe])
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", path, "-o", exe + "-rs"], check=True, capture_output=True)
+            commands.append([exe + "-rs"])
+        env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        procs = [subprocess.Popen(c, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=BUILD)
+                 for c in commands]
+        try:
+            ports = [p.stderr.readline().strip().rsplit(":", 1)[-1] for p in procs]
+            seen = {}
+            end = time.time() + 20
+            while len(seen) < len(procs) and time.time() < end:
+                time.sleep(0.25)
+                for k, port in enumerate(ports):
+                    if k not in seen:
+                        ticks, rang = opener.open(f"http://127.0.0.1:{port}/state", timeout=10).read().decode().split()
+                        if rang == "yes" and int(ticks) >= 4:
+                            seen[k] = True
+            self.assertEqual(len(seen), len(procs), "every job ran in every mode")
+        finally:
+            outs = []
+            for p in procs:
+                p.terminate()
+                outs.append(p.communicate(timeout=10)[1])
+        for err in outs:
+            self.assertIn("jobs.eng, line 8:\nDivision by zero.\n", err)
+
+
 class Ids(unittest.TestCase):
     TEXT = (
         'a ticket has a code and a title.\n'
@@ -2831,6 +2903,16 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'every 5 minutes, say 1.\n',
+    'every 5 minutes, add 1 to their count.\nwhen someone opens "/", reply 1.\n',
+    'every 5 minutes, reply 1.\nwhen someone opens "/", reply 1.\n',
+    'every 5 hours at 03:00, say 1.\nwhen someone opens "/", reply 1.\n',
+    'every 0 minutes, say 1.\nwhen someone opens "/", reply 1.\n',
+    'every fortnight, say 1.\nwhen someone opens "/", reply 1.\n',
+    'every day at "3:00", say 1.\nwhen someone opens "/", reply 1.\n',
+    'to tally visits, add 1 to their count.\nevery 5 minutes, tally visits.\nwhen someone opens "/", tally visits.\n',
+    "if 1 is 1\n  every 5 minutes, say 1.\nthat's all.\nwhen someone opens \"/\", reply 1.\n",
+    'say 25:00.\n',
     'set x to 1.\ndo the following as one change.\n  add 1 to x.\nif something goes wrong\n  say "no".\nthat\'s all.\n',
     'set code to a new id like 5.\nsay code.\n',
     'an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n',

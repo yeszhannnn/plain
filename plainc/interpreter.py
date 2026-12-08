@@ -21,7 +21,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
                    Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
-                   Await, stored_lists, is_as_one, as_one_names, rule_temporaries)
+                   Await, stored_lists, is_as_one, as_one_names, rule_temporaries, is_job, job_timing, job_first_run)
 from .errors import EngError
 from .types import prune
 from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
@@ -1128,7 +1128,7 @@ class Interpreter:
     def run(self):
         try:
             self.run_block([s for s in self.prog if not isinstance(s, (Handler, FuncDef))])
-            handlers = [s for s in self.prog if isinstance(s, Handler)]
+            handlers = [s for s in self.prog if isinstance(s, Handler) and not is_job(s)]
             if handlers and isinstance(handlers[0].cond, Builtin) and handlers[0].cond.name == "web_is":
                 self.handlers_ = handlers
                 self.serve_web(handlers)
@@ -1324,6 +1324,8 @@ class Interpreter:
         class Server(ThreadingHTTPServer):
             daemon_threads = False        # the last answers are sent before the program ends
 
+        for job in [s for s in self.prog if is_job(s)]:
+            threading.Thread(target=self.job_loop, args=(job, rules, done, path), daemon=True).start()
         server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
         print(f"The site is running at http://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
         server.timeout = 0.2
@@ -1332,6 +1334,28 @@ class Interpreter:
                 server.handle_request()
         finally:
             server.server_close()
+
+    def job_loop(self, job, rules, done, path):
+        """every 5 minutes, …: the job runs alone, like a rule that changes what visitors share. A failing run is
+        reported and the next one comes as usual."""
+        import time
+        timing = job_timing(job.cond)
+        due = job_first_run(timing, time.time())
+        while not done.wait(max(0.0, due - time.time())):
+            with rules:
+                self.ctx = {"chat": None, "method": "", "path": "", "form": {}, "reply": [], "redirect": None,
+                            "text": "", "name": ""}
+                try:
+                    self.run_block(job.body)
+                except EngError as err:
+                    print(err.report(), file=sys.stderr, flush=True)
+                if path:
+                    self.save(path)
+                self.out.flush()
+            now = time.time()
+            due += timing[0]
+            while due <= now:          # a run that took too long skips the times it missed
+                due += timing[0]
 
     def web_request(self, method, target, body, cookie):
         path, _, query = target.partition("?")
