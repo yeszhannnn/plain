@@ -392,13 +392,22 @@ static const char *page_style = ":root{color-scheme:light dark;--fg:#1d1d1f;--bg
 
 char *pl_html(const char *s);
 
+const char *(*pl_page_nonce)(void);
+
 char *pl_ui_page(const char *title, const char *body) {
     Buf b = {0};
     buf_puts(&b, "<!doctype html><html><head><meta charset=\"utf-8\">"
                  "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
     buf_puts(&b, pl_html(title));
     buf_puts(&b, "</title><link rel=\"manifest\" href=\"/manifest.webmanifest\">"
-                 "<link rel=\"icon\" href=\"/icon.svg\"><meta name=\"theme-color\" content=\"#2a5bd7\"><style>");
+                 "<link rel=\"icon\" href=\"/icon.svg\"><meta name=\"theme-color\" content=\"#2a5bd7\"><style");
+    const char *nonce = pl_page_nonce ? pl_page_nonce() : "";
+    if (*nonce) {
+        buf_puts(&b, " nonce=\"");
+        buf_puts(&b, nonce);
+        buf_putc(&b, '"');
+    }
+    buf_putc(&b, '>');
     buf_puts(&b, page_style);
     buf_puts(&b, "</style></head><body>");
     buf_puts(&b, nz(body));
@@ -443,11 +452,19 @@ char *pl_ui_list(List *l, const char *desc) {
     return buf_take(&o);
 }
 
+const char *(*pl_form_token)(void);
+
 char *pl_ui_form(const char *where, const char *body) {
     Buf o = {0};
     buf_puts(&o, "<form method=\"post\" action=\"");
     buf_puts(&o, pl_html(where));
     buf_puts(&o, "\">");
+    const char *token = pl_form_token ? pl_form_token() : "";
+    if (*token) {
+        buf_puts(&o, "<input type=\"hidden\" name=\"_csrf\" value=\"");
+        buf_puts(&o, token);
+        buf_puts(&o, "\">");
+    }
     buf_puts(&o, nz(body));
     buf_puts(&o, "</form>");
     return buf_take(&o);

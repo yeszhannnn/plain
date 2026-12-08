@@ -1200,13 +1200,16 @@ class Checker:
             return BOOL
         if n in ("kind_name", "error_kind"):
             return TEXT
-        if n in ("web_is", "every"):
+        if n in ("web_is", "every", "web_csrf"):
             return BOOL
         if n == "enable_uploads":
             return INT
         if n == "has_upload":
             return BOOL
         if n == "keep_upload":
+            return TEXT
+        if n == "form_choice":
+            self.eq(ts[1], ListT(TEXT), "Choice options must be texts.")
             return TEXT
         if n == "app_piece":          # a part of an app's screen, drawn as HTML (plainc/app.py makes these)
             self.eq(ts[1], ListT(TEXT), "internal: the parts of an app piece are texts")

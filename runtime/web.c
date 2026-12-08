@@ -40,12 +40,16 @@ void pl_web_error(void);
 void pl_move_user(long long id);
 void pl_memory_save(void);
 extern void (*pl_reply_hook)(const char *text);
+extern const char *(*pl_form_token)(void);
+extern const char *(*pl_page_nonce)(void);
 char *pl_error_text(void);
 char *pl_error_kind(void);
 char *pl_request_header(const char *name);
 char *pl_new_id(const char *prefix);
 
 static int server = -1, left, stopped;
+static int active_connections;
+static unsigned char csrf_key[32];
 
 /* Live: an app's open pages listen at /events (server-sent events) and come again when what every visitor shares
    changes: a tap that changes it (a POST rule of kind 2), or work on a schedule. live_version counts the changes;
@@ -57,6 +61,7 @@ static int *watchers, nwatchers, watchers_room;   /* under mu */
 /* requests that have fully arrived, oldest first; answers still being sent */
 typedef struct Arrived {
     int fd;
+    uint32_t address;
     Buf data;
     struct Arrived *next;
 } Arrived;
@@ -86,8 +91,11 @@ typedef struct {
     const char *headers_end, *raw_body;
     size_t raw_len;
     long long visitor;
+    char nonce[33], token[65];
+    const char *submitted_token;
+    int reading_form;
     Upload uploads[64];
-    int upload_count, upload_response, bad_upload;
+    int upload_count, bad_upload;
     char **keys, **vals;         /* form fields, from the query, the body and the path */
     size_t file_len;
     const char *forced_type;
@@ -151,7 +159,6 @@ static int serve_upload(void) {
     close(fd);
     if (n != (size_t)st.st_size) return 1;
     status = 200;
-    rq->upload_response = 1;
     forced_type = name[17] == 'p' ? "image/png" : "image/jpeg";
     file_body = data;
     file_len = n;
@@ -252,17 +259,19 @@ static void app_files(void) {
 }
 
 static void add_field(const char *k, const char *v) {
+    if (rq->reading_form && !strcmp(k, "_csrf")) rq->submitted_token = v;
+    for (int i = 0; i < nfields; i++)
+        if (!strcmp(keys[i], k)) {
+            vals[i] = pl_strdup(v);
+            return;
+        }
+    if (nfields >= 128) return;
     char **k2 = GC_MALLOC((nfields + 1) * sizeof *k2), **v2 = GC_MALLOC((nfields + 1) * sizeof *v2);
     if (nfields) {
         memcpy(k2, keys, nfields * sizeof *k2);
         memcpy(v2, vals, nfields * sizeof *v2);
     }
     keys = k2, vals = v2;
-    for (int i = 0; i < nfields; i++)
-        if (!strcmp(keys[i], k)) {
-            vals[i] = pl_strdup(v);    /* a later one wins, like the interpreter's dict */
-            return;
-        }
     keys[nfields] = pl_strdup(k);
     vals[nfields++] = pl_strdup(v);
 }
@@ -447,6 +456,20 @@ char *pl_keep_upload(const char *name, int64_t max, const char *kinds) {
 
 static void *accept_loop(void *unused);
 
+static const char *current_token(void) { return rq ? rq->token : ""; }
+static const char *current_nonce(void) { return rq ? rq->nonce : ""; }
+
+static void make_token(void) {
+    char id[32];
+    int n = snprintf(id, sizeof id, "%lld", rq->visitor);
+    pl_hmac_sha256_hex(csrf_key, sizeof csrf_key, id, (size_t)n, rq->token);
+}
+
+static void close_connection(int fd) {
+    close(fd);
+    __atomic_sub_fetch(&active_connections, 1, __ATOMIC_RELAXED);
+}
+
 static void on_reply(const char *text) {
     if (replies++) buf_putc(&page, '\n');
     buf_puts(&page, text);
@@ -455,6 +478,9 @@ static void on_reply(const char *text) {
 void pl_web_start(int n, const char **names, const char **descs) {
     pl_users_setup(n, names, descs);
     pl_reply_hook = on_reply;
+    pl_form_token = current_token;
+    pl_page_nonce = current_nonce;
+    pl_random_bytes(csrf_key, sizeof csrf_key);
     const char *p = getenv("PORT"), *e = getenv("PLAIN_WEB_EXIT_AFTER");
     left = e ? atoi(e) : 0;
     server = socket(AF_INET, SOCK_STREAM, 0);
@@ -496,12 +522,49 @@ static ssize_t receive(int fd, char *into, size_t n) {
     return got;
 }
 
+static void refuse_connection(int fd, const char *status_line, const char *extra) {
+    char reply[256];
+    int n = snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n%s\r\n",
+                     status_line, extra);
+    send_all(fd, reply, (size_t)n);
+    close_connection(fd);
+}
+
+static int within_rate(uint32_t address) {
+    static struct Bucket { uint32_t address; double at, tokens; } buckets[1024];
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    double now = t.tv_sec + t.tv_nsec / 1e9;
+    pthread_mutex_lock(&mu);
+    size_t oldest = 0, i;
+    for (i = 0; i < 1024; i++) {
+        if (buckets[i].at && buckets[i].address == address) break;
+        if (buckets[i].at < buckets[oldest].at) oldest = i;
+    }
+    if (i == 1024) {
+        i = oldest;
+        buckets[i] = (struct Bucket){address, now, 120};
+    }
+    struct Bucket *b = &buckets[i];
+    b->tokens = fmin(120, b->tokens + fmax(0, now - b->at) * 30);
+    b->at = now;
+    int ok = b->tokens >= 1;
+    if (ok) b->tokens -= 1;
+    pthread_mutex_unlock(&mu);
+    return ok;
+}
+
 /* a whole request: the head, and as much body as Content-Length says (a visitor gets 15 seconds) */
 static void *read_request(void *arg) {
     Arrived *a = arg;
     struct timeval limit = {15, 0};
     setsockopt(a->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     setsockopt(a->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    if (!within_rate(a->address)) {
+        refuse_connection(a->fd, "429 Too Many Requests", "Retry-After: 1\r\n");
+        GC_FREE(a);
+        return NULL;
+    }
     char chunk[8192];
     char *end = NULL;
     while (!end && a->data.n < 65536) {
@@ -511,19 +574,30 @@ static void *read_request(void *arg) {
         end = strstr(a->data.p, "\r\n\r\n");
     }
     if (!end) {
-        close(a->fd);
+        if (a->data.n >= 65536) refuse_connection(a->fd, "431 Request Header Fields Too Large", "");
+        else close_connection(a->fd);
         GC_FREE(a);
         return NULL;
     }
     size_t head = (size_t)(end - a->data.p) + 4, want = 0;
+    int length = 0, invalid = 0;
     for (char *p = a->data.p; p < end; p = strstr(p, "\r\n") + 2) {
-        if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
+        if (!strncasecmp(p, "Transfer-Encoding:", 18)) invalid = 1;
+        if (!strncasecmp(p, "Content-Length:", 15)) {
+            if (++length != 1) invalid = 1;
+            const char *v = p + 15;
+            while (*v == ' ' || *v == '\t') v++;
+            char *tail;
+            want = strtoul(v, &tail, 10);
+            if (*v < '0' || *v > '9') invalid = 1;
+            while (*tail == ' ' || *tail == '\t') tail++;
+            if (*tail != '\r') invalid = 1;
+        }
         if (!strstr(p, "\r\n")) break;
     }
-    if (want > MAX_BODY) {
-        const char answer[] = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
-        send_all(a->fd, answer, sizeof answer - 1);
-        close(a->fd);
+    if (head > 65536 || invalid || want > MAX_BODY) {
+        refuse_connection(a->fd, invalid ? "400 Bad Request" : head > 65536 ?
+                          "431 Request Header Fields Too Large" : "413 Content Too Large", "");
         GC_FREE(a);
         return NULL;
     }
@@ -533,7 +607,7 @@ static void *read_request(void *arg) {
         buf_put(&a->data, chunk, (size_t)got);
     }
     if (a->data.n - head < want) {
-        close(a->fd);
+        close_connection(a->fd);
         GC_FREE(a);
         return NULL;
     }
@@ -549,13 +623,23 @@ static void *read_request(void *arg) {
 static void *accept_loop(void *unused) {
     (void)unused;
     for (;;) {
-        int fd = accept(server, NULL, NULL);
+        struct sockaddr_in addr;
+        socklen_t len = sizeof addr;
+        int fd = accept(server, (struct sockaddr *)&addr, &len);
         if (fd < 0) continue;
+        if (__atomic_add_fetch(&active_connections, 1, __ATOMIC_RELAXED) > 256) {
+            close_connection(fd);
+            continue;
+        }
         Arrived *a = GC_MALLOC_UNCOLLECTABLE(sizeof *a);
         a->fd = fd;
+        a->address = addr.sin_addr.s_addr;
         pthread_t t;
         if (pthread_create(&t, NULL, read_request, a) == 0) pthread_detach(t);
-        else close(fd);
+        else {
+            close_connection(fd);
+            GC_FREE(a);
+        }
     }
     return NULL;
 }
@@ -571,7 +655,7 @@ static void *send_answer(void *arg) {
     Answer *w = arg;
     send_all(w->fd, w->head.p, w->head.n);
     send_all(w->fd, w->body, w->n);
-    close(w->fd);
+    close_connection(w->fd);
     GC_FREE(w);
     pthread_mutex_lock(&mu);
     sending--;
@@ -602,6 +686,17 @@ static void respond(void) {
     char line[160];
     snprintf(line, sizeof line, "HTTP/1.1 %d %s\r\n", status, reason);
     buf_puts(&h, line);
+    buf_puts(&h, "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                 "Referrer-Policy: strict-origin-when-cross-origin\r\nX-Frame-Options: DENY\r\n"
+                 "Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n"
+                 "Content-Security-Policy: default-src 'self'; object-src 'none'; base-uri 'self'; "
+                 "frame-ancestors 'none'; form-action 'self'; img-src 'self' https: data:; script-src 'self' 'nonce-");
+    buf_puts(&h, rq->nonce);
+    buf_puts(&h, "'; style-src 'self' 'nonce-");
+    buf_puts(&h, rq->nonce);
+    buf_puts(&h, "'; style-src-attr 'unsafe-inline'\r\nX-Plain-CSRF: ");
+    buf_puts(&h, rq->token);
+    buf_puts(&h, "\r\n");
     if (cookie) {
         buf_puts(&h, "Set-Cookie: plain_id=");
         buf_puts(&h, cookie);
@@ -615,8 +710,6 @@ static void respond(void) {
         buf_puts(&h, "Content-Type: ");
         buf_puts(&h, forced_type ? forced_type : status != 500 ? content_type(body) : "text/plain; charset=utf-8");
         buf_puts(&h, "\r\n");
-        if (forced_type == api_json_type) buf_puts(&h, "Cache-Control: no-store\r\n");
-        if (rq->upload_response) buf_puts(&h, "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n");
     }
     int no_body = status == 204 || status == 303 || status == 304;
     size_t n = no_body ? 0 : file_body ? file_len : strlen(body);
@@ -643,7 +736,7 @@ static void live_send(const char *msg) {
             i++;
             continue;
         }
-        close(watchers[i]);
+        close_connection(watchers[i]);
         watchers[i] = watchers[--nwatchers];
     }
 }
@@ -721,7 +814,7 @@ static void take_request(void) {
         /* request line */
         char *sp = strchr(req.p, ' '), *sp2 = sp ? strchr(sp + 1, ' ') : NULL;
         if (!sp || !sp2) {
-            close(client);
+            close_connection(client);
             client = -1;
             continue;
         }
@@ -739,11 +832,13 @@ static void take_request(void) {
         if (q) add_form(q + 1);
         memset(rq->uploads, 0, sizeof rq->uploads);
         rq->upload_count = 0;
-        rq->upload_response = 0;
         rq->bad_upload = 0;
+        rq->submitted_token = "";
+        rq->reading_form = 1;
         const char *media = uploads_enabled ? pl_request_header("Content-Type") : "";
         if (!strncasecmp(media, "multipart/form-data", 19)) rq->bad_upload = !parse_multipart(media);
         else add_form(upload_copy(rq->raw_body, want));
+        rq->reading_form = 0;
         /* the visitor */
         long long id = 0;
         cookie = NULL;
@@ -762,6 +857,10 @@ static void take_request(void) {
         }
         pl_use_user(id);
         rq->visitor = id;
+        make_token();
+        unsigned char random[16];
+        pl_random_bytes(random, sizeof random);
+        for (size_t i = 0; i < sizeof random; i++) snprintf(rq->nonce + 2 * i, 3, "%02x", random[i]);
         page.n = 0;
         if (page.p) page.p[0] = 0;
         replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
@@ -777,10 +876,6 @@ static void take_request(void) {
 void pl_rules_lock(int32_t kind) {
     if (kind == 2) {
         pthread_rwlock_wrlock(&rules_lock);
-        if (!strcmp(method, "POST")) {            /* a tap that changes what every visitor shares */
-            __atomic_add_fetch(&live_version, 1, __ATOMIC_SEQ_CST);
-            rq->live = 1;
-        }
     } else pthread_rwlock_rdlock(&rules_lock);
     rq->lock = kind;
 }
@@ -971,6 +1066,16 @@ char *pl_form_value(const char *name) {
     return pl_strdup("");
 }
 
+char *pl_form_choice(const char *name, List *options) {
+    for (int i = 0; i < nfields; i++) {
+        if (strcmp(keys[i], name)) continue;
+        for (int64_t k = 0; k < options->len; k++)
+            if (!strcmp(vals[i], nz((const char *)(intptr_t)options->items[k]))) return vals[i];
+        pl_fail_kind("form", "The selected value is not one of the offered choices.");
+    }
+    return pl_strdup("");
+}
+
 char *pl_request_path(void) { return pl_strdup(path); }
 
 char *pl_request_body(void) {
@@ -1007,8 +1112,21 @@ char *pl_request_header(const char *name) {
     return out;
 }
 
+static int32_t verified_post(int ok) {
+    if (ok && rq->lock == 2) {
+        __atomic_add_fetch(&live_version, 1, __ATOMIC_SEQ_CST);
+        rq->live = 1;
+    }
+    return ok;
+}
+
 int32_t pl_web_signature(const char *name, const char *key) {
-    return pl_hmac_sha256_matches(key, rq->raw_body, rq->raw_len, pl_request_header(name));
+    return verified_post(pl_hmac_sha256_matches(key, rq->raw_body, rq->raw_len, pl_request_header(name)));
+}
+
+int32_t pl_web_csrf(void) {
+    const char *header = pl_request_header("X-Plain-CSRF");
+    return verified_post(pl_secret_eq(*header ? header : rq->submitted_token, rq->token));
 }
 
 void pl_web_status(int64_t code) { status = (int)code; location = NULL; }
@@ -1025,6 +1143,7 @@ void pl_new_visit(void) {
     }
     pl_move_user(id);
     rq->visitor = id;
+    make_token();
     char tmp[32];
     snprintf(tmp, sizeof tmp, "%lld", id);
     cookie = pl_strdup(tmp);
@@ -1033,7 +1152,7 @@ void pl_new_visit(void) {
 /* a rule failed: tell the visitor, keep serving */
 void pl_web_error(void) {
     handled = 1;
-    if (!strcmp(pl_error_kind(), "upload")) {
+    if (!strcmp(pl_error_kind(), "upload") || !strcmp(pl_error_kind(), "form")) {
         status = 400;
         page.n = 0;
         buf_puts(&page, pl_error_text());
@@ -1326,39 +1445,40 @@ static const char APP_JS[] =
     "ory.state.y) || 0);\nelse if (!same) window.scrollTo(0, 0);\n};\nif (document.startViewTransition && !same) docum"
     "ent.startViewTransition(change);\nelse change();\nreturn true;\n};\nvar go = function (url, how, form, button) {\nv"
     "ar mine = ++turn, ask = {headers: {\"Accept\": \"text/html\"}, credentials: \"same-origin\"};\nif (form) {\nask.method"
-    " = \"POST\";\nvar data = new FormData(form);\nif (form.enctype == \"multipart/form-data\") ask.body = data;\nelse {\na"
-    "sk.body = new URLSearchParams(data);\nask.headers[\"Content-Type\"] = \"application/x-www-form-urlencoded\";\n}\n}\nif"
-    " (how != \"pop\") keep();\nif (how != \"live\") loading(true);\ndocument.body.setAttribute(\"aria-busy\", \"true\");\nif "
-    "(button) button.disabled = true;\nvar done = function () {\nif (mine != turn) return false;\nloading(false);\ndocu"
-    "ment.body.removeAttribute(\"aria-busy\");\nif (button) button.disabled = false;\nreturn true;\n};\nfetch(url, ask).t"
-    "hen(function (r) {\nreturn r.text().then(function (html) {\nif (!done()) return;\nvar type = r.headers.get(\"Conte"
-    "nt-Type\") || \"\";\nif (r.ok && type.indexOf(\"text/html\") == 0 && show(html, r.url, how, button && button.getAttr"
-    "ibute(\"formaction\"))) return;\nif (how == \"live\") return;\nif (!form) return location.assign(r.url);\ndocument.op"
-    "en();\ndocument.write(html);\ndocument.close();\n});\n}).catch(function () {\nif (!done() || how == \"live\") return;"
-    "\nif (!form) return location.assign(url);\nform.action = url;\nHTMLFormElement.prototype.submit.call(form);\n});\n}"
-    ";\ndocument.addEventListener(\"click\", function (e) {\nvar a = e.target.closest && e.target.closest(\"a[href]\");\ni"
-    "f (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;\nif (a.tar"
-    "get || a.hasAttribute(\"download\") || !screen(a.href)) return;\nif (a.pathname == location.pathname && a.search "
-    "== location.search && a.hash) return;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar pressed = null;\ndocument"
-    ".addEventListener(\"click\", function (e) {\npressed = e.target.closest && e.target.closest(\"button[type=submit]\""
-    ");\n}, true);\ndocument.addEventListener(\"submit\", function (e) {\nvar form = e.target, button = e.submitter || p"
-    "ressed;\nvar url = (button && button.getAttribute(\"formaction\")) || form.getAttribute(\"action\");\nif (e.defaultP"
-    "revented || form.method != \"post\" || !url) return;\ne.preventDefault();\nfor (var box of form.querySelectorAll(\""
-    "input[data-file-limit]\")) {\nvar file = box.files[0], allowed = box.accept.split(\",\");\nbox.setCustomValidity(!f"
-    "ile ? \"\" : file.size > +box.dataset.fileLimit ? \"The uploaded file is too large.\" :\nallowed.some(function (ext"
-    ") { return file.name.toLowerCase().endsWith(ext); }) ? \"\" :\n\"The uploaded file is not one of the allowed kinds"
-    ".\");\nif (!box.reportValidity()) return;\n}\ngo(new URL(url, location.href).href, \"push\", form, button);\n});\ndocu"
-    "ment.addEventListener(\"change\", function (e) {\nif (e.target.matches(\"input[data-file-limit]\")) e.target.setCus"
-    "tomValidity(\"\");\n});\nwindow.addEventListener(\"popstate\", function () {\ngo(location.href, \"pop\");\n});\nif (!wind"
-    "ow.EventSource || !document.body.dataset.live) return;\nvar behind = false, typed = false;\nvar busy = function "
-    "() {\nvar a = document.activeElement;\nreturn typed || document.body.hasAttribute(\"aria-busy\") || document.query"
-    "Selector(\"dialog[open]\") ||\n(a && a.closest && a.closest(\"main\") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName"
-    "));\n};\nvar catchUp = function () {\nif (!behind || busy()) return;\nbehind = false;\ngo(location.href, \"live\");\n}"
-    ";\ndocument.addEventListener(\"input\", function (e) {\nif (e.target.closest && e.target.closest(\"main form\") && e"
-    ".target.type != \"search\") typed = true;\n});\ndocument.addEventListener(\"submit\", function () { typed = false; }"
-    ", true);\ndocument.addEventListener(\"focusout\", function () { setTimeout(catchUp, 0); });\ndocument.addEventList"
-    "ener(\"close\", function () { setTimeout(catchUp, 0); }, true);\nnew EventSource(\"/events\").addEventListener(\"mes"
-    "sage\", function (e) {\nif (e.data == document.body.dataset.live) return;\nbehind = true;\ncatchUp();\n});\n})();";
+    " = \"POST\";\nvar data = new FormData(form);\nvar token = data.get(\"_csrf\");\nif (token) ask.headers[\"X-Plain-CSRF\""
+    "] = token;\nif (form.enctype == \"multipart/form-data\") ask.body = data;\nelse {\nask.body = new URLSearchParams(d"
+    "ata);\nask.headers[\"Content-Type\"] = \"application/x-www-form-urlencoded\";\n}\n}\nif (how != \"pop\") keep();\nif (how"
+    " != \"live\") loading(true);\ndocument.body.setAttribute(\"aria-busy\", \"true\");\nif (button) button.disabled = true"
+    ";\nvar done = function () {\nif (mine != turn) return false;\nloading(false);\ndocument.body.removeAttribute(\"aria"
+    "-busy\");\nif (button) button.disabled = false;\nreturn true;\n};\nfetch(url, ask).then(function (r) {\nreturn r.tex"
+    "t().then(function (html) {\nif (!done()) return;\nvar type = r.headers.get(\"Content-Type\") || \"\";\nif (r.ok && ty"
+    "pe.indexOf(\"text/html\") == 0 && show(html, r.url, how, button && button.getAttribute(\"formaction\"))) return;\ni"
+    "f (how == \"live\") return;\nif (!form) return location.assign(r.url);\ndocument.open();\ndocument.write(html);\ndoc"
+    "ument.close();\n});\n}).catch(function () {\nif (!done() || how == \"live\") return;\nif (!form) return location.ass"
+    "ign(url);\nform.action = url;\nHTMLFormElement.prototype.submit.call(form);\n});\n};\ndocument.addEventListener(\"cl"
+    "ick\", function (e) {\nvar a = e.target.closest && e.target.closest(\"a[href]\");\nif (!a || e.defaultPrevented || "
+    "e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;\nif (a.target || a.hasAttribute(\"download"
+    "\") || !screen(a.href)) return;\nif (a.pathname == location.pathname && a.search == location.search && a.hash) r"
+    "eturn;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar pressed = null;\ndocument.addEventListener(\"click\", func"
+    "tion (e) {\npressed = e.target.closest && e.target.closest(\"button[type=submit]\");\n}, true);\ndocument.addEventL"
+    "istener(\"submit\", function (e) {\nvar form = e.target, button = e.submitter || pressed;\nvar url = (button && bu"
+    "tton.getAttribute(\"formaction\")) || form.getAttribute(\"action\");\nif (e.defaultPrevented || form.method != \"pos"
+    "t\" || !url) return;\ne.preventDefault();\nfor (var box of form.querySelectorAll(\"input[data-file-limit]\")) {\nvar"
+    " file = box.files[0], allowed = box.accept.split(\",\");\nbox.setCustomValidity(!file ? \"\" : file.size > +box.dat"
+    "aset.fileLimit ? \"The uploaded file is too large.\" :\nallowed.some(function (ext) { return file.name.toLowerCas"
+    "e().endsWith(ext); }) ? \"\" :\n\"The uploaded file is not one of the allowed kinds.\");\nif (!box.reportValidity())"
+    " return;\n}\ngo(new URL(url, location.href).href, \"push\", form, button);\n});\ndocument.addEventListener(\"change\","
+    " function (e) {\nif (e.target.matches(\"input[data-file-limit]\")) e.target.setCustomValidity(\"\");\n});\nwindow.add"
+    "EventListener(\"popstate\", function () {\ngo(location.href, \"pop\");\n});\nif (!window.EventSource || !document.bod"
+    "y.dataset.live) return;\nvar behind = false, typed = false;\nvar busy = function () {\nvar a = document.activeEle"
+    "ment;\nreturn typed || document.body.hasAttribute(\"aria-busy\") || document.querySelector(\"dialog[open]\") ||\n(a "
+    "&& a.closest && a.closest(\"main\") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));\n};\nvar catchUp = function ("
+    ") {\nif (!behind || busy()) return;\nbehind = false;\ngo(location.href, \"live\");\n};\ndocument.addEventListener(\"in"
+    "put\", function (e) {\nif (e.target.closest && e.target.closest(\"main form\") && e.target.type != \"search\") typed"
+    " = true;\n});\ndocument.addEventListener(\"submit\", function () { typed = false; }, true);\ndocument.addEventListe"
+    "ner(\"focusout\", function () { setTimeout(catchUp, 0); });\ndocument.addEventListener(\"close\", function () { set"
+    "Timeout(catchUp, 0); }, true);\nnew EventSource(\"/events\").addEventListener(\"message\", function (e) {\nif (e.dat"
+    "a == document.body.dataset.live) return;\nbehind = true;\ncatchUp();\n});\n})();";
 
 static const char ICONS[] =
     "activity\t<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l"
@@ -1803,9 +1923,13 @@ char *pl_app_piece(const char *kind, List *l) {
         put_html(&b, part(l, 1));
         buf_puts(&b, " \xc2\xb7 ");
         put_html(&b, part(l, 0));
-        buf_puts(&b, "</title><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"icon\" href=\"/icon.svg\"><style>");
+        buf_puts(&b, "</title><link rel=\"manifest\" href=\"/manifest.webmanifest\"><link rel=\"icon\" href=\"/icon.svg\"><style nonce=\"");
+        buf_puts(&b, rq->nonce);
+        buf_puts(&b, "\">");
         buf_puts(&b, APP_CSS);
-        buf_puts(&b, "</style><style>:root{--accent:");
+        buf_puts(&b, "</style><style nonce=\"");
+        buf_puts(&b, rq->nonce);
+        buf_puts(&b, "\">:root{--accent:");
         put_html(&b, part(l, 3));
         buf_puts(&b, ";--ink:");
         put_html(&b, part(l, 4));
@@ -1834,6 +1958,8 @@ char *pl_app_piece(const char *kind, List *l) {
         put_html(&b, part(l, 5));
         buf_puts(&b, "\"><input type=\"hidden\" name=\"_back\" value=\"");
         put_html(&b, part(l, 5));
+        buf_puts(&b, "\"><input type=\"hidden\" name=\"_csrf\" value=\"");
+        buf_puts(&b, rq->token);
         buf_puts(&b, "\">");
     } else if (!strcmp(kind, "file box")) {
         const char *name = part(l, 1), *allowed = part(l, 3);
@@ -1875,7 +2001,9 @@ char *pl_app_piece(const char *kind, List *l) {
             }
             buf_puts(&b, "</nav>");
         }
-        buf_puts(&b, "<script>");
+        buf_puts(&b, "<script nonce=\"");
+        buf_puts(&b, rq->nonce);
+        buf_puts(&b, "\">");
         buf_puts(&b, APP_JS);
         buf_puts(&b, "</script></body></html>");
     } else if (!strcmp(kind, "table start")) {

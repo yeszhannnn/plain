@@ -1264,7 +1264,7 @@ def lower(root, p):
                     field = field_of(temp)
                     rules = list(args[2:]) if kind != "choice" else []
                     opts = list(args[2:]) if kind == "choice" else []
-                    inputs.setdefault(screen, []).append((kind, temp, field, [a.value for a in rules], f))
+                    inputs.setdefault(screen, []).append((kind, temp, field, [a.value for a in rules + opts], f))
                     if rules:
                         problem = problem_of(field)
                         made_box = lambda value: at(Reply([piece(kind, [args[0], Text(field), Concat([value]),
@@ -1294,7 +1294,7 @@ def lower(root, p):
                     v = args[1]
                     field = field_of(v)
                     for sc in screens_of(screen):
-                        inputs.setdefault(sc, []).append((kind, v, field, [], None))
+                        inputs.setdefault(sc, []).append((kind, v, field, [a.value for a in args[2:]], None))
                     parts = [args[0], Text(field), Concat([v])] + list(args[2:])
                 else:                                     # the "Shard" screen for shard -> its address
                     parts = [resolve(a, s) if is_app_marker(a, "app_href") else a for a in args]
@@ -1482,6 +1482,8 @@ def lower(root, p):
             data = Builtin("keep_upload", [Text(field), Num(int(rules[0])), Text(rules[1])])
             spec = ("kind", p.kinds.by_name["__plain_upload"])
             return at(If(Builtin("has_upload", [Text(field)]), [at(Assign(v, FromJson(data, spec)), s)]), s)
+        if kind == "choice":
+            return at(Assign(v, Builtin("form_choice", [Text(field), ListLit([Text(x) for x in rules])])), s)
         got = Builtin("form_value", [Text(field)])
         if kind == "number box" or kind == "decimal box":
             conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
@@ -1497,7 +1499,7 @@ def lower(root, p):
         boxes = [b for b in inputs.get(sc, []) if b[4] is None or not gone]
         fills = [fill(kind, v, field, rules, s) for kind, v, field, rules, _ in boxes]
         tests = [box_check(kind, v, field, rules, problem_of(field), wrong()) for kind, v, field, rules, f in boxes
-                 if rules and kind != "file box" and (f is not None or v.name in used[label])]
+                 if rules and kind not in ("file box", "choice") and (f is not None or v.name in used[label])]
         for st in walk_stmts(tests):
             at(st, s)
         saves = [at(Assign(f, v), s) for _, v, _, _, f in boxes if f is not None]
@@ -1532,7 +1534,7 @@ def lower(root, p):
             fills = [at(Eval(Builtin("redirect", [Text(names[sc])])), s)]
             tests = []
             for kind, v, field, rules, _ in inputs.get(sc, []):
-                if rules and kind != "file box" and v.name in used[label]:
+                if rules and kind not in ("file box", "choice") and v.name in used[label]:
                     tests.append(box_check(kind, v, field, rules, problem_of(field), wrong()))
                     for st in walk_stmts(tests[-1:]):
                         at(st, s)

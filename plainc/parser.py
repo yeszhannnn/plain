@@ -2478,11 +2478,13 @@ def parse_program(src, file="", lx=None, as_written=False):
             return root, p.funcs
         root = lower_app(root, p)
     for rule in root:
-        if not as_written and isinstance(rule, Handler) and is_web_rule(rule) and len(rule.cond.args) == 4:
-            header, key = rule.cond.args[2:]
+        if not as_written and isinstance(rule, Handler) and is_web_rule(rule) and rule.cond.args[0].value == "POST":
+            signed = len(rule.cond.args) == 4
+            condition = Builtin("web_signature", rule.cond.args[2:]) if signed else Builtin("web_csrf", [])
             rule.cond.args = rule.cond.args[:2]
-            denied = [Eval(Builtin("web_status", [Num(403)])), Reply([Text("Invalid request signature.")])]
-            guard = If(Builtin("web_signature", [header, key]), rule.body, denied)
+            problem = "Invalid request signature." if signed else "The form token is missing or invalid."
+            denied = [Eval(Builtin("web_status", [Num(403)])), Reply([Text(problem)])]
+            guard = If(condition, rule.body, denied)
             for st in [guard] + denied:
                 st.line, st.file = rule.line, rule.file
             rule.body = [guard]

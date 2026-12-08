@@ -1176,10 +1176,12 @@ impl<'a> Gen<'a> {
             "error_kind" => self.call("ptr", "pl_error_kind", ""),
             "web_is" => self.truthy("pl_web_is", &format!("ptr {}, ptr {}", vs[0], vs[1])),
             "form_value" => self.call("ptr", "pl_form_value", &format!("ptr {}", a)),
+            "form_choice" => self.call("ptr", "pl_form_choice", &format!("ptr {}, ptr {}", a, vs[1])),
             "request_path" => self.call("ptr", "pl_request_path", ""),
             "request_body" => self.call("ptr", "pl_request_body", ""),
             "request_header" => self.call("ptr", "pl_request_header", &format!("ptr {}", a)),
             "web_signature" => self.truthy("pl_web_signature", &format!("ptr {}, ptr {}", a, vs[1])),
+            "web_csrf" => self.truthy("pl_web_csrf", ""),
             "web_status" => {
                 self.call("void", "pl_web_status", &format!("i64 {}", a));
                 "0".into()

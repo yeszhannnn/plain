@@ -1,4 +1,4 @@
-<main><form method="post" action="/parts"><input type="hidden" name="_back" value="/parts">
+<main><form method="post" action="/parts"><input type="hidden" name="_back" value="/parts"><input type="hidden" name="_csrf" value="[csrf]">
 <h1>Shards</h1>
 <p>Every shard in every zone.</p>
 <div class="row">

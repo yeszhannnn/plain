@@ -603,12 +603,12 @@ class Interpreter:
         if n == "round_down":
             return a if isinstance(a, int) else math.floor(a)
         if n == "ui_page":
-            return ui_page(a, args[1])
+            return ui_page(a, args[1], self.ctx.get("nonce", ""))
         if n == "ui_list":
             el = self.T(e.args[0]).args[0]
             return ui_part(n, [fmt(x, el) for x in a])
         if n.startswith("ui_"):
-            return ui_part(n, args)
+            return ui_part(n, args, self.csrf() if n == "ui_form" and "nonce" in self.ctx else "")
         if n == "password_hash":
             salt = os.urandom(16)
             key = hashlib.pbkdf2_hmac("sha256", a.encode("utf-8"), salt, 600000)
@@ -706,6 +706,11 @@ class Interpreter:
             return True
         if n == "form_value":
             return self.ctx["form"].get(a, "")
+        if n == "form_choice":
+            value = self.ctx["form"].get(a)
+            if value is not None and value not in args[1]:
+                self.fail_as("form", "The selected value is not one of the offered choices.")
+            return value or ""
         if n == "request_path":
             return self.ctx["path"]
         if n == "request_body":
@@ -718,11 +723,17 @@ class Interpreter:
             if not args[1]:
                 return False
             digest = hmac.digest(args[1].encode("utf-8"), self.ctx["body"], "sha256").hex()
-            return hmac.compare_digest(value.encode("utf-8"), b"sha256=" + digest.encode("ascii"))
+            return self.verified_post(hmac.compare_digest(value.encode("utf-8"), b"sha256=" + digest.encode("ascii")))
         if n == "web_status":
             self.ctx["status"] = a
             self.ctx["redirect"] = None
             return 0
+        if n == "web_csrf":
+            sent = self.ctx["submitted_token"]
+            headers = self.ctx["headers"].get_all("X-Plain-CSRF", [])
+            if len(headers) == 1:
+                sent = headers[0].strip()
+            return self.verified_post(hmac.compare_digest(sent.encode("utf-8"), self.csrf().encode("ascii")))
         if n == "enable_uploads":
             self.uploads = True
             return 0
@@ -746,7 +757,8 @@ class Interpreter:
                 self.ctx["status"] = 403
             if a == "page start":
                 self.is_app = True                    # then /events is answered (live pages)
-            return app_piece(a, args[1])
+            nonce = self.ctx.get("nonce", "")
+            return app_piece(a, args[1], self.csrf() if nonce else "", nonce)
         if n == "serve_files":
             self.files_dir = a
             return 0
@@ -1377,6 +1389,10 @@ class Interpreter:
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         rules = threading.Lock()
+        self.csrf_key = secrets.token_bytes(32)
+        admission = threading.Lock()
+        slots = threading.BoundedSemaphore(256)
+        rates = {}
         done = threading.Event()
         changed = threading.Condition()     # what every visitor shares was changed: open pages hear it
         answered = [0]
@@ -1401,9 +1417,25 @@ class Interpreter:
 
             def answer(self, method):
                 from .uploads import MAX_BODY
+                now = time.monotonic()
+                with admission:
+                    address = self.client_address[0]
+                    if address not in rates and len(rates) >= 1024:
+                        rates.pop(min(rates, key=lambda key: rates[key][1]))
+                    old, at = rates.get(address, (120, now))
+                    available = min(120, old + (now - at) * 30)
+                    rates[address] = (available - 1 if available >= 1 else available, now)
+                if available < 1:
+                    self.send_response(429)
+                    self.send_header("Retry-After", "1")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 try:
                     n = int(self.headers.get("Content-Length") or 0)
                 except ValueError:
+                    n = -1
+                if len(self.headers.get_all("Content-Length", [])) > 1 or "Transfer-Encoding" in self.headers:
                     n = -1
                 if n < 0 or n > MAX_BODY:
                     self.send_error(413 if n > MAX_BODY else 400)
@@ -1415,6 +1447,8 @@ class Interpreter:
                     return self.watch()
                 with rules:
                     status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""), self.headers)
+                    headers = [(k, v) for k, v in headers if k not in ("Cache-Control", "X-Content-Type-Options")]
+                    nonce, token = interp.ctx["nonce"], interp.csrf()
                     if path:
                         interp.save(path)
                     live = interp.ctx.get("live")
@@ -1425,6 +1459,9 @@ class Interpreter:
                 self.send_response(status)
                 for k, v in headers:
                     self.send_header(k, v)
+                for k, v in interp.security_headers(nonce):
+                    self.send_header(k, v)
+                self.send_header("X-Plain-CSRF", token)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Connection", "close")
                 self.end_headers()
@@ -1471,6 +1508,22 @@ class Interpreter:
         class Server(ThreadingHTTPServer):
             daemon_threads = False        # the last answers are sent before the program ends
 
+            def process_request(self, request, address):
+                if not slots.acquire(blocking=False):
+                    self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, address)
+                except BaseException:
+                    slots.release()
+                    raise
+
+            def process_request_thread(self, request, address):
+                try:
+                    super().process_request_thread(request, address)
+                finally:
+                    slots.release()
+
         for job in [s for s in self.prog if is_job(s)]:
             threading.Thread(target=self.job_loop, args=(job, rules, done, path, changed), daemon=True).start()
         server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
@@ -1512,15 +1565,17 @@ class Interpreter:
         sid, new = None, False
         for part in cookie.split(";"):
             k, _, v = part.strip().partition("=")
-            if k == "plain_id" and v.isdigit():
+            if k == "plain_id" and len(v) <= 19 and v.isascii() and v.isdigit() and 0 < int(v) < (1 << 62):
                 sid = int(v)
         if sid is None:
             sid, new = secrets.randbits(62) + 1, True
         form = form_fields(query)
         self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,
-                    "body": body, "headers": request_headers, "text": "", "name": ""}
+                    "body": body, "headers": request_headers, "text": "", "name": "",
+                    "nonce": secrets.token_hex(16), "submitted_token": ""}
         headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
         try:
+            fields = None
             if getattr(self, "uploads", False):
                 from . import uploads
                 if method == "GET" and path.startswith(uploads.PREFIX):
@@ -1532,17 +1587,14 @@ class Interpreter:
                 media = request_headers.get("Content-Type", "")
                 if media.lower().startswith("multipart/form-data"):
                     fields, self.ctx["uploads"] = uploads.parse(media, body)
-                    form.update(fields)
-                else:
-                    form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
-            else:
-                form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
+            if fields is None:
+                fields = form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace"))
+            self.ctx["submitted_token"] = fields.get("_csrf", "")
+            form.update(fields)
             for h, kind in zip(self.handlers_, self.kinds_):
                 self.line, self.file = h.line, h.file
                 if self.ev(h.cond):
-                    if kind == 2 and method == "POST":          # a tap that changes what every visitor shares
-                        values.LIVE[0] += 1
-                        self.ctx["live"] = True
+                    self.ctx["shared_post"] = kind == 2 and method == "POST"
                     self.run_block(h.body)
                     break
             else:
@@ -1557,7 +1609,7 @@ class Interpreter:
                     return 200, headers + [("Content-Type", "image/svg+xml")], app_icon(app)
                 return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
         except EngError as err:
-            if err.kind == "upload":
+            if err.kind in ("form", "upload"):
                 return 400, headers + [("Content-Type", "text/plain; charset=utf-8")], err.message
             print(err.report(), file=sys.stderr, flush=True)
             return 500, headers + [("Content-Type", "text/plain; charset=utf-8")], \
@@ -1571,6 +1623,28 @@ class Interpreter:
             return self.ctx.get("status", 200), headers + [("Content-Type", "application/json; charset=utf-8"),
                                                            ("Cache-Control", "no-store")], text
         return self.ctx.get("status", 200), headers + [("Content-Type", content_type(text))], text
+
+    def csrf(self):
+        return hmac.digest(self.csrf_key, str(self.ctx["chat"]).encode("ascii"), "sha256").hex()
+
+    def verified_post(self, ok):
+        if ok and self.ctx.get("shared_post"):
+            values.LIVE[0] += 1
+            self.ctx["live"] = True
+        return ok
+
+    @staticmethod
+    def security_headers(nonce):
+        return [
+            ("Cache-Control", "no-store"),
+            ("X-Content-Type-Options", "nosniff"),
+            ("Referrer-Policy", "strict-origin-when-cross-origin"),
+            ("X-Frame-Options", "DENY"),
+            ("Permissions-Policy", "camera=(), microphone=(), geolocation=()"),
+            ("Content-Security-Policy", "default-src 'self'; object-src 'none'; base-uri 'self'; "
+             "frame-ancestors 'none'; form-action 'self'; img-src 'self' https: data:; "
+             f"script-src 'self' 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; style-src-attr 'unsafe-inline'"),
+        ]
 
     def serve(self, handlers):
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)

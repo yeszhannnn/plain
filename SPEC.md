@@ -810,6 +810,13 @@ that's all.
 - `the body of the request` reads the original body as text. Read its JSON with the JSON path operations
   in section 11.2. `the header "X-Request-Id"` reads a request header without regard to the name's case.
   It returns empty text for an absent or repeated header.
+- App forms and forms built with `a form sending to …` carry a token bound to the current visitor cookie.
+  A matching POST without the token receives HTTP 403. Custom HTTP clients can read `X-Plain-CSRF` from a
+  response and send it with a POST using the same cookies. Signed POST rules check their signature in its place.
+- Sites cap request bodies at 16 MB, concurrent connections at 256, and requests from a client at 30 per
+  second with a burst of 120. A rate-limited request returns 429 and `Retry-After: 1`.
+- Responses disable MIME sniffing, framing and caching, set a referrer and permissions policy, and apply a
+  content security policy. Plain's inline app styles and scripts carry a nonce that changes with each response.
 - `their …` is memory of each visitor: on the first visit they get the cookie `plain_id`. `remember everything in "site.json"` saves the memory to disk, as above.
 - A runtime error in a rule does not stop the site: the visitor gets 500 `Something went wrong: …`, and the message with its line goes to stderr.
 - `x as html` (also `escaped for html`) replaces `& < > " '` with HTML entities. `text filled with values` puts the value of `name` from a table, already escaped for HTML, in place of `{{name}}`; unknown names stay as they are.

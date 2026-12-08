@@ -131,6 +131,19 @@ int pl_hmac_sha256_matches(const char *key, const void *payload, size_t n, const
     return diff == 0;
 }
 
+void pl_hmac_sha256_hex(const void *key, size_t key_n, const void *payload, size_t n, char out[65]) {
+    static const char hex[] = "0123456789abcdef";
+    Hmac h;
+    uint8_t digest[32];
+    hmac_key(&h, key, key_n);
+    hmac(&h, payload, n, digest);
+    for (size_t i = 0; i < sizeof digest; i++) {
+        out[2 * i] = hex[digest[i] >> 4];
+        out[2 * i + 1] = hex[digest[i] & 15];
+    }
+    out[64] = 0;
+}
+
 /* PBKDF2-HMAC-SHA256 with one block of output: the 32 bytes a password hash keeps */
 static void pbkdf2(const char *password, const uint8_t *salt, size_t salt_n, long iterations, uint8_t out[32]) {
     Hmac m;

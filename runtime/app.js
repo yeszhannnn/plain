@@ -260,6 +260,8 @@
     if (form) {
       ask.method = "POST";
       var data = new FormData(form);
+      var token = data.get("_csrf");
+      if (token) ask.headers["X-Plain-CSRF"] = token;
       if (form.enctype == "multipart/form-data") ask.body = data;
       else {
         ask.body = new URLSearchParams(data);

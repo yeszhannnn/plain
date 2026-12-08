@@ -789,6 +789,8 @@ class Gen:
             return self.truthy("pl_web_is", f"ptr {vs[0]}, ptr {vs[1]}")
         if n == "form_value":
             return self.call("ptr", "pl_form_value", f"ptr {a}")
+        if n == "form_choice":
+            return self.call("ptr", "pl_form_choice", f"ptr {a}, ptr {vs[1]}")
         if n == "request_path":
             return self.call("ptr", "pl_request_path")
         if n == "request_body":
@@ -797,6 +799,8 @@ class Gen:
             return self.call("ptr", "pl_request_header", f"ptr {a}")
         if n == "web_signature":
             return self.truthy("pl_web_signature", f"ptr {a}, ptr {vs[1]}")
+        if n == "web_csrf":
+            return self.truthy("pl_web_csrf", "")
         if n == "web_status":
             self.call("void", "pl_web_status", f"i64 {a}")
             return "0"

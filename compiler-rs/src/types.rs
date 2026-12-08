@@ -2204,10 +2204,14 @@ impl Checker {
                 Ok(boolean())
             }
             "kind_name" | "error_kind" => Ok(text_t()),
-            "web_is" | "every" => Ok(boolean()),
+            "web_is" | "every" | "web_csrf" => Ok(boolean()),
             "enable_uploads" => Ok(int()),
             "has_upload" => Ok(boolean()),
             "keep_upload" => Ok(text_t()),
+            "form_choice" => {
+                self.eq(&ts[1], &list_t(text_t()), m("Choice options must be texts."))?;
+                Ok(text_t())
+            }
             "app_piece" => {
                 // a part of an app's screen, drawn as HTML (the app section of parser.rs makes these)
                 self.eq(&ts[1], &list_t(text_t()), Rc::new(|_| "internal: the parts of an app piece are texts".to_string()))?;

@@ -432,16 +432,17 @@ PAGE_STYLE = (
 )
 
 
-def ui_page(title, body):
+def ui_page(title, body, nonce=""):
     t = html_escape(title)
+    attr = f' nonce="{nonce}"' if nonce else ""
     return ('<!doctype html><html><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width, initial-scale=1">'
             f'<title>{t}</title><link rel="manifest" href="/manifest.webmanifest">'
             '<link rel="icon" href="/icon.svg"><meta name="theme-color" content="#2a5bd7">'
-            f'<style>{PAGE_STYLE}</style></head><body>{body}</body></html>')
+            f'<style{attr}>{PAGE_STYLE}</style></head><body>{body}</body></html>')
 
 
-def ui_part(name, args):
+def ui_part(name, args, csrf=""):
     """The HTML of one part of a page (runtime: pl_ui_part)."""
     a = [html_escape(x) for x in args]
     if name == "ui_heading":
@@ -457,7 +458,8 @@ def ui_part(name, args):
     if name == "ui_link":
         return f'<a href="{a[1]}">{a[0]}</a>'
     if name == "ui_form":
-        return f'<form method="post" action="{a[0]}">{args[1]}</form>'
+        token = f'<input type="hidden" name="_csrf" value="{csrf}">' if csrf else ""
+        return f'<form method="post" action="{a[0]}">{token}{args[1]}</form>'
     if name == "ui_list":
         return "<ul>" + "".join(f"<li>{x}</li>" for x in a) + "</ul>"
     raise ValueError(name)
@@ -1735,8 +1737,9 @@ def chart(kind, parts):
 LIVE = [0]      # how many times what every visitor shares was changed (a tap, work on a schedule): pages say it
 
 
-def app_piece(kind, parts):
+def app_piece(kind, parts, csrf="", nonce=""):
     e = html_escape
+    nonce_attr = f' nonce="{nonce}"' if nonce else ""
     if kind == "page start":
         name, screen, theme, accent, ink, here, popup, style, more = parts[:9]
         encoding = ' enctype="multipart/form-data"' if len(parts) > 9 else ""
@@ -1744,11 +1747,12 @@ def app_piece(kind, parts):
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{e(screen)} · {e(name)}</title>"
                 '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">'
-                f"<style>{APP_CSS}</style><style>:root{{--accent:{e(accent)};--ink:{e(ink)}}}{more}</style>"
+                f"<style{nonce_attr}>{APP_CSS}</style><style{nonce_attr}>:root{{--accent:{e(accent)};--ink:{e(ink)}}}{more}</style>"
                 + (f'<link rel="stylesheet" href="{e(style)}">' if style else "")
                 + f'</head><body class="{e(theme)}" data-live="{LIVE[0]}"><main>'
                 + (f'<div class="popup" role="status">{e(popup)}</div>' if popup else "")
-                + f'<form method="post"{encoding} action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
+                + f'<form method="post"{encoding} action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">'
+                + (f'<input type="hidden" name="_csrf" value="{csrf}">' if csrf else ""))
     if kind == "file box":
         label, name, limit, allowed = parts
         accept = ",".join("." + ext for ext in allowed.split(","))
@@ -1763,7 +1767,7 @@ def app_piece(kind, parts):
             out += ('<nav class="bar" aria-label="Screens">' + (f'<b class="brand">{e(brand)}</b>' if brand else "")
                     + "".join(f'<a href="{e(p)}"{" class=\"here\" aria-current=\"page\"" if p == here else ""}>'
                               f'{icon(i)}{e(l)}</a>' for l, p, i in zip(labels, paths, icons)) + "</nav>")
-        return out + f"<script>{APP_JS}</script></body></html>"
+        return out + f"<script{nonce_attr}>{APP_JS}</script></body></html>"
     if kind == "table start":
         return ('<div class="table" data-table><input type="search" class="search" placeholder="Search" '
                 'aria-label="Search the table" hidden><div class="scroll"><table><thead><tr>'

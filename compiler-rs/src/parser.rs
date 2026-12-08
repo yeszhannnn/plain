@@ -4370,13 +4370,16 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
     for rule in &mut root {
         let St::Handler { cond, body: action } = &rule.k else { continue };
         let Ex::Builtin(name, args) = &cond.k else { continue };
-        if as_written || name != "web_is" || args.len() != 4 {
+        if as_written || name != "web_is" || !matches!(&args[0].k, Ex::Text(m) if m == "POST") {
             continue;
         }
         let at = |k| Rc::new(Stmt { line: rule.line, file: rule.file.clone(), k });
+        let signed = args.len() == 4;
+        let condition = if signed { builtin("web_signature", args[2..].to_vec()) } else { builtin("web_csrf", vec![]) };
+        let problem = if signed { "Invalid request signature." } else { "The form token is missing or invalid." };
         let denied = vec![at(St::Eval(builtin("web_status", vec![num(403)]))),
-                          at(St::Reply { parts: vec![text("Invalid request signature.")], buttons: vec![] })];
-        let guard = at(St::If { cond: builtin("web_signature", args[2..].to_vec()),
+                          at(St::Reply { parts: vec![text(problem)], buttons: vec![] })];
+        let guard = at(St::If { cond: condition,
                                 then: action.clone(), else_: RefCell::new(Some(denied)) });
         *rule = at(St::Handler { cond: builtin("web_is", args[..2].to_vec()), body: body(vec![guard]) });
     }
@@ -6402,7 +6405,8 @@ impl<'a> Parser<'a> {
                             let field = field_of(&temp);
                             let rules: Vec<E> = if kind != "choice" { args[2..].to_vec() } else { vec![] };
                             let opts: Vec<E> = if kind == "choice" { args[2..].to_vec() } else { vec![] };
-                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), temp.clone(), field.clone(), rules.iter().map(text_value).collect(), Some(f.clone())));
+                            inputs.entry(screen.to_string()).or_default().push((kind.clone(), temp.clone(), field.clone(),
+                                rules.iter().chain(opts.iter()).map(text_value).collect(), Some(f.clone())));
                             let problem = if rules.is_empty() {
                                 None
                             } else {
@@ -6451,7 +6455,8 @@ impl<'a> Parser<'a> {
                             let v = args[1].clone();
                             let field = field_of(&v);
                             for sc in screens_of(ctx, screen) {
-                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), vec![], None));
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(),
+                                    args[2..].iter().map(text_value).collect(), None));
                             }
                             let mut parts = vec![args[0].clone(), text(&field), ex(Ex::Concat(vec![v]))];
                             parts.extend(args[2..].iter().cloned());
@@ -6874,6 +6879,10 @@ impl<'a> Parser<'a> {
         // what was typed in a box, into the value it is kept in
         let upload_kind = self.kinds.by_name.get("__plain_upload").cloned();
         let fill = |kind: &str, v: &E, field: &str, rules: &[String], s: &S| -> S {
+            if kind == "choice" {
+                return at(St::Assign { target: v.clone(), expr: builtin("form_choice",
+                    vec![text(field), ex(Ex::ListLit(rules.iter().map(|x| text(x)).collect()))]) }, s);
+            }
             if kind == "file box" {
                 let data = builtin("keep_upload", vec![text(field), num(rules[0].parse().unwrap()), text(&rules[1])]);
                 let spec = Spec::Kind(upload_kind.as_ref().unwrap().clone());
@@ -6923,7 +6932,7 @@ impl<'a> Parser<'a> {
                 let fills: Vec<S> = boxes.iter().map(|(kind, v, field, rules, _)| fill(kind, v, field, rules, s)).collect();
                 let mut tests = Vec::new();
                 for (kind, v, field, rules, f) in &boxes {
-                    if kind != "file box" && !rules.is_empty() && (f.is_some() || used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default())) {
+                    if kind != "file box" && kind != "choice" && !rules.is_empty() && (f.is_some() || used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default())) {
                         let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                         let wrong = self.app_var("__wrong", "their wrong boxes");
                         tests.push(box_check(kind, v, field, rules, &problem, &wrong, s));
@@ -6984,7 +6993,7 @@ impl<'a> Parser<'a> {
                 let mut fills = vec![at(St::Eval(builtin("redirect", vec![text(&names[sc])])), s)];
                 let mut tests = Vec::new();
                 for (kind, v, field, rules, _) in inputs.get(sc).cloned().unwrap_or_default() {
-                    if kind != "file box" && !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
+                    if kind != "file box" && kind != "choice" && !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
                         let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                         let wrong = self.app_var("__wrong", "their wrong boxes");
                         tests.push(box_check(&kind, &v, &field, &rules, &problem, &wrong, s));

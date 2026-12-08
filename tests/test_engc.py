@@ -457,10 +457,18 @@ def browse(command, steps, cwd, raw=False):
     """Start a site, follow steps (method, path, form) with one visitor's cookies, return the answers
     (the bodies as bytes when raw). A step ("NEW", "", {}) makes the next steps another visitor's (its answer is None)."""
     import http.cookiejar
+    import re
     import urllib.error
     import urllib.parse
     import urllib.request
-    env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER=str(sum(m != "NEW" for m, _, _ in steps)),
+    total, fresh = 0, True
+    for verb, _, _ in steps:
+        if verb == "NEW":
+            fresh = True
+        else:
+            total += 1 + (verb == "POST" and fresh)
+            fresh = False
+    env = dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER=str(total),
                NO_PROXY="127.0.0.1,localhost",
                no_proxy="127.0.0.1,localhost")
     p = subprocess.Popen(command, cwd=cwd, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -474,20 +482,39 @@ def browse(command, steps, cwd, raw=False):
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), NoRedirect,
                                          urllib.request.ProxyHandler({}))
     out = []
+    token = None
+
+    def body_of(response):
+        body = response.read()
+        if raw:
+            return body
+        body = re.sub(r' nonce="[0-9a-f]{32}"', "", body.decode())
+        return re.sub(r'(name="_csrf" value=")[0-9a-f]{64}', r'\g<1>[csrf]', body)
+
     for method, path, form in steps:
         if method == "NEW":
             jar.clear()
+            token = None
             out.append(None)
             continue
         data = urllib.parse.urlencode(form).encode() if method == "POST" else None
+        if method == "POST" and token is None:
+            try:
+                response = opener.open(f"http://127.0.0.1:{port}/", timeout=10)
+            except urllib.error.HTTPError as err:
+                response = err
+            with response:
+                token = response.headers["X-Plain-CSRF"]
+        headers = {"X-Plain-CSRF": token} if method == "POST" and token else {}
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=data, headers=headers)
         try:
-            r = opener.open(f"http://127.0.0.1:{port}{path}", data=data, timeout=10)
-            body = r.read()
-            out.append((r.status, r.headers.get("Content-Type"), body if raw else body.decode()))
+            with opener.open(request, timeout=10) as r:
+                token = r.headers.get("X-Plain-CSRF")
+                out.append((r.status, r.headers.get("Content-Type"), body_of(r)))
         except urllib.error.HTTPError as e:
-            body = e.read()
-            out.append((e.code, e.headers.get("Location") or e.headers.get("Content-Type"),
-                        body if raw else body.decode()))
+            with e:
+                token = e.headers.get("X-Plain-CSRF")
+                out.append((e.code, e.headers.get("Location") or e.headers.get("Content-Type"), body_of(e)))
     p.wait(timeout=10)
     return out
 
@@ -628,9 +655,10 @@ class Apps(unittest.TestCase):
                         payload = (f'--{boundary}\r\nContent-Disposition: form-data; name="_back"\r\n\r\n/home\r\n'
                                    f'--{boundary}\r\nContent-Disposition: form-data; name="f-photo"; filename="../chosen.png"\r\n'
                                    'Content-Type: image/png\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
-                        return guest.open(Request(url + "/tap/save", payload, media), timeout=5)
+                        return guest.open(Request(url + "/tap/save", payload, dict(media, **{"X-Plain-CSRF": token})), timeout=5)
 
                     with guest.open(url + "/home", timeout=5) as page:
+                        token = page.headers["X-Plain-CSRF"]
                         self.assertIn(b'enctype="multipart/form-data"', page.read())
                     with post(chosen) as page:
                         html = page.read().decode()
@@ -656,6 +684,64 @@ class Apps(unittest.TestCase):
                 finally:
                     if process.poll() is None:
                         process.kill()
+
+    def test_form_token_headers_and_choice_validation(self):
+        import http.cookiejar
+        import re
+        from urllib.error import HTTPError
+        from urllib.parse import urlencode
+        from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+        source = ('on the "Home" screen\n  show a choice "Colour" of "Blue" and "Green" as their colour.\n'
+                  '  show a button "Save".\n  say their colour.\nthat\'s all.\n'
+                  'when someone taps "Save", show a popup "Saved.".\n')
+        filename = os.path.join(BUILD, "secure-form.eng")
+        with open(filename, "w") as f:
+            f.write(source)
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*py, "run", filename]]
+        for i, compiler in enumerate((py, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"secure-form-{i}")
+            subprocess.run([*compiler, "build", filename, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+
+        class NoRedirect(HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+
+        def guest():
+            return build_opener(ProxyHandler({}), NoRedirect(), HTTPCookieProcessor(http.cookiejar.CookieJar()))
+
+        for cmd in commands:
+            with self.subTest(command=cmd), subprocess.Popen(
+                    cmd, cwd=BUILD, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="7"),
+                    stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True) as proc:
+                try:
+                    url = "http://127.0.0.1:" + proc.stderr.readline().strip().rsplit(":", 1)[-1]
+                    a, b = guest(), guest()
+                    with a.open(url + "/home", timeout=5) as response:
+                        page = response.read().decode()
+                        token = response.headers["X-Plain-CSRF"]
+                        nonce = re.search(r'<script nonce="([0-9a-f]{32})">', page).group(1)
+                        self.assertIn(f'name="_csrf" value="{token}"', page)
+                        self.assertIn(f"'nonce-{nonce}'", response.headers["Content-Security-Policy"])
+                        self.assertEqual(response.headers["X-Content-Type-Options"], "nosniff")
+                    with b.open(url + "/home", timeout=5) as response:
+                        self.assertNotEqual(response.headers["X-Plain-CSRF"], token)
+                    cases = [(a, "", "Blue", 403), (b, token, "Blue", 403),
+                             (a, token, "Yellow", 400), (a, token, "Green", 303)]
+                    for visitor, submitted, colour, code in cases:
+                        data = urlencode({"_csrf": submitted, "_back": "/home", "f-colour": colour}).encode()
+                        with self.assertRaises(HTTPError) as error:
+                            visitor.open(Request(url + "/tap/save", data), timeout=5)
+                        with error.exception as response:
+                            self.assertEqual(response.code, code)
+                    with a.open(url + "/home", timeout=5) as response:
+                        self.assertIn(b"<p>Green</p>", response.read())
+                    self.assertEqual(proc.wait(timeout=5), 0)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
 
     def test_json_api_in_every_mode(self):
         program = os.path.join(self.FOLDER, "api.eng")
@@ -1070,7 +1156,7 @@ class Apps(unittest.TestCase):
                       '<td class="num">5</td></tr>', got[1][2])
         beta = got[2][2]
         self.assertIn('<form method="post" action="/shard/s%202%2Fx"><input type="hidden" name="_back" '
-                      'value="/shard/s%202%2Fx">\n<h1>beta</h1>', beta)
+                      'value="/shard/s%202%2Fx"><input type="hidden" name="_csrf" value="[csrf]">\n<h1>beta</h1>', beta)
         self.assertIn('<input name="f-edit-shard-name" required data-required="Name is needed." '
                       'aria-describedby="m-f-edit-shard-name" value="beta">', beta)
         self.assertIn('formaction="/tap/save" data-checks="f-edit-shard-name f-edit-shard-iops">Save', beta)
@@ -1511,7 +1597,8 @@ class Sites(unittest.TestCase):
                     cookie = None
                     for k in range(each):
                         for where in ("/hit", "/mine", "/note"):
-                            c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+                            c = http.client.HTTPConnection("127.0.0.1", port, timeout=20,
+                                                           source_address=(f"127.0.0.{i + 2}", 0))
                             c.request("GET", where, headers={"Cookie": cookie} if cookie else {})
                             r = c.getresponse()
                             body = r.read().decode()
@@ -1561,7 +1648,8 @@ class Sites(unittest.TestCase):
             self.assertIn('<meta name="viewport"', got[0][2])
             self.assertIn('<link rel="manifest" href="/manifest.webmanifest">', got[0][2])
             self.assertIn("<ul><li>milk</li><li>&lt;b&gt;tea&lt;/b&gt;</li></ul>", got[3][2])
-            self.assertIn('<form method="post" action="/add"><label>task<input name="task" type="text"></label> '
+            self.assertIn('<form method="post" action="/add"><input type="hidden" name="_csrf" value="[csrf]">'
+                          '<label>task<input name="task" type="text"></label> '
                           '<button type="submit">Add</button></form>', got[3][2])
             self.assertEqual(got[4][1], "application/manifest+json")
             self.assertEqual(json.loads(got[4][2])["name"], "todo")
@@ -2604,14 +2692,18 @@ class LiveUpdates(unittest.TestCase):
 
     def stream(self, command):
         import http.client
+        import http.cookiejar
         import urllib.parse
         import urllib.request
         env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
         p = subprocess.Popen(command, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=BUILD)
         try:
             port = int(p.stderr.readline().strip().rsplit(":", 1)[-1])
-            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-            seen = re.findall(r'data-live="(\d+)"', opener.open(f"http://127.0.0.1:{port}/", timeout=10).read().decode())
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
+                urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+            with opener.open(f"http://127.0.0.1:{port}/", timeout=10) as response:
+                token = response.headers["X-Plain-CSRF"]
+                seen = re.findall(r'data-live="(\d+)"', response.read().decode())
             c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
             c.request("GET", "/events")
             r = c.getresponse()
@@ -2623,7 +2715,7 @@ class LiveUpdates(unittest.TestCase):
                     if line.startswith("data:"):
                         return line.strip()
             seen.append(data())
-            form = urllib.parse.urlencode({"f-note": "second", "_back": "/board"}).encode()
+            form = urllib.parse.urlencode({"f-note": "second", "_back": "/board", "_csrf": token}).encode()
             page = opener.open(f"http://127.0.0.1:{port}/tap/add", data=form, timeout=10).read().decode()
             seen += re.findall(r'data-live="(\d+)"', page) + [data()]
             c.close()
