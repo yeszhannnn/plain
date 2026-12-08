@@ -1,10 +1,13 @@
 /* A small web server for sites written in Plain: "when someone opens "/notes"".
- * Requests are received and answered in their own threads, so a slow visitor holds up no one; the rules
- * run one after another on requests that have fully arrived, so they never see each other's half-done
- * changes. Every visitor gets a cookie, and "their ..." is memory per visitor. */
+ * Requests are received and answered in their own threads, so a slow visitor holds up no one. Requests that
+ * have fully arrived are worked on by several rule threads at once. The compiler says what each rule may change
+ * (pl_rules_lock): a rule that changes what visitors share runs alone, so no rule ever sees another's half-done
+ * change; rules that only read it, or change only the visitor's own values, run side by side. One visitor's
+ * requests are worked on one at a time. Every visitor gets a cookie, and "their ..." is memory per visitor. */
 #define GC_THREADS
 #include <arpa/inet.h>
 #include <gc.h>
+#include <errno.h>
 #include <pthread.h>
 #include <sys/time.h>
 #include <netinet/in.h>
@@ -14,6 +17,7 @@
 #include <limits.h>
 #include <math.h>
 #include <sys/socket.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -28,38 +32,66 @@
 
 void pl_users_setup(int n, const char **names, const char **descs);
 void pl_use_user(long long id);
+void pl_thread_begin(const char *file);
+void *pl_try_push(void);
+void pl_try_pop(void);
+void pl_web_error(void);
 void pl_move_user(long long id);
 void pl_memory_save(void);
 extern void (*pl_reply_hook)(const char *text);
 char *pl_error_text(void);
 
-static int server = -1, client = -1, left, handled;
+static int server = -1, left, stopped;
 
 /* requests that have fully arrived, oldest first; answers still being sent */
 typedef struct Arrived {
     int fd;
-    Buf req;
+    Buf data;
     struct Arrived *next;
 } Arrived;
 static Arrived *first_arrived, *last_arrived;
 static int sending;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER, sent_cv = PTHREAD_COND_INITIALIZER;
-static Buf req;                  /* the request the rules are working on */
-static char *method, *path;
-static char **keys, **vals;      /* form fields, from the query, the body and the path */
-static int nfields;
-static Buf page;
-static int replies, status;
-static char *location, *cookie;
+static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER, sent_cv = PTHREAD_COND_INITIALIZER,
+                      stop_cv = PTHREAD_COND_INITIALIZER;
+
+/* the request a rule thread is working on, and its answer */
+typedef struct {
+    int client, handled, replies, status, nfields;
+    int lock;                    /* what the rule may change (pl_rules_lock), or -1 before a rule matched */
+    int stripe;                  /* the visitor's lock */
+    Buf req, page;
+    char *method, *path, *location, *cookie, *file_body;
+    char **keys, **vals;         /* form fields, from the query, the body and the path */
+    size_t file_len;
+    const char *forced_type;
+} Request;
+static _Thread_local Request *rq;   /* in uncollectable memory: the collector does not look into thread-local memory */
+#define client (rq->client)
+#define handled (rq->handled)
+#define replies (rq->replies)
+#define status (rq->status)
+#define nfields (rq->nfields)
+#define req (rq->req)
+#define page (rq->page)
+#define method (rq->method)
+#define path (rq->path)
+#define location (rq->location)
+#define cookie (rq->cookie)
+#define file_body (rq->file_body)
+#define keys (rq->keys)
+#define vals (rq->vals)
+#define file_len (rq->file_len)
+#define forced_type (rq->forced_type)
+
+static pthread_rwlock_t rules_lock;      /* shared by rules that change nothing shared, held alone by the others */
+static pthread_mutex_t visitor_locks[64];
 
 char *pl_html(const char *s);
 char *pl_group_digits(const char *t);
 char *pl_format_number(double x, int64_t n, int32_t whole, int32_t mode);
-static const char *app = "site", *forced_type;
+static const char *app = "site";
 static char *files_dir;                 /* serve the files in the folder "public" */
-static char *file_body;                 /* a file being sent: it may hold any bytes */
-static size_t file_len;
 static char *url_decode(const char *s, size_t n, int plus);
 
 void pl_serve_files(const char *dir) { files_dir = pl_strdup(nz(dir)); }
@@ -239,9 +271,18 @@ void pl_web_start(int n, const char **names, const char **descs) {
 static void send_all(int fd, const char *s, size_t n) {
     while (n) {
         ssize_t w = send(fd, s, n, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;     /* the collector stopped this thread for a moment */
         if (w <= 0) return;
         s += w, n -= (size_t)w;
     }
+}
+
+/* recv, again when the collector's signal cut it short (a socket with a time limit is not restarted by itself) */
+static ssize_t receive(int fd, char *into, size_t n) {
+    ssize_t got;
+    do got = recv(fd, into, n, 0);
+    while (got < 0 && errno == EINTR);
+    return got;
 }
 
 /* a whole request: the head, and as much body as Content-Length says (a visitor gets 15 seconds) */
@@ -253,24 +294,24 @@ static void *read_request(void *arg) {
     char chunk[8192];
     char *end = NULL;
     while (!end) {
-        ssize_t got = recv(a->fd, chunk, sizeof chunk, 0);
+        ssize_t got = receive(a->fd, chunk, sizeof chunk);
         if (got <= 0) break;
-        buf_put(&a->req, chunk, (size_t)got);
-        end = strstr(a->req.p, "\r\n\r\n");
+        buf_put(&a->data, chunk, (size_t)got);
+        end = strstr(a->data.p, "\r\n\r\n");
     }
     if (!end) {
         close(a->fd);
         return NULL;
     }
-    size_t head = (size_t)(end - a->req.p) + 4, want = 0;
-    for (char *p = a->req.p; p < end; p = strstr(p, "\r\n") + 2) {
+    size_t head = (size_t)(end - a->data.p) + 4, want = 0;
+    for (char *p = a->data.p; p < end; p = strstr(p, "\r\n") + 2) {
         if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
         if (!strstr(p, "\r\n")) break;
     }
-    while (a->req.n < head + want) {
-        ssize_t got = recv(a->fd, chunk, sizeof chunk, 0);
+    while (a->data.n < head + want) {
+        ssize_t got = receive(a->fd, chunk, sizeof chunk);
         if (got <= 0) break;
-        buf_put(&a->req, chunk, (size_t)got);
+        buf_put(&a->data, chunk, (size_t)got);
     }
     pthread_mutex_lock(&mu);
     if (last_arrived) last_arrived->next = a;
@@ -359,25 +400,10 @@ static void respond(void) {
     if (pthread_create(&t, NULL, send_answer, w) == 0) pthread_detach(t);
     else send_answer(w);
     client = -1;
-    pl_memory_save();
 }
 
-/* Finish the last request (404 if no rule answered it), then wait for the next one. */
-int pl_web_next(void) {
-    if (client >= 0) {
-        if (!handled) {
-            page.n = 0;
-            if (page.p) page.p[0] = 0;
-            app_files();
-        }
-        respond();
-        if (left && --left == 0) {
-            pthread_mutex_lock(&mu);        /* let the last answers reach their visitors */
-            while (sending) pthread_cond_wait(&sent_cv, &mu);
-            pthread_mutex_unlock(&mu);
-            return 0;
-        }
-    }
+/* Wait for the next request that has fully arrived and read it: its method, address, form fields and visitor. */
+static void take_request(void) {
     for (;;) {
         pthread_mutex_lock(&mu);
         while (!first_arrived) pthread_cond_wait(&arrived_cv, &mu);
@@ -386,7 +412,7 @@ int pl_web_next(void) {
         if (!first_arrived) last_arrived = NULL;
         pthread_mutex_unlock(&mu);
         client = a->fd;
-        req = a->req;
+        req = a->data;
         GC_FREE(a);
         char *end = strstr(req.p, "\r\n\r\n");
         size_t head = (size_t)(end - req.p) + 4, want = 0;
@@ -438,8 +464,82 @@ int pl_web_next(void) {
         if (page.p) page.p[0] = 0;
         replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
         file_body = NULL, file_len = 0;
-        return 1;
+        rq->stripe = (int)((unsigned long long)id % 64);
+        return;
     }
+}
+
+/* What the rule that matched may change, from the compiler: 0 nothing outside the request, 1 only the visitor's
+   own values, 2 what visitors share. Only 2 holds the lock alone. */
+void pl_rules_lock(int32_t kind) {
+    if (kind == 2) pthread_rwlock_wrlock(&rules_lock);
+    else pthread_rwlock_rdlock(&rules_lock);
+    rq->lock = kind;
+}
+
+static void (*rules)(void);
+
+/* a rule thread: one request after another */
+static void *rule_thread(void *file) {
+    pl_thread_begin(file);
+    rq = GC_MALLOC_UNCOLLECTABLE(sizeof *rq);
+    client = -1;
+    for (;;) {
+        take_request();
+        pthread_mutex_lock(&visitor_locks[rq->stripe]);
+        rq->lock = -1;
+        jmp_buf *jb = (jmp_buf *)pl_try_push();
+        if (setjmp(*jb) == 0) {
+            rules();
+            pl_try_pop();
+        } else pl_web_error();
+        int changed = rq->lock > 0;
+        if (rq->lock >= 0) pthread_rwlock_unlock(&rules_lock);
+        if (changed) {               /* the memory is saved whole, while no rule changes it */
+            pthread_rwlock_wrlock(&rules_lock);
+            pl_memory_save();
+            pthread_rwlock_unlock(&rules_lock);
+        }
+        if (!handled) {              /* no rule answered: a file, or 404 */
+            page.n = 0;
+            if (page.p) page.p[0] = 0;
+            app_files();
+        }
+        respond();
+        pthread_mutex_unlock(&visitor_locks[rq->stripe]);
+        pthread_mutex_lock(&mu);
+        if (left && --left == 0) {   /* PLAIN_WEB_EXIT_AFTER: let the last answers reach their visitors, then stop */
+            while (sending) pthread_cond_wait(&sent_cv, &mu);
+            stopped = 1;
+            pthread_cond_broadcast(&stop_cv);
+        }
+        pthread_mutex_unlock(&mu);
+    }
+    return NULL;
+}
+
+/* Work on requests with as many rule threads as the computer has cores (PLAIN_WEB_THREADS to choose), until
+   PLAIN_WEB_EXIT_AFTER requests were answered (for tests), or for ever. */
+void pl_web_serve(void (*the_rules)(void)) {
+    rules = the_rules;
+    pthread_rwlockattr_t attr;
+    pthread_rwlockattr_init(&attr);
+#ifdef PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP   /* a rule that changes what is shared is not kept waiting */
+    pthread_rwlockattr_setkind_np(&attr, PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP);
+#endif
+    pthread_rwlock_init(&rules_lock, &attr);
+    for (int i = 0; i < 64; i++) pthread_mutex_init(&visitor_locks[i], NULL);
+    const char *e = getenv("PLAIN_WEB_THREADS");
+    long n = e && atoi(e) > 0 ? atoi(e) : sysconf(_SC_NPROCESSORS_ONLN);
+    if (n < 2) n = 2;
+    if (n > 64) n = 64;
+    for (long i = 0; i < n; i++) {
+        pthread_t t;
+        if (pthread_create(&t, NULL, rule_thread, (void *)pl_file) == 0) pthread_detach(t);
+    }
+    pthread_mutex_lock(&mu);
+    while (!stopped) pthread_cond_wait(&stop_cv, &mu);
+    pthread_mutex_unlock(&mu);
 }
 
 /* when someone opens "/notes/{id}" */

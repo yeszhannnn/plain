@@ -4,6 +4,7 @@
 #include "libs.h"
 #define GC_THREADS
 #include <gc.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -69,31 +70,67 @@ typedef struct {
     void *addr;
 } Global;
 
-static User *users;
+/* Each visitor's (or chat's) values. Rules of a site run in several threads, each for one visitor at a time:
+   the list of visitors is changed under a lock, and a thread keeps the visitor it works for. */
+static User **users;
 static int nusers, capusers, nslots;
+static int *index_of;               /* open addressing on the visitor's number: a place in users plus 1, or 0 */
+static int index_cap;
+static pthread_mutex_t users_lock = PTHREAD_MUTEX_INITIALIZER;
 static const char **slot_names, **slot_descs;
-static long long cur_chat;
+static _Thread_local long long cur_chat;
+static _Thread_local User *cur_user;
 static const char *persist_path;
 static const Global *globals;
 static int nglobals;
 
+static int place(long long chat) {
+    unsigned long long h = (unsigned long long)chat * 0x9E3779B97F4A7C15ULL;
+    int i = (int)(h >> 40) & (index_cap - 1);
+    while (index_of[i] && users[index_of[i] - 1]->chat != chat) i = (i + 1) & (index_cap - 1);
+    return i;
+}
+
+static void reindex(void) {
+    while (index_cap < 2 * (nusers + 1)) index_cap = index_cap ? index_cap * 2 : 64;
+    index_of = GC_MALLOC_ATOMIC(index_cap * sizeof(int));
+    memset(index_of, 0, index_cap * sizeof(int));
+    for (int u = 0; u < nusers; u++) index_of[place(users[u]->chat)] = u + 1;
+}
+
+static User *find(long long chat) {
+    if (!index_cap) return NULL;
+    int i = index_of[place(chat)];
+    return i ? users[i - 1] : NULL;
+}
+
+/* the visitor's values, made (zero, empty) the first time they are used */
 static User *user(long long chat) {
-    for (int u = 0; u < nusers; u++)
-        if (users[u].chat == chat) return &users[u];
-    if (nusers == capusers) {
-        capusers = capusers ? capusers * 2 : 16;
-        User *grown = GC_MALLOC(capusers * sizeof *grown);
-        if (users) memcpy(grown, users, nusers * sizeof *users);
-        users = grown;
+    pthread_mutex_lock(&users_lock);
+    User *u = find(chat);
+    if (!u) {
+        if (nusers == capusers) {
+            capusers = capusers ? capusers * 2 : 16;
+            User **grown = GC_MALLOC(capusers * sizeof *grown);
+            if (users) memcpy(grown, users, nusers * sizeof *users);
+            users = grown;
+        }
+        u = GC_MALLOC(sizeof *u);
+        u->chat = chat;
+        u->cells = GC_MALLOC((nslots ? nslots : 1) * sizeof(int64_t));
+        for (int k = 0; k < nslots; k++) u->cells[k] = pl_zero_slot(slot_descs[k]);
+        users[nusers++] = u;
+        if (2 * nusers > index_cap) reindex();
+        else index_of[place(chat)] = nusers;
     }
-    User *u = &users[nusers++];
-    u->chat = chat;
-    u->cells = GC_MALLOC((nslots ? nslots : 1) * sizeof(int64_t));
-    for (int k = 0; k < nslots; k++) u->cells[k] = pl_zero_slot(slot_descs[k]);
+    pthread_mutex_unlock(&users_lock);
     return u;
 }
 
-void *pl_user_slot(int k) { return &user(cur_chat)->cells[k]; }
+void *pl_user_slot(int k) {
+    if (!cur_user) cur_user = user(cur_chat);
+    return &cur_user->cells[k];
+}
 
 /* used by the web server (web.c): visitors are users too */
 void pl_users_setup(int n, const char **names, const char **descs) {
@@ -101,11 +138,21 @@ void pl_users_setup(int n, const char **names, const char **descs) {
     slot_names = names;
     slot_descs = descs;
 }
-void pl_use_user(long long id) { cur_chat = id; }
+void pl_use_user(long long id) {
+    cur_chat = id;
+    cur_user = NULL;
+}
 /* start a new visit: the visitor's values move to a new id (web.c gives it a new cookie) */
 void pl_move_user(long long id) {
-    user(cur_chat)->chat = id;
+    pthread_mutex_lock(&users_lock);
+    User *u = find(cur_chat);
+    if (u) {
+        u->chat = id;
+        reindex();
+    }
+    pthread_mutex_unlock(&users_lock);
     cur_chat = id;
+    cur_user = u;
 }
 static void save(void);
 void pl_memory_save(void) {
@@ -135,13 +182,13 @@ static void save(void) {
     buf_puts(&b, "}, \"users\": {");
     for (int u = 0; u < nusers; u++) {
         char tmp[32];
-        snprintf(tmp, sizeof tmp, "%s\"%lld\": {", u ? ", " : "", users[u].chat);
+        snprintf(tmp, sizeof tmp, "%s\"%lld\": {", u ? ", " : "", users[u]->chat);
         buf_puts(&b, tmp);
         for (int k = 0; k < nslots; k++) {
             if (k) buf_puts(&b, ", ");
             json_text(&b, slot_names[k]);
             buf_puts(&b, ": ");
-            pl_json_write(&b, users[u].cells[k], slot_descs[k]);
+            pl_json_write(&b, users[u]->cells[k], slot_descs[k]);
         }
         buf_putc(&b, '}');
     }
@@ -232,7 +279,7 @@ int pl_bot_next(void) {
             J *fn = jget(jget(m, "from"), "first_name");
             cur_text = pl_strdup(t->s);
             cur_name = pl_strdup(fn && fn->s ? fn->s : "");
-            cur_chat = jget(chat, "id")->i;
+            pl_use_user(jget(chat, "id")->i);
             fprintf(stderr, "[%s] %s\n", cur_name, cur_text);
             handled = 1;
             return 1;
@@ -264,6 +311,7 @@ long long pl_msg_number(void) {
 }
 
 void pl_button(const char *s) {
+    if (pl_reply_hook) return;
     char **grown = GC_MALLOC((nbuttons + 1) * sizeof *grown);
     if (buttons) memcpy(grown, buttons, nbuttons * sizeof *buttons);
     buttons = grown;
@@ -272,9 +320,7 @@ void pl_button(const char *s) {
 
 void pl_out_reply(void) {
     char *text = pl_out_take();
-    if (pl_reply_hook) {
-        nbuttons = 0;
-        buttons = NULL;
+    if (pl_reply_hook) {         /* a site: buttons under a message are for chats */
         pl_reply_hook(text);
         return;
     }

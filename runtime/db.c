@@ -24,6 +24,7 @@ char *pl_db_query(const char *db, const char *sql, List *values, const char *des
         sqlite3_close(h);
         pl_fail_kind("database", "The database said: %s.", err);
     }
+    sqlite3_busy_timeout(h, 10000); /* rules run at the same time: wait for another's write, up to 10 seconds */
     if (sqlite3_prepare_v2(h, nz(sql), -1, &st, NULL) != SQLITE_OK) goto failed;
     const char *d = descs;
     for (int64_t i = 0; i < pl_list_len(values); i++) {
@@ -162,6 +163,7 @@ static sqlite3 *kept_open(const char *file) {
     }
     sqlite3 *h;
     if (sqlite3_open(file, &h) != SQLITE_OK) kept_fail(h, NULL);
+    sqlite3_busy_timeout(h, 10000);
     return h;
 }
 

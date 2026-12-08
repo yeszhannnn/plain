@@ -507,7 +507,8 @@ that's all.
 ```
 
 A site serves files from a folder with `serve the files in the folder "public".` (pictures, CSS, scripts,
-fonts), for any address no rule answers.
+fonts), for any address no rule answers. Rules run at the same time with nothing written for it: a rule that changes
+what visitors share runs alone, so no rule sees another's half-done change.
 
 Pages: `reply a page titled "Notes" with a heading saying "Notes" and then a list showing notes and then
 (a form sending to "/add" with a text field named "text" and then a button saying "Add").` Every text is

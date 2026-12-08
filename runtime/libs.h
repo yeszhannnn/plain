@@ -117,6 +117,7 @@ static struct {
     const void *(*column_blob)(sqlite3_stmt *, int);
     int (*column_bytes)(sqlite3_stmt *, int);
     sqlite3_int64 (*last_insert_rowid)(sqlite3 *);
+    int (*busy_timeout)(sqlite3 *, int);
 } pl_sqlite;
 
 /* 1 when SQLite is there (call it once, before any other sqlite3_ function). */
@@ -129,7 +130,7 @@ static int pl_load_sqlite(void) {
                                         "sqlite3_column_type", "sqlite3_column_int64", "sqlite3_column_double",
                                         "sqlite3_column_text", "sqlite3_finalize", "sqlite3_bind_null",
                                         "sqlite3_bind_blob", "sqlite3_column_blob", "sqlite3_column_bytes",
-                                        "sqlite3_last_insert_rowid", NULL};
+                                        "sqlite3_last_insert_rowid", "sqlite3_busy_timeout", NULL};
     return pl_load_functions(libraries, names, (void **)&pl_sqlite);
 }
 
@@ -155,6 +156,7 @@ static int pl_load_sqlite(void) {
 #define sqlite3_column_blob pl_sqlite.column_blob
 #define sqlite3_column_bytes pl_sqlite.column_bytes
 #define sqlite3_last_insert_rowid pl_sqlite.last_insert_rowid
+#define sqlite3_busy_timeout pl_sqlite.busy_timeout
 #endif
 
 #endif

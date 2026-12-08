@@ -113,13 +113,22 @@ struct Gen<'a> {
     links: Vec<String>,               // their libraries
     one_file: bool,
     sig: Option<Sig>,
+    kinds: Vec<i32>,                  // what each rule of a site may change (core::rule_kinds)
+    temps: Vec<(String, String, Ty)>, // each request's own names: locals of the rules
+    temp_names: HashSet<String>,
 }
 
 impl<'a> Gen<'a> {
     fn new(prog: &[S], types: &'a Types, file: &str) -> Gen<'a> {
         let all = walk(prog);
         let users = types.variables("user").into_iter().enumerate().map(|(k, (name, _, _))| (name, k)).collect();
-        let globals = types.variables("global");
+        let mut globals = types.variables("global");
+        let web = is_web(prog);
+        let temp_list = if web { rule_temporaries(prog) } else { vec![] };
+        let kinds = if web { rule_kinds(prog, &temp_list) } else { vec![] };
+        let temp_names: HashSet<String> = temp_list.into_iter().collect();
+        let temps: Vec<(String, String, Ty)> = globals.iter().filter(|g| temp_names.contains(&g.0)).cloned().collect();
+        globals.retain(|g| !temp_names.contains(&g.0));
         let mut builders = HashSet::new();
         for s in &all {
             if let St::AddTo { target, kind, .. } = &s.k {
@@ -147,6 +156,9 @@ impl<'a> Gen<'a> {
             links: vec![],
             one_file: files.len() <= 1, // then the file name is set once, at start-up
             sig: None,
+            kinds,
+            temps,
+            temp_names,
         };
         g.main_locals = g.private_globals();
         g
@@ -329,6 +341,7 @@ impl<'a> Gen<'a> {
 
     fn addr(&mut self, v: &VarRef) -> String {
         match v.scope.as_str() {
+            "global" if self.temp_names.contains(&v.name) => format!("%r.{}", san(&v.name)),
             "global" => {
                 if self.main_locals.contains(&v.name) {
                     format!("%m.{}", san(&v.name))
@@ -2091,25 +2104,32 @@ impl<'a> Gen<'a> {
         Ok(self.f.text())
     }
 
-    /// A site: wait for a request, run the first rule that matches it, answer; a failing rule gives 500.
-    fn web_loop(&mut self, handlers: &[S]) -> Res<()> {
-        let (poll, stop) = (self.label("site.wait"), self.label("site.stop"));
-        self.start(&poll);
-        let got = self.truthy("pl_web_next", "");
-        let first = self.label("request");
-        self.term(format!("br i1 {}, label %{}, label %{}", got, first, stop));
-        self.start(&first);
-        let jb = self.call("ptr", "pl_try_push", "");
-        let (r, c) = (self.t(), self.t());
-        self.emit(format!("{} = call i32 @_setjmp(ptr {}) returns_twice", r, jb));
-        self.emit(format!("{} = icmp eq i32 {}, 0", c, r));
-        let (run, failed) = (self.label("request.run"), self.label("request.failed"));
-        self.term(format!("br i1 {}, label %{}, label %{}", c, run, failed));
-        self.start(&failed);
-        self.call("void", "pl_web_error", "");
-        self.term(format!("br label %{}", poll));
-        self.start(&run);
-        for h in handlers {
+    /// A site: rule threads work on requests (runtime/web.c); main waits.
+    fn web_loop(&mut self, _handlers: &[S]) -> Res<()> {
+        self.emit("call void @pl_web_serve(ptr @pl.rules)".to_string());
+        Ok(())
+    }
+
+    /// A site's rules, as each rule thread calls them for its request: the first rule that matches runs, after taking
+    /// the lock for what it may change (core::rule_kinds). A failing rule gives 500 (runtime/web.c).
+    fn rules_function(&mut self, handlers: &[S]) -> Res<String> {
+        self.f = Fn::new("define internal void @pl.rules()".into());
+        let bodies: Vec<S> = handlers
+            .iter()
+            .flat_map(|h| match &h.k {
+                St::Handler { body, .. } => body.borrow().clone(),
+                _ => vec![],
+            })
+            .collect();
+        self.f.volatile = walk(&bodies).iter().any(|s| matches!(s.k, St::Try { .. }));
+        self.sig = None;
+        for (name, _, t) in self.temps.clone() {
+            let ty = llt(&t);
+            self.alloca(&format!("%r.{}", san(&name)), &ty);
+            let z = self.zero(&t);
+            self.emit(format!("store {} {}, ptr %r.{}", ty, z, san(&name)));
+        }
+        for (h, kind) in handlers.iter().zip(self.kinds.clone()) {
             // the first rule that matches wins
             self.emit(format!("store i32 {}, ptr @pl_line", h.line));
             let (cond, body) = match &h.k {
@@ -2120,17 +2140,13 @@ impl<'a> Gen<'a> {
             let (b, nxt) = (self.label("rule.body"), self.label("rule"));
             self.term(format!("br i1 {}, label %{}, label %{}", c, b, nxt));
             self.start(&b);
-            self.f.tries += 1;
+            self.call("void", "pl_rules_lock", &format!("i32 {}", kind));
             self.block(&body)?;
-            self.f.tries -= 1;
-            self.call("void", "pl_try_pop", "");
-            self.term(format!("br label %{}", poll));
+            self.term("ret void");
             self.start(&nxt);
         }
-        self.call("void", "pl_try_pop", "");
-        self.term(format!("br label %{}", poll));
-        self.start(&stop);
-        Ok(())
+        self.term("ret void");
+        Ok(self.f.text())
     }
 
     fn bot_loop(&mut self, handlers: &[S]) -> Res<()> {
@@ -2228,6 +2244,10 @@ impl<'a> Gen<'a> {
             fns.push(self.foreign_function(&node));
         }
         let main = self.main()?;
+        if is_web(&self.prog) {
+            let handlers: Vec<S> = self.prog.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
+            fns.push(self.rules_function(&handlers)?);
+        }
         let mut out = vec!["; generated by engc from Plain source; link with runtime/*.c and -lgc".to_string()];
         out.extend(self.links.iter().map(|l| format!("; plain-link: {}", l)));
         out.push(String::new());
@@ -2504,7 +2524,7 @@ pub fn temp_dir(tag: &str) -> PathBuf {
 const PLATFORM_LIMITS: [(&str, &str); 10] = [
     ("call ptr @pl_fetch(", "fetch pages from the network"),
     ("call ptr @pl_post(", "send to the network"),
-    ("call i32 @pl_web_next(", "serve a site"),
+    ("call void @pl_web_serve(", "serve a site"),
     ("call i32 @pl_bot_next(", "answer messages"),
     ("call ptr @pl_db_query(", "use a database"),
     ("call ptr @pl_db_rows(", "use a database"),

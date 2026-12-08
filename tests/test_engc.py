@@ -1327,6 +1327,75 @@ class Sites(unittest.TestCase):
                   ("GET", "/", {}), ("GET", "/manifest.webmanifest", {}), ("GET", "/icon.svg", {}),
                   ("GET", "/clear", {}), ("GET", "/", {})]
 
+    PARALLEL = ('set hits to 0.\nset seen to an empty list.\n'
+                'when someone opens "/hit"\n  add 1 to hits.\n  add hits to seen.\n  reply "ok".\nthat\'s all.\n'
+                'when someone opens "/mine"\n  add 1 to their count.\n  set note to "visit" and then their count.\n'
+                '  reply note.\nthat\'s all.\n'
+                'when someone opens "/total", reply (hits and then "/" and then the number of items in seen).\n'
+                'run the query "create table if not exists notes (text text)" on "parallel.db".\n'
+                'when someone opens "/note"\n  run the query "insert into notes (text) values (?)" on "parallel.db" with "x".\n'
+                '  reply "ok".\nthat\'s all.\n'
+                'when someone opens "/notes"\n'
+                '  run the query "select count(*) as n from notes" on "parallel.db" and remember the rows as rows.\n'
+                '  reply rows.\nthat\'s all.\n')
+
+    def test_rules_run_at_the_same_time(self):
+        """Many visitors at once on a native site with several rule threads: no change to shared names is lost,
+        each visitor's own values go up one by one, and every request is answered."""
+        import http.client
+        import threading
+        path = os.path.join(BUILD, "parallel.eng")
+        with open(path, "w") as f:
+            f.write(self.PARALLEL)
+        program = engc.compile_file(path)
+        self.assertEqual(re.findall(r"pl_rules_lock\(i32 (\d)\)", engc.emit_llvm(program)), ["2", "1", "0", "0", "0"])
+        exes = [os.path.join(BUILD, "parallel")]
+        engc.build(program, exes[0])
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            exes.append(os.path.join(BUILD, "parallel-rs"))
+            subprocess.run([PLAIN_RS, "build", path, "-o", exes[1]], check=True, capture_output=True)
+        visitors, each = 8, 40
+        for exe, threads in [(e, t) for e in exes for t in ("8", "1")]:
+            with self.subTest(exe=exe, threads=threads):
+                db = os.path.join(BUILD, "parallel.db")
+                if os.path.exists(db):
+                    os.remove(db)
+                env = dict(os.environ, PORT="0", PLAIN_WEB_THREADS=threads,
+                           PLAIN_WEB_EXIT_AFTER=str(visitors * each * 3 + 2))
+                p = subprocess.Popen([exe], env=env, stderr=subprocess.PIPE, text=True, cwd=BUILD)
+                port = int(p.stderr.readline().strip().rsplit(":", 1)[-1])
+                wrong = []
+
+                def visitor(i):
+                    cookie = None
+                    for k in range(each):
+                        for where in ("/hit", "/mine", "/note"):
+                            c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+                            c.request("GET", where, headers={"Cookie": cookie} if cookie else {})
+                            r = c.getresponse()
+                            body = r.read().decode()
+                            c.close()
+                            if r.getheader("Set-Cookie") and where == "/mine":
+                                cookie = r.getheader("Set-Cookie").split(";")[0]
+                            if body != {"/mine": f"visit {k + 1}"}.get(where, "ok"):
+                                wrong.append((i, k, body))
+                ts = [threading.Thread(target=visitor, args=(i,)) for i in range(visitors)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join()
+                answers = []
+                for where in ("/total", "/notes"):
+                    c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+                    c.request("GET", where)
+                    answers.append(c.getresponse().read().decode())
+                    c.close()
+                self.assertEqual(p.wait(timeout=20), 0)
+                self.assertEqual(wrong, [])
+                n = visitors * each
+                self.assertEqual(answers, [f"{n} / {n}", f'[{{"n": {n}}}]'])
+                os.remove(db)
+
     def test_installable_app_built_from_sentences(self):
         import json
         program = os.path.join(EX, "web", "todo.eng")

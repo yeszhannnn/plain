@@ -963,6 +963,194 @@ def as_one_names(body, prog, func):
     return out
 
 
+def free_reads(e, name):
+    """Whether an expression reads the program's name (not one that "every x in …" gives its own value to)."""
+    if isinstance(e, Var):
+        return e.name == name and e.scope == "global"
+    if isinstance(e, (Comprehension, BestBy)) and isinstance(e.var, Var) and e.var.name == name:
+        return free_reads(e.items, name)
+    return any(free_reads(c, name) for c in children(e))
+
+
+def read_before_set(body, name, done=False):
+    """Whether a rule's statements may read the program's name before giving it a value of their own: (may read,
+    surely set at the end)."""
+    for s in body:
+        reads = lambda *es: not done and any(free_reads(e, name) for e in es if e is not None)
+        if isinstance(s, Assign) and isinstance(s.target, Var) and s.target.name == name:
+            if reads(s.expr):
+                return True, done
+            done = True
+        elif isinstance(s, (ForEach, ForRange)):
+            bound = isinstance(s.var, Var) and s.var.name == name
+            if reads(*([s.items] if isinstance(s, ForEach) else [s.start, s.end])):
+                return True, done
+            if read_before_set(s.body, name, done or bound)[0]:
+                return True, done
+        elif isinstance(s, If):
+            if reads(s.cond):
+                return True, done
+            bad, a = read_before_set(s.then, name, done)
+            if bad:
+                return True, done
+            bad, b = read_before_set(s.else_ or [], name, done)
+            if bad:
+                return True, done
+            done = a and b
+        elif isinstance(s, (While, Repeat)):
+            if reads(s.cond if isinstance(s, While) else s.count) or read_before_set(s.body, name, done)[0]:
+                return True, done
+        elif isinstance(s, Try):
+            if read_before_set(s.body, name, done)[0] or read_before_set(s.handler or [], name, done)[0]:
+                return True, done
+        elif isinstance(s, Sort) and isinstance(s.var, Var) and s.var.name == name:
+            if reads(s.items):
+                return True, done
+        elif reads(*stmt_exprs(s)):
+            return True, done
+    return False, done
+
+
+def rule_temporaries(prog):
+    """The program's names that are a rule's own: used only in rules (no sentence outside them, no function), and
+    in each rule given a value before they are read. Each request gets its own, so rules can run at the same time."""
+    def mentioned(stmts):
+        out = []
+        for s in walk_stmts(stmts):
+            for top in stmt_exprs(s):
+                for e in walk_expr(top):
+                    if isinstance(e, Var) and e.scope == "global" and e.name not in out:
+                        out.append(e.name)
+        return out
+    handlers = [s for s in prog if isinstance(s, Handler)]
+    outside = set(mentioned([s for s in prog if not isinstance(s, (Handler, FuncDef))]))
+    for s in prog:
+        if isinstance(s, FuncDef):
+            outside |= set(mentioned(s.sig.body))
+    names = []
+    for h in handlers:
+        for n in mentioned(h.body):
+            if n not in names:
+                names.append(n)
+    return [n for n in names if n not in outside and not any(
+        n in mentioned(h.body) and read_before_set(h.body, n)[0] for h in handlers)]
+
+
+FRESH = (ListLit, EmptyMap, Comprehension, New)
+
+
+def rule_kinds(prog, temps):
+    """What each rule of a site may change, so rules can run at the same time: 0 nothing outside the request,
+    1 only the visitor's own values, 2 what visitors share (or something outside the program: files, commands).
+    Lists, tables and things can be held by several names, so changing one in place counts as changing what is
+    shared, unless it was made fresh in the same rule or function."""
+    temps = set(temps)
+    memo = {}
+
+    def fresh(stmts, names):
+        """Of the names, those given only new lists, tables and things in these statements."""
+        ok = set(names)
+        for s in walk_stmts(stmts):
+            if isinstance(s, Assign) and isinstance(s.target, Var) and not isinstance(s.expr, FRESH):
+                ok.discard(s.target.name)
+            if isinstance(s, (ForEach, ForRange, Sort)) and isinstance(s.var, Var):
+                ok.discard(s.var.name)
+            for top in stmt_exprs(s):
+                for e in walk_expr(top):
+                    if isinstance(e, (Comprehension, BestBy)) and isinstance(e.var, Var):
+                        ok.discard(e.var.name)
+        return ok
+
+    def body_kind(stmts, own, made):
+        """own(v): the name is the rule's or the function's own; made: own names holding only fresh values."""
+        level = 0
+
+        def assign(v):
+            if not isinstance(v, Var):
+                return 2
+            if v.scope == "user":
+                return 1
+            return 0 if own(v) else 2
+
+        def in_place(e):
+            return 0 if isinstance(e, Var) and own(e) and e.name in made else 2
+
+        def target(t):
+            if isinstance(t, Var):
+                return assign(t)
+            if isinstance(t, Index):
+                return in_place(t.container)
+            if isinstance(t, Lookup):
+                return in_place(t.table)
+            return in_place(t.obj) if isinstance(t, Field) else 2
+
+        def expr(e):
+            k = 0
+            for x in walk_expr(e):
+                if isinstance(x, (Comprehension, BestBy)):
+                    k = max(k, assign(x.var))
+                elif isinstance(x, Call):
+                    k = max(k, func_kind(x.func))
+                elif isinstance(x, Apply):
+                    k = max(k, func_kind(None))
+                elif isinstance(x, Foreign):
+                    k = 2
+                elif isinstance(x, Builtin) and x.name in ("run", "run_output"):
+                    k = 2
+                elif isinstance(x, Builtin) and x.name == "new_visit":
+                    k = max(k, 1)
+            return k
+
+        for s in walk_stmts(stmts):
+            if isinstance(s, (WriteFile, DeleteFile, Persist, Exit, Ask)):
+                return 2
+            if isinstance(s, Assign):
+                level = max(level, target(s.target))
+            elif isinstance(s, AddTo):
+                level = max(level, in_place(s.target) if s.kind == "list" else target(s.target))
+            elif isinstance(s, (RemoveValue, RemoveAt, Reverse)):
+                level = max(level, in_place(s.items))
+            elif isinstance(s, RemoveKey):
+                level = max(level, in_place(s.table))
+            elif isinstance(s, Sort):
+                level = max(level, in_place(s.items), assign(s.var) if s.var is not None else 0)
+            elif isinstance(s, (ForEach, ForRange)):
+                level = max(level, assign(s.var))
+            for top in stmt_exprs(s):
+                level = max(level, expr(top))
+            if level == 2:
+                return 2
+        return level
+
+    def func_kind(sig):
+        """A function's: what any of its versions may change. None: any function value of the program."""
+        key = sig.name if sig is not None else ""
+        if key in memo:
+            return memo[key]
+        memo[key] = 0               # a function that calls itself is judged by the rest of its body
+        if sig is None:
+            k = 0
+            for lam in lambdas_in(prog):
+                k = max(k, body_kind([Eval(lam.body)], lambda v, lam=lam: v.scope == "local" and v.func == lam.name,
+                                     set()))
+        else:
+            sigs = [sig] + [m for m, _ in (sig.dispatch[1] if sig.dispatch else [])]
+            k = 0
+            for g in sigs:
+                own = lambda v, g=g: v.scope == "local" and v.func == g.name and v.name not in g.params
+                local = {e.name for s in walk_stmts(g.body) for top in stmt_exprs(s) for e in walk_expr(top)
+                         if isinstance(e, Var) and own(e)}
+                k = max(k, body_kind(g.body, own, fresh(g.body, local)))
+        memo[key] = k
+        return k
+
+    kinds = []
+    for h in [s for s in prog if isinstance(s, Handler)]:
+        own = lambda v: v.scope == "global" and v.name in temps
+        kinds.append(body_kind(h.body, own, fresh(h.body, temps)))
+    return kinds
+
+
 def foreign_in(prog):
     """Every C or Python function used in the program, once each, in a fixed order."""
     out, seen = [], set()

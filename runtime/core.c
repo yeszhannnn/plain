@@ -332,9 +332,21 @@ char *pl_to_text(int64_t v, const char *desc) {
     return buf_take(&b);
 }
 
-static Buf out, main_cat;   /* cat: text being glued for "and then" values */
-static _Thread_local Buf *cat_buf;
+static Buf main_out, main_cat;   /* out: the line being said; cat: text being glued for "and then" values */
+static _Thread_local Buf *cat_buf, *out_buf;
 #define cat (*(cat_buf ? cat_buf : &main_cat))
+#define said (*(out_buf ? out_buf : &main_out))
+
+/* A thread that runs a site's rules: its own line being said, text being glued, error and random numbers, kept
+   where the collector looks (it does not look into thread-local memory). */
+void pl_thread_begin(const char *file) {
+    cat_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
+    out_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
+    error_cell = GC_MALLOC_UNCOLLECTABLE(sizeof(char *));
+    *error_cell = "";
+    pl_file = file;
+    pl_random_bytes(&rng_state, sizeof rng_state);
+}
 
 static void piece_value(Buf *b, int64_t v, const char *desc) {
     Buf tmp = {0};
@@ -342,33 +354,33 @@ static void piece_value(Buf *b, int64_t v, const char *desc) {
     buf_piece(b, tmp.p);
 }
 
-void pl_out_text(const char *s) { buf_piece(&out, s); }
-void pl_out_value(int64_t v, const char *desc) { piece_value(&out, v, desc); }
+void pl_out_text(const char *s) { buf_piece(&said, s); }
+void pl_out_value(int64_t v, const char *desc) { piece_value(&said, v, desc); }
 
 void pl_out_int(int64_t v) {
     char tmp[32];
     snprintf(tmp, sizeof tmp, "%lld", (long long)v);
-    buf_piece(&out, tmp);
+    buf_piece(&said, tmp);
 }
 
 void pl_out_float(double x) {
     char tmp[64];
     pl_format_float(tmp, sizeof tmp, x);
-    buf_piece(&out, tmp);
+    buf_piece(&said, tmp);
 }
 
 void pl_out_print(void) {
-    fwrite(out.p ? out.p : "", 1, out.n, stdout);
+    fwrite(said.p ? said.p : "", 1, said.n, stdout);
     fputc('\n', stdout);
-    out.n = 0;
-    if (out.p) out.p[0] = 0;
+    said.n = 0;
+    if (said.p) said.p[0] = 0;
 }
 
 /* the text of the line being built, for replies; the buffer is reset */
 char *pl_out_take(void) {
-    char *s = pl_strdup(out.p ? out.p : "");
-    out.n = 0;
-    if (out.p) out.p[0] = 0;
+    char *s = pl_strdup(said.p ? said.p : "");
+    said.n = 0;
+    if (said.p) said.p[0] = 0;
     return s;
 }
 

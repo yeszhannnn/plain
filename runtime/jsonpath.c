@@ -12,7 +12,7 @@
 
 enum { W_TEXT, W_INT, W_FLOAT, W_BOOL, W_JSON, W_ITEMS, W_KEYS, W_SHAPE, W_TEXTS, W_INTS, W_FLOATS };
 
-static int deep;
+static _Thread_local int deep;
 
 static size_t ws(const char *s, size_t i) {
     while (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') i++;

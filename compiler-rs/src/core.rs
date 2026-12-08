@@ -1215,3 +1215,350 @@ pub fn as_one_names(body: &[S], prog: &[S], func: &str) -> Vec<E> {
     w.stmts(body, true);
     w.out
 }
+
+/// Whether an expression reads the program's name (not one that "every x in …" gives its own value to).
+pub fn free_reads(e: &E, name: &str) -> bool {
+    match &e.k {
+        Ex::Var(v) => v.name == name && v.scope == "global",
+        Ex::Comprehension { var, items, .. } | Ex::BestBy { var, items, .. }
+            if matches!(&var.k, Ex::Var(v) if v.name == name) =>
+        {
+            free_reads(items, name)
+        }
+        _ => children(e).iter().any(|c| free_reads(c, name)),
+    }
+}
+
+fn var_named(e: &E, name: &str) -> bool {
+    matches!(&e.k, Ex::Var(v) if v.name == name)
+}
+
+/// Whether a rule's statements may read the program's name before giving it a value of their own: (may read,
+/// surely set at the end). plainc: read_before_set.
+pub fn read_before_set(body: &[S], name: &str, done0: bool) -> (bool, bool) {
+    let mut done = done0;
+    for s in body {
+        let reads = |done: bool, es: &[E]| !done && es.iter().any(|e| free_reads(e, name));
+        match &s.k {
+            St::Assign { target, expr } if var_named(target, name) => {
+                if reads(done, &[expr.clone()]) {
+                    return (true, done);
+                }
+                done = true;
+            }
+            St::ForEach { var, items, body, .. } => {
+                if reads(done, &[items.clone()]) {
+                    return (true, done);
+                }
+                if read_before_set(&body.borrow(), name, done || var_named(var, name)).0 {
+                    return (true, done);
+                }
+            }
+            St::ForRange { var, start, end, body, .. } => {
+                if reads(done, &[start.clone(), end.clone()]) {
+                    return (true, done);
+                }
+                if read_before_set(&body.borrow(), name, done || var_named(var, name)).0 {
+                    return (true, done);
+                }
+            }
+            St::If { cond, then, else_ } => {
+                if reads(done, &[cond.clone()]) {
+                    return (true, done);
+                }
+                let (bad, a) = read_before_set(&then.borrow(), name, done);
+                if bad {
+                    return (true, done);
+                }
+                let els = else_.borrow().clone().unwrap_or_default();
+                let (bad, b) = read_before_set(&els, name, done);
+                if bad {
+                    return (true, done);
+                }
+                done = a && b;
+            }
+            St::While { cond: x, body } | St::Repeat { count: x, body } => {
+                if reads(done, &[x.clone()]) || read_before_set(&body.borrow(), name, done).0 {
+                    return (true, done);
+                }
+            }
+            St::Try { body, handler } => {
+                let h = handler.borrow().clone().unwrap_or_default();
+                if read_before_set(&body.borrow(), name, done).0 || read_before_set(&h, name, done).0 {
+                    return (true, done);
+                }
+            }
+            St::Sort { items, var: Some(v), .. } if var_named(v, name) => {
+                if reads(done, &[items.clone()]) {
+                    return (true, done);
+                }
+            }
+            _ => {
+                if reads(done, &stmt_exprs(s)) {
+                    return (true, done);
+                }
+            }
+        }
+    }
+    (false, done)
+}
+
+/// The program's names that are a rule's own (plainc: rule_temporaries): used only in rules, and in each rule given
+/// a value before they are read. Each request gets its own, so rules can run at the same time.
+pub fn rule_temporaries(prog: &[S]) -> Vec<String> {
+    fn mentioned(stmts: &[S]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let mut all = Vec::new();
+        walk_stmts(stmts, true, &mut all);
+        for s in all {
+            for top in stmt_exprs(&s) {
+                let mut es = Vec::new();
+                walk_expr(&top, &mut es);
+                for e in es {
+                    if let Ex::Var(v) = &e.k {
+                        if v.scope == "global" && !out.contains(&v.name) {
+                            out.push(v.name.clone());
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+    let handlers: Vec<S> = prog.iter().filter(|s| matches!(s.k, St::Handler { .. })).cloned().collect();
+    let rest: Vec<S> = prog.iter().filter(|s| !matches!(s.k, St::Handler { .. } | St::FuncDef(_))).cloned().collect();
+    let mut outside: std::collections::HashSet<String> = mentioned(&rest).into_iter().collect();
+    for s in prog {
+        if let St::FuncDef(sig) = &s.k {
+            outside.extend(mentioned(&sig.body.borrow()));
+        }
+    }
+    let bodies: Vec<Vec<S>> = handlers
+        .iter()
+        .map(|h| match &h.k {
+            St::Handler { body, .. } => body.borrow().clone(),
+            _ => unreachable!(),
+        })
+        .collect();
+    let mut names: Vec<String> = Vec::new();
+    for b in &bodies {
+        for n in mentioned(b) {
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    names
+        .into_iter()
+        .filter(|n| !outside.contains(n) && !bodies.iter().any(|b| mentioned(b).contains(n) && read_before_set(b, n, false).0))
+        .collect()
+}
+
+#[derive(Clone)]
+enum Own {
+    Temps(std::rc::Rc<std::collections::HashSet<String>>),
+    Func(String, Vec<String>),
+    Lam(String),
+}
+
+impl Own {
+    fn has(&self, v: &VarRef) -> bool {
+        match self {
+            Own::Temps(t) => v.scope == "global" && t.contains(&v.name),
+            Own::Func(f, params) => v.scope == "local" && &v.func == f && !params.contains(&v.name),
+            Own::Lam(l) => v.scope == "local" && &v.func == l,
+        }
+    }
+}
+
+fn is_fresh(e: &E) -> bool {
+    matches!(e.k, Ex::ListLit(_) | Ex::EmptyMap | Ex::Comprehension { .. } | Ex::New(..))
+}
+
+/// What each rule of a site may change (plainc: rule_kinds): 0 nothing outside the request, 1 only the visitor's
+/// own values, 2 what visitors share (or something outside the program).
+pub fn rule_kinds(prog: &[S], temps: &[String]) -> Vec<i32> {
+    struct K<'a> {
+        prog: &'a [S],
+        memo: std::collections::HashMap<String, i32>,
+    }
+    fn fresh(stmts: &[S], names: &std::collections::HashSet<String>) -> std::collections::HashSet<String> {
+        let mut ok = names.clone();
+        let mut all = Vec::new();
+        walk_stmts(stmts, true, &mut all);
+        for s in all {
+            match &s.k {
+                St::Assign { target, expr } => {
+                    if let Ex::Var(v) = &target.k {
+                        if !is_fresh(expr) {
+                            ok.remove(&v.name);
+                        }
+                    }
+                }
+                St::ForEach { var, .. } | St::ForRange { var, .. } | St::Sort { var: Some(var), .. } => {
+                    if let Ex::Var(v) = &var.k {
+                        ok.remove(&v.name);
+                    }
+                }
+                _ => {}
+            }
+            for top in stmt_exprs(&s) {
+                let mut es = Vec::new();
+                walk_expr(&top, &mut es);
+                for e in es {
+                    if let Ex::Comprehension { var, .. } | Ex::BestBy { var, .. } = &e.k {
+                        if let Ex::Var(v) = &var.k {
+                            ok.remove(&v.name);
+                        }
+                    }
+                }
+            }
+        }
+        ok
+    }
+    impl K<'_> {
+        fn assign(&self, v: &E, own: &Own) -> i32 {
+            match &v.k {
+                Ex::Var(r) if r.scope == "user" => 1,
+                Ex::Var(r) => {
+                    if own.has(r) {
+                        0
+                    } else {
+                        2
+                    }
+                }
+                _ => 2,
+            }
+        }
+        fn in_place(&self, e: &E, own: &Own, made: &std::collections::HashSet<String>) -> i32 {
+            match &e.k {
+                Ex::Var(r) if own.has(r) && made.contains(&r.name) => 0,
+                _ => 2,
+            }
+        }
+        fn target(&self, t: &E, own: &Own, made: &std::collections::HashSet<String>) -> i32 {
+            match &t.k {
+                Ex::Var(_) => self.assign(t, own),
+                Ex::Index { container, .. } => self.in_place(container, own, made),
+                Ex::Lookup { table, .. } => self.in_place(table, own, made),
+                Ex::Field { obj, .. } => self.in_place(obj, own, made),
+                _ => 2,
+            }
+        }
+        fn expr(&mut self, e: &E, own: &Own) -> i32 {
+            let mut k = 0;
+            let mut es = Vec::new();
+            walk_expr(e, &mut es);
+            for x in es {
+                match &x.k {
+                    Ex::Comprehension { var, .. } | Ex::BestBy { var, .. } => k = k.max(self.assign(var, own)),
+                    Ex::Call { func, .. } => {
+                        let sig = func.borrow().clone();
+                        k = k.max(self.func_kind(Some(&sig)));
+                    }
+                    Ex::Apply { .. } => k = k.max(self.func_kind(None)),
+                    Ex::Foreign { .. } => k = 2,
+                    Ex::Builtin(n, _) if n == "run" || n == "run_output" => k = 2,
+                    Ex::Builtin(n, _) if n == "new_visit" => k = k.max(1),
+                    _ => {}
+                }
+            }
+            k
+        }
+        fn body_kind(&mut self, stmts: &[S], own: &Own, made: &std::collections::HashSet<String>) -> i32 {
+            let mut level = 0;
+            let mut all = Vec::new();
+            walk_stmts(stmts, true, &mut all);
+            for s in all {
+                match &s.k {
+                    St::WriteFile { .. } | St::DeleteFile(_) | St::Persist(_) | St::Exit | St::Ask { .. } => return 2,
+                    St::Assign { target, .. } => level = level.max(self.target(target, own, made)),
+                    St::AddTo { target, kind, .. } => {
+                        let k = if *kind.borrow() == "list" { self.in_place(target, own, made) } else { self.target(target, own, made) };
+                        level = level.max(k);
+                    }
+                    St::RemoveValue { items, .. } | St::RemoveAt { items, .. } | St::Reverse(items) => {
+                        level = level.max(self.in_place(items, own, made))
+                    }
+                    St::RemoveKey { table, .. } => level = level.max(self.in_place(table, own, made)),
+                    St::Sort { items, var, .. } => {
+                        let a = var.as_ref().map(|v| self.assign(v, own)).unwrap_or(0);
+                        level = level.max(self.in_place(items, own, made)).max(a);
+                    }
+                    St::ForEach { var, .. } | St::ForRange { var, .. } => level = level.max(self.assign(var, own)),
+                    _ => {}
+                }
+                for top in stmt_exprs(&s) {
+                    let k = self.expr(&top, own);
+                    level = level.max(k);
+                }
+                if level == 2 {
+                    return 2;
+                }
+            }
+            level
+        }
+        fn func_kind(&mut self, sig: Option<&Sig>) -> i32 {
+            let key = sig.map(|g| g.name.clone()).unwrap_or_default();
+            if let Some(k) = self.memo.get(&key) {
+                return *k;
+            }
+            self.memo.insert(key.clone(), 0); // a function that calls itself is judged by the rest of its body
+            let mut k = 0;
+            match sig {
+                None => {
+                    for lam in lambdas_in(self.prog) {
+                        if let Ex::Lambda { name, body, .. } = &lam.k {
+                            let st = Rc::new(Stmt { line: 0, file: String::new(), k: St::Eval(body.clone()) });
+                            let r = self.body_kind(&[st], &Own::Lam(name.clone()), &std::collections::HashSet::new());
+                            k = k.max(r);
+                        }
+                    }
+                }
+                Some(sig) => {
+                    let mut sigs = vec![sig.clone()];
+                    if let Some((_, versions, _)) = &sig.dispatch {
+                        sigs.extend(versions.iter().map(|(m, _)| m.clone()));
+                    }
+                    for g in sigs {
+                        let own = Own::Func(g.name.clone(), g.params.clone());
+                        let body = g.body.borrow().clone();
+                        let mut local = std::collections::HashSet::new();
+                        let mut all = Vec::new();
+                        walk_stmts(&body, true, &mut all);
+                        for s in all {
+                            for top in stmt_exprs(&s) {
+                                let mut es = Vec::new();
+                                walk_expr(&top, &mut es);
+                                for e in es {
+                                    if let Ex::Var(v) = &e.k {
+                                        if own.has(v) {
+                                            local.insert(v.name.clone());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        let made = fresh(&body, &local);
+                        let r = self.body_kind(&body, &own, &made);
+                        k = k.max(r);
+                    }
+                }
+            }
+            self.memo.insert(key, k);
+            k
+        }
+    }
+    let set: std::collections::HashSet<String> = temps.iter().cloned().collect();
+    let own = Own::Temps(Rc::new(set.clone()));
+    let mut kk = K { prog, memo: std::collections::HashMap::new() };
+    let mut out = Vec::new();
+    for s in prog {
+        if let St::Handler { body, .. } = &s.k {
+            let b = body.borrow().clone();
+            let made = fresh(&b, &set);
+            out.push(kk.body_kind(&b, &own, &made));
+        }
+    }
+    out
+}

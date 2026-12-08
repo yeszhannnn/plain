@@ -808,7 +808,9 @@ that's all.
 - `their …` is memory of each visitor: on the first visit they get the cookie `plain_id`. `remember everything in "site.json"` saves the memory to disk, as above.
 - A runtime error in a rule does not stop the site: the visitor gets 500 `Something went wrong: …`, and the message with its line goes to stderr.
 - `x as html` (also `escaped for html`) replaces `& < > " '` with HTML entities. `text filled with values` puts the value of `name` from a table, already escaped for HTML, in place of `{{name}}`; unknown names stay as they are.
-- Many requests are received and answered at the same time, each in its own thread, so a slow or stalled visitor holds up no one (a visitor gets 15 seconds to send a request). The rules run one after another on requests that have fully arrived, so a rule never sees another rule's half-done changes. Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
+- Many requests are received and answered at the same time, each in its own thread, so a slow or stalled visitor holds up no one (a visitor gets 15 seconds to send a request).
+- In a built program the rules run at the same time too, on as many threads as the computer has cores (2 to 64; the `PLAIN_WEB_THREADS` setting gives another number). Nothing is written for it: the compiler reads what each rule may change and the rule waits for what it needs. A rule that changes what visitors share (a name set outside the rules, a list or table it changes in place, a file) runs alone. A rule that only reads what they share, or changes only the visitor's own values (`their …`), runs beside the others. One visitor's requests are worked on one at a time. So a rule never sees another rule's half-done change, and what the site does is what it would do one rule after another. A name that each rule sets before it reads it is the request's own, so rules never share it. Queries to a database wait for each other's writes (up to 10 seconds). The reference interpreter (`engc.py run`) runs them one after another.
+- Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
 - The port comes from the environment variable `PORT`, by default 8080. A program can't have both site rules and message rules.
 
 ### 9.7.1 Accounts and passwords
@@ -1400,5 +1402,4 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
 - apps (9.7.4): screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);
 - HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
-- rules of a site running at the same time as each other: requests are received and answered in parallel, the rules run one after another (section 9.7);
 - inline buttons under a message and sending a message to everyone.

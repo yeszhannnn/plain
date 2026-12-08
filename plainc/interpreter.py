@@ -21,7 +21,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
                    Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
-                   Await, stored_lists, is_as_one, as_one_names)
+                   Await, stored_lists, is_as_one, as_one_names, rule_temporaries)
 from .errors import EngError
 from .types import prune
 from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
@@ -196,6 +196,8 @@ class Interpreter:
         self.globals = {name: zero(t) for name, _, t in types.variables("global")}
         self.kept = {}
         self.stored = stored_lists(prog)
+        if any(isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "web_is" for s in prog):
+            self.stored = set(self.stored) | set(rule_temporaries(prog))     # each request's own: not kept between runs
         self.user_types = {name: t for name, _, t in types.variables("user")}
         self.local_types = {}
         for name, func, t in types.variables("local"):
