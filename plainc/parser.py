@@ -961,6 +961,12 @@ class Parser:
         nxt = toks[i + 1] if i + 1 < len(toks) else None
         if t.value == "new" and nxt is not None and nxt.kind == "WORD" and nxt.value in self.kinds.by_name:
             res += self.new_object(self.kinds.by_name[nxt.value], toks, i + 2)
+        elif t.value == "new" and is_word(nxt, "id"):
+            # a new id / a new id like "ZK-": never the same twice, sorted by when it was made
+            if is_word(toks[i + 2] if i + 2 < len(toks) else None, "like"):
+                res += [(Builtin("new_id_like", [x]), j) for x, j in self.tight(toks, i + 3)]
+            else:
+                res.append((Builtin("new_id", []), i + 2))
         if t.value not in self.tables:
             for key, j in self.kinds.match_field(toks, i):
                 if is_word(toks[j] if j < len(toks) else None, "of"):
@@ -1393,7 +1399,8 @@ class Parser:
             return got[0] if got else None
         for i, t in enumerate(toks[:-1]):
             nxt = toks[i + 1]
-            if is_word(t, "new") and nxt.kind == "WORD" and nxt.value not in self.kinds.by_name:
+            if is_word(t, "new") and nxt.kind == "WORD" and nxt.value not in self.kinds.by_name and \
+                    nxt.value != "id":
                 c = close(nxt.value, self.kinds.by_name)
                 if c:
                     return f' There is no kind "{nxt.text}". Did you mean "{c}"?'

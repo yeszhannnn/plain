@@ -1134,6 +1134,11 @@ class Checker:
             return kind_con(self.kinds.by_name["moment"])
         if n in ("timestamp", "millis", "exit_code"):
             return INT
+        if n == "new_id":
+            return TEXT
+        if n == "new_id_like":
+            self.eq(a0, TEXT, lambda: f'What comes before a new id is text, like "ZK-", but "{sub}" is {words(a0)}.')
+            return TEXT
         if n in ("sin", "cos", "tan", "log"):
             self.numeric(a0, num_msg)
             return FLOAT

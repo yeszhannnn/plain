@@ -578,6 +578,31 @@ int64_t pl_millis(void) {
     return (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
 }
 
+/* "a new id": 16 letters of Crockford's base 32, 10 for the milliseconds since 1970 and 6 random (30 bits), so
+ * ids sort by when they were made. Within one program each id is greater than the one before: one made in the
+ * same millisecond takes the last random part plus one. */
+static pthread_mutex_t id_lock = PTHREAD_MUTEX_INITIALIZER;
+static int64_t id_ms, id_rnd = -1;
+
+char *pl_new_id(const char *prefix) {
+    static const char digits[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    uint32_t r;
+    pl_random_bytes(&r, sizeof r);
+    int64_t ms = pl_millis();
+    pthread_mutex_lock(&id_lock);
+    if (ms > id_ms || id_rnd < 0) id_ms = ms, id_rnd = r & 0x3FFFFFFF;
+    else if (++id_rnd > 0x3FFFFFFF) id_ms++, id_rnd = 0;
+    ms = id_ms, r = (uint32_t)id_rnd;
+    pthread_mutex_unlock(&id_lock);
+    size_t n = strlen(nz(prefix));
+    char *out = pl_alloc_text(n + 17);
+    memcpy(out, nz(prefix), n);
+    for (int i = 9; i >= 0; i--) out[n + i] = digits[ms & 31], ms >>= 5;
+    for (int i = 15; i >= 10; i--) out[n + i] = digits[r & 31], r >>= 5;
+    out[n + 16] = 0;
+    return out;
+}
+
 void pl_wait(double ms) {
     if (ms <= 0) return;
     fflush(stdout);

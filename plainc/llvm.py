@@ -712,6 +712,10 @@ class Gen:
             return self.call("ptr", "pl_json_at_ptr", f"ptr {vs[1]}, ptr {a}, i32 {JSON_WANTS.index(want)}")
         if n == "moment_now":
             return self.call("ptr", "pl_moment_now")
+        if n == "new_id":
+            return self.call("ptr", "pl_new_id", "ptr null")
+        if n == "new_id_like":
+            return self.call("ptr", "pl_new_id", f"ptr {a}")
         if n.endswith(("s_after", "s_before")) and n.split("s_")[0] in TIME_UNITS:
             unit = TIME_UNITS.index(n.split("s_")[0])
             return self.call("ptr", "pl_time_add", f"ptr {a}, i64 {vs[1]}, i32 {unit}, i32 {int(n.endswith('before'))}")

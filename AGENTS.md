@@ -65,12 +65,15 @@ set unit price to 4.50 dollars.
 add 1 to age.
 add "Eve" to guests.
 say the number of items in guests.
+set code to a new id like "ORD-".
 ```
 
 - Types are never written: they come from use. A name holds one type forever; `set age to "x"`
   after `set age to 18` is an error.
 - Whole numbers and decimals are different types. A whole number becomes a decimal where a decimal
   is needed. `7 / 2` is 3; `7.0 / 2` is 3.5.
+- `a new id` is text never given twice: 16 letters and digits that sort by when they were made
+  (`a new id like "ORD-"` puts `ORD-` before them).
 - Names may have several words (`unit price`). Command words (`output`, `show`, `double`, `keep`,
   `answer`, …) can be names: `set output to 5.` Then `double output.` doubles it, and a sentence
   that could mean both is an error. Words that hold sentences together (`is`, `of`, `to`, `and`,

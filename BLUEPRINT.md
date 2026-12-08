@@ -461,7 +461,7 @@ Backend (M15, M16, M18):
     migrations when fields change. (done: `the app keeps shards in the database "ops.db".`)
 20. Accounts and roles in apps: signing up and in, `only someone whose role is "admin" can open the "…" screen`. (done:
     `the app has accounts with the roles "admin" and "member".`, screens written in Plain in `runtime/accounts.eng`)
-21. Ids: `a new id`, `a new id like "ZK-"`, never the same twice.
+21. Ids: `a new id`, `a new id like "ZK-"`, never the same twice. (done: 16 letters that sort by when they were made)
 22. Rules running in parallel, and changes made as one: `do the following as one change`.
 23. Background and scheduled work: `every 5 minutes, …`, `at 03:00 every day, …`.
 24. Live updates: a screen changes when its data does (server-sent events).

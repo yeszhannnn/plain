@@ -1591,6 +1591,15 @@ impl<'a> Parser<'a> {
                 if n.kind == "WORD" {
                     if let Some(kind) = self.kinds.by_name.get(&n.value) {
                         res.extend(self.new_object(kind.clone(), toks, i + 2)?);
+                    } else if n.value == "id" {
+                        // a new id / a new id like "ZK-": never the same twice, sorted by when it was made
+                        if is_word(toks.get(i + 2), &["like"]) {
+                            for (x, j) in self.tight(toks, i + 3)? {
+                                res.push((builtin("new_id_like", vec![x]), j));
+                            }
+                        } else {
+                            res.push((builtin("new_id", vec![]), i + 2));
+                        }
                     }
                 }
             }
@@ -2281,7 +2290,7 @@ impl<'a> Parser<'a> {
         let one_word = || self.kinds.fields.keys().filter(|f| !f.contains('_')).cloned().collect::<Vec<_>>();
         for i in 0..toks.len().saturating_sub(1) {
             let (t, nxt) = (&toks[i], &toks[i + 1]);
-            if is_word(Some(t), &["new"]) && nxt.kind == "WORD" && !self.kinds.by_name.contains_key(&nxt.value) {
+            if is_word(Some(t), &["new"]) && nxt.kind == "WORD" && !self.kinds.by_name.contains_key(&nxt.value) && nxt.value != "id" {
                 if let Some(c) = close(&nxt.value, self.kinds.by_name.keys().cloned().collect()) {
                     return format!(" There is no kind \"{}\". Did you mean \"{}\"?", nxt.text, c);
                 }

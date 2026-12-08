@@ -2108,6 +2108,16 @@ impl Checker {
             "arguments" => Ok(list_t(text_t())),
             "now" => Ok(kind_con(&self.kinds["moment"])),
             "timestamp" | "millis" | "exit_code" => Ok(int()),
+            "new_id" => Ok(text_t()),
+            "new_id_like" => {
+                let (sub3, a03) = (sub.clone(), a0.clone());
+                self.eq(
+                    &a0,
+                    &text_t(),
+                    Rc::new(move |c| format!("What comes before a new id is text, like \"ZK-\", but \"{}\" is {}.", sub3, c.words(&a03, false))),
+                )?;
+                Ok(text_t())
+            }
             "sin" | "cos" | "tan" | "log" => {
                 self.numeric(a0, num_msg)?;
                 Ok(float())

@@ -10,6 +10,7 @@ import re
 import secrets
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -30,6 +31,26 @@ from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, numbe
                      form_fields, path_match, content_type)
 from fractions import Fraction
 from decimal import Decimal
+
+ID_DIGITS = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+ID_STATE = {"ms": 0, "rnd": -1, "lock": threading.Lock()}
+
+
+def new_id(prefix):
+    """16 letters of Crockford's base 32: 10 for the milliseconds since 1970, 6 random (30 bits), so ids sort by
+    when they were made. One made in the same millisecond takes the last random part plus one (runtime/core.c)."""
+    ms, r = int(time.time() * 1000), secrets.randbits(30)
+    with ID_STATE["lock"]:
+        if ms > ID_STATE["ms"] or ID_STATE["rnd"] < 0:
+            ID_STATE["ms"], ID_STATE["rnd"] = ms, r
+        else:
+            ID_STATE["rnd"] += 1
+            if ID_STATE["rnd"] > 0x3FFFFFFF:
+                ID_STATE["ms"], ID_STATE["rnd"] = ID_STATE["ms"] + 1, 0
+        ms, r = ID_STATE["ms"], ID_STATE["rnd"]
+    return prefix + "".join(ID_DIGITS[(ms >> (5 * k)) & 31] for k in range(9, -1, -1)) + \
+        "".join(ID_DIGITS[(r >> (5 * k)) & 31] for k in range(5, -1, -1))
+
 
 DATE_WORK = {"moment_now": lambda a: moment_now(time.time()), "in_zone": lambda a: in_zone(a[0], a[1]),
              "date_format": lambda a: date_format(a[0], a[1]), "date_read": lambda a: date_read(a[0], a[1])}
@@ -723,6 +744,8 @@ class Interpreter:
             return int(time.time())
         if n == "millis":
             return int(time.time() * 1000)
+        if n in ("new_id", "new_id_like"):
+            return new_id(a if n == "new_id_like" else "")
         if n in ("sin", "cos", "tan"):
             return getattr(math, n)(a)
         if n == "log":

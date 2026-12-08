@@ -1305,6 +1305,22 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 - Years are 1 to 9999. A date written in the program is checked when compiling; a wrong one met when running is an error of kind `date`: `The date "2026-02-30" is not understood.`, `I don't know the time zone "Mars/Base".`, `"5/12" is not a date written as "DD.MM.YYYY".`, `The date is outside the years 1 to 9999.`
 - Time zones are read from the time zone database of the computer (`/usr/share/zoneinfo`) by Plain itself, the same way by the interpreter and by native programs. On a computer without it (Windows) only `"UTC"` and offsets work; WebAssembly sees it when the runtime gives it (`node tools/run-wasm.mjs` does).
 
+#### 11.3.2 Ids
+
+| Written | Result |
+|---|---|
+| `a new id` | text of 16 letters and digits, `"06F2Q8M1T0K7ZP3W"`, never the same twice |
+| `a new id like "SHD-"` | the same with the text before it: `"SHD-06F2Q8M1T0K7ZP3W"` |
+
+- An id is Crockford's base 32 (digits and capital letters without `I`, `L`, `O`, `U`): 10 letters for the
+  milliseconds since 1970, then 6 random ones (30 bits) from the system's secure source. Ids sort by when they were
+  made, so a list of them sorted is in the order they were made, and an id says nothing a visitor could guess the
+  next one from.
+- In one program each new id is greater than the one before, even within one millisecond and from work at the same
+  time. Two programs can't make the same id unless they make it in the same millisecond and draw the same 30 random
+  bits.
+- `a new id` is read as an id only when the program has no kind named `id`.
+
 ### 11.4 The system
 
 | Written | Result |

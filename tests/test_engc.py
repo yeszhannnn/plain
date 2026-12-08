@@ -2180,6 +2180,48 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class Ids(unittest.TestCase):
+    TEXT = (
+        'a ticket has a code and a title.\n'
+        'set code to a new id.\n'
+        'set ticket to a new ticket with code a new id like "ZK-" and title "Door".\n'
+        'say the length of code and then the length of the code of ticket.\n'
+        'if code matches the pattern "[0-9A-HJKMNP-TV-Z]{16}", say "base 32".\n'
+        'if the code of ticket starts with "ZK-", say "with its prefix".\n'
+        'set ids to an empty list.\n'
+        'repeat 3000 times: add a new id to ids.\n'
+        'set numbers to an empty list.\n'
+        'for every n from 1 to 2000, add n to numbers.\n'
+        'set more to a new id like "P-" for every n in numbers, at the same time.\n'
+        'for every x in more, add x to ids.\n'
+        'set made to every x in ids where x is not "".\n'
+        'sort ids.\n'
+        'set rising to 0.\n'
+        'for every n from 2 to 3000\n'
+        '  if item n of ids is item n of made and item n of ids is not item (n minus 1) of ids, add 1 to rising.\n'
+        "that's all.\n"
+        'set seen to an empty table.\n'
+        'for every x in more, set the seen of x to 1.\n'
+        'say rising and then "rising," and then (the number of items in seen) and then "different".\n')
+
+    def test_never_the_same_twice_and_sorted_by_when(self):
+        want = "16 19\nbase 32\nwith its prefix\n2999 rising, 2000 different\n"
+        self.assertEqual(run_text(self.TEXT), want)
+        self.assertEqual(native(self.TEXT)[0], want)
+        path = os.path.join(BUILD, "ids.eng")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(self.TEXT)
+        self.assertEqual(subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True).stdout, want)
+
+    def test_explained_and_checked(self):
+        from plainc.explain import explain
+        program = engc.compile_source('set code to a new id like "ORD-".\nsay code.\n')
+        self.assertIn('set code to a new id like "ORD-".', explain(program.prog, program.types, program.file))
+        with self.assertRaises(EngError) as e:
+            engc.compile_source('set code to a new id like 5.\nsay code.\n')
+        self.assertIn('What comes before a new id is text, like "ZK-", but "5" is a whole number.', e.exception.message)
+
+
 def has_playwright():
     if not shutil.which("node"):
         return False
@@ -2696,6 +2738,7 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'set code to a new id like 5.\nsay code.\n',
     'an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n',
     'a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n',
     'set xs to 1 and 2.\nsay the count of xs.\n',

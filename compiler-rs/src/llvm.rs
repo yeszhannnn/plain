@@ -1064,6 +1064,8 @@ impl<'a> Gen<'a> {
             }
             "upper" | "lower" | "trim" | "words" | "lines" | "letters" | "path_part" => self.call("ptr", &format!("pl_{}", n), &format!("ptr {}", a)),
             "moment_now" => self.call("ptr", "pl_moment_now", ""),
+            "new_id" => self.call("ptr", "pl_new_id", "ptr null"),
+            "new_id_like" => self.call("ptr", "pl_new_id", &format!("ptr {}", a)),
             "or_else" => {
                 // the phone of ana defaulting to "none"
                 let inner = t.clone();
