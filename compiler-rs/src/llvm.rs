@@ -1680,6 +1680,42 @@ impl<'a> Gen<'a> {
                 let target = if matches!(s.k, St::Break) { brk } else { cont };
                 self.term(format!("br label %{}", target));
             }
+            St::Try { body, .. } if is_as_one(s) => {
+                // do the following as one change: keep what the names it can change hold, put it back if it fails
+                let snap = self.call("ptr", "pl_snap_new", "");
+                let func = self.sig.as_ref().map(|g| g.name.clone()).unwrap_or_default();
+                let prog = self.prog.clone();
+                let bd = body.borrow().clone();
+                let mut kept = Vec::new();
+                for v in as_one_names(&bd, &prog, &func) {
+                    let t = self.ty(&v);
+                    let val = self.expr(&v)?;
+                    let slot = self.to_slot(val.clone(), &t);
+                    let d = self.desc(&t);
+                    self.call("void", "pl_snap_add", &format!("ptr {}, i64 {}, ptr {}", snap, slot, d));
+                    kept.push((v, val, t));
+                }
+                let jb = self.call("ptr", "pl_try_push", "");
+                let (r, c) = (self.t(), self.t());
+                self.emit(format!("{} = call i32 @_setjmp(ptr {}) returns_twice", r, jb));
+                self.emit(format!("{} = icmp eq i32 {}, 0", c, r));
+                let (b, failed, done) = (self.label("one.body"), self.label("one.failed"), self.label("one.end"));
+                self.term(format!("br i1 {}, label %{}, label %{}", c, b, failed));
+                self.start(&b);
+                self.f.tries += 1;
+                self.block(&bd)?;
+                self.f.tries -= 1;
+                self.call("void", "pl_try_pop", "");
+                self.term(format!("br label %{}", done));
+                self.start(&failed);
+                self.call("void", "pl_snap_restore", &format!("ptr {}", snap));
+                for (v, val, t) in kept {
+                    self.write_target(&v, val, &t)?;
+                }
+                self.call("void", "pl_fail_again", "");
+                self.term("unreachable");
+                self.start(&done);
+            }
             St::Try { body, handler } => {
                 let jb = self.call("ptr", "pl_try_push", "");
                 let (r, c) = (self.t(), self.t());

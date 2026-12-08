@@ -20,6 +20,27 @@ Map *pl_map_new(int text_keys) {
 }
 
 int pl_map_text_keys(Map *m) { return m->text_keys; }
+
+/* what a table holds, to put back in place (a change made as one that failed) */
+void *pl_map_save(Map *m) {
+    Map *c = pl_alloc(sizeof *c);
+    *c = *m;
+    if (m->cap) {
+        c->keys = pl_alloc(m->cap * sizeof(int64_t));
+        c->vals = pl_alloc(m->cap * sizeof(int64_t));
+        c->alive = pl_alloc(m->cap);
+        memcpy(c->keys, m->keys, m->cap * sizeof(int64_t));
+        memcpy(c->vals, m->vals, m->cap * sizeof(int64_t));
+        memcpy(c->alive, m->alive, m->cap);
+    }
+    if (m->index_cap) {
+        c->index = pl_alloc(m->index_cap * sizeof(int64_t));
+        memcpy(c->index, m->index, m->index_cap * sizeof(int64_t));
+    }
+    return c;
+}
+
+void pl_map_restore(Map *m, void *saved) { *m = *(Map *)saved; }
 int64_t pl_map_len(Map *m) { return m ? m->count : 0; }
 
 static uint64_t hash(Map *m, int64_t key) {

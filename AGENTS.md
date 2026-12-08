@@ -275,6 +275,23 @@ that's all.
 `the error kind` is `math`, `list`, `table`, `file`, `network`, `json`, `number`, `money`,
 `python`, `database`, … or your own kind from `fail with … as "…"`.
 
+```plain
+a card has a name and a stock (number).
+set cards to (a new card with name "Moon" and stock 1) and (a new card with name "Sun" and stock 0).
+set cart to "Tea" and "Milk".
+to buy a card
+  do the following as one change.
+    add the name of the card to cart.
+    if the stock of the card is 0, fail with "Sold out" as "stock".
+    set the stock of the card to the stock of the card minus 1.
+  that's all.
+that's all.
+try to buy item 2 of cards, and if that fails, say the error and then cart.
+```
+
+If anything in `do the following as one change` fails, every change it made is undone (lists and things in place)
+and the error goes on.
+
 ## Money
 
 ```plain

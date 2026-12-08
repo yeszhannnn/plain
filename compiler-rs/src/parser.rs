@@ -2953,6 +2953,16 @@ impl<'a> Parser<'a> {
     }
 
     fn repeat(&mut self, toks: &[Tok]) -> Res<S> {
+        if toks.len() == 4
+            && toks[1].is_word(&["as"])
+            && toks[2].kind == "NUM"
+            && toks[2].value == "1"
+            && toks[3].is_word(&["change", "changes"])
+        {
+            // do the following as one change: if anything in it fails, every change it made is undone
+            let undo = self.at(St::Eval(builtin("as_one_undo", vec![])));
+            return Ok(self.at(St::Try { body: body(vec![]), handler: RefCell::new(Some(vec![undo])) }));
+        }
         let stop = toks.iter().position(|t| t.kind == "UNTIL" || t.kind == "WHILE");
         if stop == Some(1) {
             let cut = top_positions(toks, &["COMMA"]).first().copied();
@@ -4091,8 +4101,16 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
                         let prev = current(&stack).with(&root, |l| l.last().cloned());
                         let ok = matches!(&prev, Some(s) if matches!(&s.k, St::Try { handler, .. } if handler.borrow().is_none()));
                         if !ok {
+                            let one = matches!(&prev, Some(s) if is_as_one(s));
                             return Err(EngError::new(
-                                "\"If something goes wrong\" needs \"try the following\" right before it.",
+                                &format!(
+                                    "\"If something goes wrong\" needs \"try the following\" right before it.{}",
+                                    if one {
+                                        " A change made as one goes on failing after it is undone: to do something when it fails, put it inside \"try the following\"."
+                                    } else {
+                                        ""
+                                    }
+                                ),
                                 item.line,
                                 &item.file,
                             ));

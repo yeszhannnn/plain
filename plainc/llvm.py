@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, is_bot, walk_stmts, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy,
                    FromJson, Eval, Lambda, Apply, lambdas_in, IsKind, Parallel, walk_expr, stmt_exprs, ToMoney,
-                   Foreign, foreign_in, spec_phrase, Background, Await, english, stored_lists)
+                   Foreign, foreign_in, spec_phrase, Background, Await, english, stored_lists, is_as_one, as_one_names)
 from fractions import Fraction
 from decimal import Decimal
 from .errors import EngError
@@ -1145,6 +1145,34 @@ class Gen:
         elif isinstance(s, Continue):
             self.leave_tries(f.loops[-1][2])
             f.term(f"br label %{f.loops[-1][0]}")
+        elif is_as_one(s):
+            # do the following as one change: keep what the names it can change hold, put it back if it fails
+            snap = self.call("ptr", "pl_snap_new")
+            kept = []
+            for v in as_one_names(s.body, self.prog, self.sig.name if self.sig else ""):
+                t = self.T(v)
+                val = self.expr(v)
+                self.call("void", "pl_snap_add", f"ptr {snap}, i64 {self.to_slot(val, t)}, ptr {self.desc(t)}")
+                kept.append((v, val, t))
+            jb = self.call("ptr", "pl_try_push")
+            r, c = f.t(), f.t()
+            f.emit(f"{r} = call i32 @_setjmp(ptr {jb}) returns_twice")
+            f.emit(f"{c} = icmp eq i32 {r}, 0")
+            body, failed, done = f.label("one.body"), f.label("one.failed"), f.label("one.end")
+            f.term(f"br i1 {c}, label %{body}, label %{failed}")
+            f.start(body)
+            f.tries += 1
+            self.block(s.body)
+            f.tries -= 1
+            self.call("void", "pl_try_pop")
+            f.term(f"br label %{done}")
+            f.start(failed)
+            self.call("void", "pl_snap_restore", f"ptr {snap}")
+            for v, val, t in kept:
+                self.write_target(v, val, t)
+            self.call("void", "pl_fail_again")
+            f.term("unreachable")
+            f.start(done)
         elif isinstance(s, Try):
             jb = self.call("ptr", "pl_try_push")
             r, c = f.t(), f.t()

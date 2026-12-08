@@ -16,7 +16,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveAt, RemoveKey, RemoveValue, Repeat, Reply, Return, Reverse, Seq, Slice, Sort, Text, Truth,
                    Var, While, WriteFile, english, KindInfo, New, Field, Nothing, Try, Fail, ErrorText,
                    ErrorMark, Comprehension, BestBy, FromJson, Eval, Lambda, Apply, walk_expr, IsKind, Parallel,
-                   ToMoney, Foreign, Background, Await)
+                   ToMoney, Foreign, Background, Await, is_as_one)
 from .app import PIECE_LIST, app_sentence, is_screen_header, lower as lower_app, new_app
 from .errors import AmbiguityError, EngError
 from .values import JSON_WANTS
@@ -1766,6 +1766,10 @@ class Parser:
         return self.simple(toks)
 
     def repeat(self, toks):
+        if len(toks) == 4 and is_word(toks[1], "as") and toks[2].kind == "NUM" and toks[2].value == 1 and \
+                is_word(toks[3], "change", "changes"):
+            # do the following as one change: if anything in it fails, every change it made is undone
+            return self.at(Try([], [Eval(Builtin("as_one_undo", []))]))
         stop = next((i for i, t in enumerate(toks) if t.kind in ("UNTIL", "WHILE")), None)
         if stop is not None and stop == 1:
             cut = next(iter(top_positions(toks, ("COMMA",))), None)
@@ -2330,7 +2334,9 @@ def parse_program(src, file="", lx=None, as_written=False):
                     pop()   # "if something goes wrong" ends the block of "try the following"
                 prev = current()[-1] if current() else None
                 if not isinstance(prev, Try) or prev.handler is not None:
-                    raise EngError('"If something goes wrong" needs "try the following" right before it.',
+                    raise EngError('"If something goes wrong" needs "try the following" right before it.' +
+                                   (' A change made as one goes on failing after it is undone: to do something when '
+                                    'it fails, put it inside "try the following".' if is_as_one(prev) else ''),
                                    item.line, item.file)
                 prev.handler = []
                 if node.stmt is None:

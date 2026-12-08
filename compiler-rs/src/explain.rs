@@ -79,6 +79,7 @@ fn describe(s: &Stmt) -> (String, Subs) {
             (format!("{}{}.", run, en(e)), vec![])
         }
         St::CallStmt(e) => (format!("{}.", en(e)), vec![]),
+        St::Try { body, .. } if is_as_one(s) => ("as one change:".into(), one(body)),
         St::Try { body, handler } => match handler.borrow().as_ref() {
             None => ("try, and if that fails, go on:".into(), one(body)),
             Some(h) => ("try:".into(), vec![(String::new(), body.borrow().clone()), ("if that fails:".into(), h.clone())]),

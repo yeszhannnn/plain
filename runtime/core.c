@@ -117,6 +117,9 @@ void pl_raise_kind(const char *text, const char *kind) { pl_fail_kind(nz(kind), 
 
 void pl_raise(const char *text) { pl_fail("%s", nz(text)); }
 
+/* the error that was caught goes on, as it was (after a change made as one was undone) */
+void pl_fail_again(void) { pl_fail_kind(error_kind, "%s", last_error); }
+
 /* "f applied to x" where f was never given a function */
 void pl_no_function(const char *what) { pl_fail_kind("function", "\"%s\" holds no function yet.", what); }
 
@@ -910,6 +913,101 @@ static int64_t deep(int64_t v, const char *d, Seen *seen) {
 int64_t pl_deep_copy(int64_t v, const char *desc) {
     Seen seen = {0};
     return deep(v, desc, &seen);
+}
+
+/* "do the following as one change": before it, what every list, table and thing reachable from the names it can
+ * change holds is kept; if it fails, each one gets back what it held, in place, so every name holding the same
+ * one sees it as it was. */
+typedef struct {
+    char kind;          /* 'L' list, 'M' table, 'K' thing */
+    void *obj;
+    int64_t len;
+    void *old;
+} Kept;
+
+typedef struct {
+    Kept *items;
+    int64_t n, cap;
+    Seen seen;          /* lists, tables and things already kept */
+} Snap;
+
+void *pl_map_save(Map *m);
+void pl_map_restore(Map *m, void *saved);
+
+void *pl_snap_new(void) { return pl_alloc(sizeof(Snap)); }
+
+static int snap_seen(Snap *s, int64_t v) {
+    for (int64_t i = 0; i < s->seen.n; i++)
+        if (s->seen.from[i] == v) return 1;
+    if (s->seen.n == s->seen.cap) {
+        s->seen.cap = s->seen.cap ? s->seen.cap * 2 : 16;
+        int64_t *f = GC_MALLOC(s->seen.cap * sizeof(int64_t));
+        if (s->seen.n) memcpy(f, s->seen.from, s->seen.n * sizeof(int64_t));
+        s->seen.from = f;
+    }
+    s->seen.from[s->seen.n++] = v;
+    return 0;
+}
+
+static void snap_keep(Snap *s, char kind, void *obj, int64_t len, void *old) {
+    if (s->n == s->cap) {
+        s->cap = s->cap ? s->cap * 2 : 16;
+        Kept *k = GC_MALLOC(s->cap * sizeof *k);
+        if (s->n) memcpy(k, s->items, s->n * sizeof *k);
+        s->items = k;
+    }
+    s->items[s->n++] = (Kept){kind, obj, len, old};
+}
+
+void pl_snap_add(void *snap, int64_t v, const char *d) {
+    Snap *s = snap;
+    switch (*d) {
+    case '?':
+        if (v && !pl_desc_boxed(d + 1)) pl_snap_add(snap, v, d + 1);
+        return;
+    case 'L': {
+        List *l = (List *)(intptr_t)v;
+        if (!l || snap_seen(s, v)) return;
+        int64_t *old = l->len ? (l->plain ? GC_MALLOC_ATOMIC(l->len * sizeof(int64_t)) : GC_MALLOC(l->len * sizeof(int64_t))) : NULL;
+        if (l->len) memcpy(old, l->items, l->len * sizeof(int64_t));
+        snap_keep(s, 'L', l, l->len, old);
+        for (int64_t i = 0; i < l->len; i++) pl_snap_add(snap, l->items[i], d + 1);
+        return;
+    }
+    case 'M': {
+        Map *m = (Map *)(intptr_t)v;
+        if (!m || snap_seen(s, v)) return;
+        snap_keep(s, 'M', m, 0, pl_map_save(m));
+        const char *vd = pl_skip_desc(d + 1);
+        List *keys = pl_map_keys(m);
+        for (int64_t i = 0; i < keys->len; i++) pl_snap_add(snap, pl_map_value_at(m, keys->items[i]), vd);
+        return;
+    }
+    case 'K': {
+        int64_t *o = (int64_t *)(intptr_t)v;
+        if (!o || snap_seen(s, v)) return;
+        const Kind *k = &kinds[o[0]];
+        int64_t *old = GC_MALLOC((k->nfields + 1) * sizeof(int64_t));
+        memcpy(old, o, (k->nfields + 1) * sizeof(int64_t));
+        snap_keep(s, 'K', o, k->nfields + 1, old);
+        for (int i = 0; i < k->nfields; i++) pl_snap_add(snap, o[i + 1], k->descs[i]);
+        return;
+    }
+    default: return;   /* numbers, texts, money, functions: nothing in them can change */
+    }
+}
+
+void pl_snap_restore(void *snap) {
+    Snap *s = snap;
+    for (int64_t i = 0; i < s->n; i++) {
+        Kept *k = &s->items[i];
+        if (k->kind == 'L') {
+            List *l = k->obj;
+            l->len = l->cap = k->len;
+            l->items = k->old;
+        } else if (k->kind == 'M') pl_map_restore(k->obj, k->old);
+        else memcpy(k->obj, k->old, k->len * sizeof(int64_t));
+    }
 }
 
 /* ── money: whole cents in a slot; money that still has to be rounded is an exact fraction of cents ── */

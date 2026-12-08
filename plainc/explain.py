@@ -5,7 +5,7 @@ compiler-rs/src/explain.rs prints exactly the same."""
 
 from .core import (AddTo, Ask, Assign, Await, Break, Builtin, CallStmt, Continue, DeleteFile, Eval, Exit, Fail, ForEach,
                    ForRange, FuncDef, Handler, If, Persist, Print, RemoveAt, RemoveKey, RemoveValue, Repeat, Reply,
-                   Return, Reverse, Sort, Text, Truth, Try, While, WriteFile, english)
+                   Return, Reverse, Sort, Text, Truth, Try, While, WriteFile, english, is_as_one)
 import os
 
 from .types import words
@@ -72,6 +72,8 @@ def describe(s):
     if isinstance(s, Eval):
         run = "run " if isinstance(s.expr, Builtin) and s.expr.name == "db_query" else ""
         return f"{run}{english(s.expr)}.", []
+    if is_as_one(s):
+        return "as one change:", [("", s.body)]
     if isinstance(s, Try):
         if s.handler is None:
             return "try, and if that fails, go on:", [("", s.body)]

@@ -1123,3 +1123,95 @@ pub fn stmt_exprs(s: &Stmt) -> Vec<E> {
         _ => vec![],
     }
 }
+
+/// do the following as one change: a Try whose handler undoes what its body changed and fails again.
+pub fn is_as_one(s: &Stmt) -> bool {
+    if let St::Try { handler, .. } = &s.k {
+        if let Some(h) = handler.borrow().as_ref() {
+            if h.len() == 1 {
+                if let St::Eval(e) = &h[0].k {
+                    return matches!(&e.k, Ex::Builtin(n, _) if n == "as_one_undo");
+                }
+            }
+        }
+    }
+    false
+}
+
+/// The names whose values a change made as one keeps, to put back if it fails (plainc: as_one_names): every name
+/// it mentions (of its own function, the program's and the visitor's), and the program's and the visitor's names
+/// that the functions it calls mention.
+pub fn as_one_names(body: &[S], prog: &[S], func: &str) -> Vec<E> {
+    struct W<'a> {
+        out: Vec<E>,
+        seen: std::collections::HashSet<(String, String, String)>,
+        funcs: std::collections::HashSet<String>,
+        lams: bool,
+        prog: &'a [S],
+        func: &'a str,
+    }
+    impl W<'_> {
+        fn var(&mut self, e: &E, own: bool) {
+            if let Ex::Var(v) = &e.k {
+                if v.scope == "global" || v.scope == "user" || (own && v.scope == "local" && v.func == self.func) {
+                    let key = (v.scope.clone(), v.name.clone(), if v.scope == "local" { v.func.clone() } else { String::new() });
+                    if self.seen.insert(key) {
+                        self.out.push(e.clone());
+                    }
+                }
+            }
+        }
+        fn stmts(&mut self, body: &[S], own: bool) {
+            let mut all = Vec::new();
+            walk_stmts(body, false, &mut all);
+            for s in all {
+                for top in stmt_exprs(&s) {
+                    self.expr(&top, own);
+                }
+            }
+        }
+        fn func_(&mut self, sig: &Sig) {
+            if self.funcs.insert(sig.name.clone()) {
+                let body = sig.body.borrow().clone();
+                self.stmts(&body, false);
+                if let Some((_, versions, _)) = &sig.dispatch {
+                    for (version, _) in versions {
+                        self.func_(version);
+                    }
+                }
+            }
+        }
+        fn expr(&mut self, e: &E, own: bool) {
+            let mut all = Vec::new();
+            walk_expr(e, &mut all);
+            for x in all {
+                match &x.k {
+                    Ex::Var(_) => self.var(&x, own),
+                    Ex::Call { func, .. } => {
+                        let sig = func.borrow().clone();
+                        self.func_(&sig);
+                    }
+                    Ex::Apply { .. } if !self.lams => {
+                        self.lams = true;
+                        for lam in lambdas_in(self.prog) {
+                            if let Ex::Lambda { body, .. } = &lam.k {
+                                self.expr(body, false);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut w = W {
+        out: Vec::new(),
+        seen: std::collections::HashSet::new(),
+        funcs: std::collections::HashSet::new(),
+        lams: false,
+        prog,
+        func,
+    };
+    w.stmts(body, true);
+    w.out
+}

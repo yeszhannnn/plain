@@ -916,6 +916,53 @@ def stmt_exprs(s):
     return []
 
 
+def is_as_one(s):
+    """do the following as one change: a Try whose handler undoes what its body changed and fails again."""
+    return isinstance(s, Try) and s.handler is not None and len(s.handler) == 1 and isinstance(s.handler[0], Eval) \
+        and isinstance(s.handler[0].expr, Builtin) and s.handler[0].expr.name == "as_one_undo"
+
+
+def as_one_names(body, prog, func):
+    """The names whose values a change made as one keeps, to put back if it fails: every name it mentions (of its
+    own function, the program's and the visitor's), and the program's and the visitor's names that the functions
+    it calls mention. Whatever the block can change is reached from these: things, lists and tables are put back
+    in place, so other names holding the same ones see them as they were."""
+    out, seen, funcs, lams = [], set(), set(), [False]
+
+    def var(v, own):
+        if v.scope in ("global", "user") or (own and v.scope == "local" and func in (None, v.func)):
+            key = (v.scope, v.name, v.func if v.scope == "local" else "")
+            if key not in seen:
+                seen.add(key)
+                out.append(v)
+
+    def stmts(body, own):
+        for s in walk_stmts(body):
+            for top in stmt_exprs(s):
+                expr(top, own)
+
+    def func_(sig):
+        if sig.name not in funcs:
+            funcs.add(sig.name)
+            stmts(sig.body, False)
+            for version, _ in (sig.dispatch[1] if sig.dispatch else []):
+                func_(version)
+
+    def expr(e, own):
+        for x in walk_expr(e):
+            if isinstance(x, Var):
+                var(x, own)
+            elif isinstance(x, Call):
+                func_(x.func)
+            elif isinstance(x, Apply) and not lams[0]:
+                lams[0] = True
+                for lam in lambdas_in(prog):
+                    expr(lam.body, False)
+
+    stmts(body, True)
+    return out
+
+
 def foreign_in(prog):
     """Every C or Python function used in the program, once each, in a fixed order."""
     out, seen = [], set()

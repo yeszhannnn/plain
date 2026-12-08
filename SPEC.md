@@ -1205,6 +1205,31 @@ fail with "Age must be positive".
 - Every runtime error is caught: an item outside a list, a missing file, division by zero, network and JSON errors, `fail with`.
 - `stop the loop` and `give back` inside `try` work as usual.
 
+### 10.1.1 Changes made as one
+
+```text
+to move some money from an account to a target
+  do the following as one change.
+    set the balance of the account to the balance of the account minus the money.
+    if the balance of the account is less than 0, fail with "Not enough money" as "money".
+    set the balance of the target to the balance of the target plus the money.
+  that's all.
+that's all.
+```
+
+- `do the following as one change` opens a group closed by `that's all`. If anything in it fails, every change it
+  made is undone and the error goes on (to the next `try`, or it stops the program): names get back their values,
+  and lists, tables and things get back what they held. They are put back in place, so every name that holds the
+  same list or thing sees it as it was.
+- What can be undone is worked out when compiling: the names the group mentions (its function's, the program's and
+  the visitor's), the program's and the visitor's names that the functions it calls mention, and everything reached
+  from them. The cost is a copy of what they hold when the group starts, so keep the group to the changes that must
+  not stop half-way.
+- `give back`, `stop the loop` and `skip to the next one` leave it as usual and keep its changes. It has no `if
+  something goes wrong`: put it inside `try the following` to do something when it fails.
+- In a site or an app no other rule sees a change half-made (section 9.7): rules that change what visitors share run
+  one at a time.
+
 ### 10.2 Messages
 
 | Situation | Example message |

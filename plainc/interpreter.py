@@ -21,7 +21,7 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
                    Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
-                   Await, stored_lists)
+                   Await, stored_lists, is_as_one, as_one_names)
 from .errors import EngError
 from .types import prune
 from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
@@ -1019,6 +1019,8 @@ class Interpreter:
                 keys = self.keys(s.var, list(items), s.key)
                 order = sorted(range(len(items)), key=lambda i: keys[i], reverse=s.descending)
                 items[:] = [items[i] for i in order]
+        elif is_as_one(s):
+            self.as_one(s)
         elif isinstance(s, Try):
             try:
                 self.run_block(s.body)
@@ -1040,6 +1042,46 @@ class Interpreter:
             pass
         else:
             self.fail(f"internal: unknown statement {s}")
+
+    def as_one(self, s):
+        """do the following as one change: if anything in it fails, every name, list, table and thing it could
+        change is put back as it was (in place, so other names holding the same ones see it too), and the error
+        goes on."""
+        names = as_one_names(s.body, self.prog, None)
+        values = []
+        for v in names:
+            sc = self.scope(v)
+            if v.name in sc:
+                values.append((sc, v.name, sc[v.name]))
+        kept, seen, todo = [], set(), [x for _, _, x in values]
+        while todo:
+            x = todo.pop()
+            if not isinstance(x, (list, dict, Obj)) or id(x) in seen:
+                continue
+            seen.add(id(x))
+            if isinstance(x, list):
+                kept.append((x, list(x)))
+                todo.extend(x)
+            elif isinstance(x, dict):
+                kept.append((x, dict(x)))
+                todo.extend(x.values())
+            else:
+                kept.append((x, dict(x.fields)))
+                todo.extend(x.fields.values())
+        try:
+            self.run_block(s.body)
+        except EngError:
+            for x, old in kept:
+                if isinstance(x, list):
+                    x[:] = old
+                elif isinstance(x, dict):
+                    x.clear()
+                    x.update(old)
+                else:
+                    x.fields = old
+            for sc, name, value in values:
+                sc[name] = value
+            raise
 
     def keys(self, var, items, key):
         out = []

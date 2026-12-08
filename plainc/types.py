@@ -1184,6 +1184,8 @@ class Checker:
             return INT
         if n == "app_name":
             return INT
+        if n == "as_one_undo":
+            return INT
         if n == "new_visit":
             self.bot_word("start a new visit")
             return INT

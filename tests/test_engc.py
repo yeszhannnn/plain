@@ -2222,6 +2222,30 @@ class Ids(unittest.TestCase):
         self.assertIn('What comes before a new id is text, like "ZK-", but "5" is a whole number.', e.exception.message)
 
 
+class AsOneChange(unittest.TestCase):
+    """do the following as one change: if anything in it fails, every change it made is undone, in place."""
+    PROGRAMS = ['a shard has a name and a load (number).\nset shards to (a new shard with name "A" and load 1) and (a new shard with name "B" and load 2).\nset totals to an empty table.\nthe totals of "all" is 3.\nset moved to 0.\nset first to item 1 of shards.\nto move some load from a shard to a target\n  do the following as one change.\n    set the load of the shard to the load of the shard minus the load.\n    add the load to moved.\n    set the totals of "moved" to moved.\n    if the load of the shard is less than 0, fail with "Not enough load on" and then the name of the shard.\n    set the load of the target to the load of the target plus the load.\n  that\'s all.\nthat\'s all.\nmove 1 from (item 1 of shards) to (item 2 of shards).\nsay the load of first and then moved and then the totals of "moved".\ntry to move 5 from (item 1 of shards) to (item 2 of shards), and if that fails, say the error.\nsay the load of first and then (the load of item 2 of shards) and then moved and then the totals of "moved".\nset name to "x".\ntry the following.\n  do the following as one change.\n    add (a new shard with name "C" and load 0) to shards.\n    remove item 1 from shards.\n    add "yz" to name.\n    set the name of item 1 of shards to "changed".\n    fail with "stop" as "mine".\n  that\'s all.\nif something goes wrong\n  say the error kind and then the error.\nthat\'s all.\nsay the number of items in shards and then the name of item 1 of shards and then (the name of item 2 of shards) and then name.\ndo the following as one change.\n  add 5 to moved.\nthat\'s all.\nsay moved.\nfail with "the end".\n', "set xs to 1 and 2.\nto find the first big of some items\n  for every x in the items\n    do the following as one change.\n      add x to xs.\n      if x is more than 1, give back x.\n    that's all.\n  that's all.\n  give back 0.\nthat's all.\nsay the first big of (5 and 7) and then xs.\nfor every n from 1 to 3\n  do the following as one change.\n    add n to xs.\n    if n is 2, stop the loop.\n  that's all.\nthat's all.\nsay xs.\ndo the following as one change.\n  add 9 to xs.\n  say item 10 of xs.\nthat's all.\n"]
+
+    def test_undone_in_place_everywhere(self):
+        wants = ["0 1 1\nNot enough load on A\n0 3 1 1\nmine stop\n2 A B x\n6\n",
+                 "5 1, 2 and 5\n1, 2, 5, 1 and 2\n"]
+        lines = [37, 21]
+        for k, text in enumerate(self.PROGRAMS):
+            with self.subTest(program=k):
+                a = interpreted(text, file="one.eng")
+                self.assertEqual(a[0], wants[k])
+                self.assertTrue(a[1].startswith(f"one.eng, line {lines[k]}:"), a[1])
+                self.assertEqual(native(text, file="one.eng"), a)
+                path = os.path.join(BUILD, "one.eng")
+                b = subprocess.run([PLAIN_RS, "run", path], capture_output=True, text=True, cwd=BUILD)
+                self.assertEqual((b.stdout, b.stderr, b.returncode), a)
+
+    def test_explained(self):
+        from plainc.explain import explain
+        program = engc.compile_source(self.PROGRAMS[0])
+        self.assertIn("  as one change:\n", explain(program.prog, program.types, program.file))
+
+
 def has_playwright():
     if not shutil.which("node"):
         return False
@@ -2738,6 +2762,7 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'set x to 1.\ndo the following as one change.\n  add 1 to x.\nif something goes wrong\n  say "no".\nthat\'s all.\n',
     'set code to a new id like 5.\nsay code.\n',
     'an envelope has a traceId, a tenant and a size (number).\nset envelopes to an empty list.\nset n to 5.\nadd a new envelope with traceId "ZK-" and then n, tenant "x" and size 4 to envelopes.\n',
     'a shard has a shardId and a merkleRoot.\nset shards to an empty list.\nadd a new shard with shardId "B" and merkleRoot "0x1" to shards.\nset n to 5.\nadd a new shard with shardId "A" and merkleRoot "0x" and then n to shards.\n',
