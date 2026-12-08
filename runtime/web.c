@@ -43,6 +43,13 @@ char *pl_error_text(void);
 
 static int server = -1, left, stopped;
 
+/* Live: an app's open pages listen at /events (server-sent events) and come again when what every visitor shares
+   changes: a tap that changes it (a POST rule of kind 2), or work on a schedule. live_version counts the changes;
+   pages carry it (data-live), so a page that is already new is left alone. */
+static int64_t live_version;
+static int is_app;               /* an app's page was drawn: /events is answered */
+static int *watchers, nwatchers, watchers_room;   /* under mu */
+
 /* requests that have fully arrived, oldest first; answers still being sent */
 typedef struct Arrived {
     int fd;
@@ -60,6 +67,7 @@ typedef struct {
     int client, handled, replies, status, nfields;
     int lock;                    /* what the rule may change (pl_rules_lock), or -1 before a rule matched */
     int stripe;                  /* the visitor's lock */
+    int live;                    /* the rule changed what every visitor shares: tell the pages that are open */
     Buf req, page;
     char *method, *path, *location, *cookie, *file_body;
     char **keys, **vals;         /* form fields, from the query, the body and the path */
@@ -402,6 +410,69 @@ static void respond(void) {
     client = -1;
 }
 
+/* under mu: to every open page; one that is gone is let go, one that is slow misses this (the next has the count) */
+static void live_send(const char *msg) {
+    size_t n = strlen(msg);
+    for (int i = 0; i < nwatchers;) {
+        ssize_t w = send(watchers[i], msg, n, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (w == (ssize_t)n || (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
+            i++;
+            continue;
+        }
+        close(watchers[i]);
+        watchers[i] = watchers[--nwatchers];
+    }
+}
+
+static void live_tell(void) {
+    char msg[48];
+    pthread_mutex_lock(&mu);
+    snprintf(msg, sizeof msg, "data: %lld\n\n", (long long)__atomic_load_n(&live_version, __ATOMIC_SEQ_CST));
+    live_send(msg);
+    pthread_mutex_unlock(&mu);
+}
+
+/* a word every 20 seconds keeps the connections open through proxies, and finds the pages that were closed */
+static void *live_pings(void *unused) {
+    (void)unused;
+    for (;;) {
+        struct timespec t;
+        clock_gettime(CLOCK_REALTIME, &t);
+        t.tv_sec += 20;
+        pthread_mutex_lock(&mu);
+        while (!stopped && pthread_cond_timedwait(&stop_cv, &mu, &t) != ETIMEDOUT) {}
+        if (!stopped) live_send(": still here\n\n");
+        int stop = stopped;
+        pthread_mutex_unlock(&mu);
+        if (stop) return NULL;
+    }
+}
+
+static void start_pings(void) {
+    pthread_t t;
+    if (pthread_create(&t, NULL, live_pings, NULL) == 0) pthread_detach(t);
+}
+
+/* GET /events: the connection stays open and hears the changes */
+static void live_watch(void) {
+    char head[320];
+    snprintf(head, sizeof head,
+             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n"
+             "retry: 2000\n\ndata: %lld\n\n", (long long)__atomic_load_n(&live_version, __ATOMIC_SEQ_CST));
+    send_all(client, head, strlen(head));
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, start_pings);
+    pthread_mutex_lock(&mu);
+    if (nwatchers == watchers_room) {
+        watchers_room = watchers_room ? 2 * watchers_room : 16;
+        watchers = realloc(watchers, (size_t)watchers_room * sizeof *watchers);
+    }
+    watchers[nwatchers++] = client;
+    pthread_mutex_unlock(&mu);
+    client = -1;
+    handled = 1;
+}
+
 /* Wait for the next request that has fully arrived and read it: its method, address, form fields and visitor. */
 static void take_request(void) {
     for (;;) {
@@ -463,6 +534,7 @@ static void take_request(void) {
         page.n = 0;
         if (page.p) page.p[0] = 0;
         replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
+        rq->live = 0;
         file_body = NULL, file_len = 0;
         rq->stripe = (int)((unsigned long long)id % 64);
         return;
@@ -472,8 +544,13 @@ static void take_request(void) {
 /* What the rule that matched may change, from the compiler: 0 nothing outside the request, 1 only the visitor's
    own values, 2 what visitors share. Only 2 holds the lock alone. */
 void pl_rules_lock(int32_t kind) {
-    if (kind == 2) pthread_rwlock_wrlock(&rules_lock);
-    else pthread_rwlock_rdlock(&rules_lock);
+    if (kind == 2) {
+        pthread_rwlock_wrlock(&rules_lock);
+        if (!strcmp(method, "POST")) {            /* a tap that changes what every visitor shares */
+            __atomic_add_fetch(&live_version, 1, __ATOMIC_SEQ_CST);
+            rq->live = 1;
+        }
+    } else pthread_rwlock_rdlock(&rules_lock);
     rq->lock = kind;
 }
 
@@ -488,11 +565,14 @@ static void *rule_thread(void *file) {
         take_request();
         pthread_mutex_lock(&visitor_locks[rq->stripe]);
         rq->lock = -1;
-        jmp_buf *jb = (jmp_buf *)pl_try_push();
-        if (setjmp(*jb) == 0) {
-            rules();
-            pl_try_pop();
-        } else pl_web_error();
+        if (is_app && !strcmp(method, "GET") && !strcmp(path, "/events")) live_watch();
+        else {
+            jmp_buf *jb = (jmp_buf *)pl_try_push();
+            if (setjmp(*jb) == 0) {
+                rules();
+                pl_try_pop();
+            } else pl_web_error();
+        }
         int changed = rq->lock > 0;
         if (rq->lock >= 0) pthread_rwlock_unlock(&rules_lock);
         if (changed) {               /* the memory is saved whole, while no rule changes it */
@@ -500,6 +580,7 @@ static void *rule_thread(void *file) {
             pl_memory_save();
             pthread_rwlock_unlock(&rules_lock);
         }
+        if (rq->live) live_tell();
         if (!handled) {              /* no rule answered: a file, or 404 */
             page.n = 0;
             if (page.p) page.p[0] = 0;
@@ -566,6 +647,7 @@ static void *job_thread(void *arg) {
         pthread_mutex_unlock(&mu);
         if (stop) return NULL;
         pthread_rwlock_wrlock(&rules_lock);       /* a job runs alone, like a rule that changes what is shared */
+        __atomic_add_fetch(&live_version, 1, __ATOMIC_SEQ_CST);
         jmp_buf *jb = (jmp_buf *)pl_try_push();
         if (setjmp(*jb) == 0) {
             j->work();
@@ -573,6 +655,7 @@ static void *job_thread(void *arg) {
         } else fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
         pl_memory_save();
         pthread_rwlock_unlock(&rules_lock);
+        live_tell();
         fflush(stdout);
         clock_gettime(CLOCK_REALTIME, &t);
         do next += (double)j->every;               /* a run that took too long skips the times it missed */
@@ -945,37 +1028,48 @@ static const char APP_JS[] =
     "FromString(html, \"text/html\"), main = page.querySelector(\"main\");\nif (!main || !page.querySelector(\"main > for"
     "m\")) return false;\nvar same = url.split(\"#\")[0] == location.href.split(\"#\")[0];\nvar change = function () {\nif "
     "(how == \"push\" && !same) history.pushState({y: 0}, \"\", url);\nif (how != \"pop\" && same) history.replaceState(hi"
-    "story.state, \"\", url);\ndocument.title = page.title;\ndocument.body.className = page.body.className;\nvar styles "
-    "= document.head.querySelectorAll(\"style\"), sent = page.head.querySelectorAll(\"style\");\nfor (var i = 0; i < sty"
-    "les.length && i < sent.length; i++) {\nif (styles[i].textContent != sent[i].textContent) styles[i].textContent "
-    "= sent[i].textContent;\n}\ndocument.querySelector(\"main\").replaceWith(document.adoptNode(main));\nvar nav = docum"
-    "ent.querySelector(\"nav.bar\"), next = page.querySelector(\"nav.bar\");\nif (nav && next) nav.replaceWith(document."
-    "adoptNode(next));\nelse if (nav) nav.remove();\nelse if (next) document.body.insertBefore(document.adoptNode(nex"
-    "t), main.nextSibling);\nstart();\nvar wrong = main.querySelector(\"[aria-invalid=true]\");\nif (wrong) {\nif (!wrong"
-    ".closest(\"dialog\")) wrong.focus();\n} else if (!same) {\nvar h = main.querySelector(\"h1\") || main;\nh.tabIndex = "
-    "-1;\nh.focus({preventScroll: true});\n} else if (focus) {\nvar again = main.querySelector('button[formaction=\"' +"
-    " focus + '\"]');\nif (again) again.focus({preventScroll: true});\n}\nif (how == \"pop\") window.scrollTo(0, (history"
-    ".state && history.state.y) || 0);\nelse if (!same) window.scrollTo(0, 0);\n};\nif (document.startViewTransition &"
-    "& !same) document.startViewTransition(change);\nelse change();\nreturn true;\n};\nvar go = function (url, how, for"
-    "m, button) {\nvar mine = ++turn, ask = {headers: {\"Accept\": \"text/html\"}, credentials: \"same-origin\"};\nif (form"
-    ") {\nask.method = \"POST\";\nask.body = new URLSearchParams(new FormData(form));\nask.headers[\"Content-Type\"] = \"ap"
-    "plication/x-www-form-urlencoded\";\n}\nif (how != \"pop\") keep();\nloading(true);\ndocument.body.setAttribute(\"aria-"
-    "busy\", \"true\");\nif (button) button.disabled = true;\nvar done = function () {\nif (mine != turn) return false;\nl"
-    "oading(false);\ndocument.body.removeAttribute(\"aria-busy\");\nif (button) button.disabled = false;\nreturn true;\n}"
-    ";\nfetch(url, ask).then(function (r) {\nreturn r.text().then(function (html) {\nif (!done()) return;\nvar type = r"
-    ".headers.get(\"Content-Type\") || \"\";\nif (r.ok && type.indexOf(\"text/html\") == 0 && show(html, r.url, how, butto"
-    "n && button.getAttribute(\"formaction\"))) return;\nif (!form) return location.assign(r.url);\ndocument.open();\ndo"
-    "cument.write(html);\ndocument.close();\n});\n}).catch(function () {\nif (!done()) return;\nif (!form) return locati"
-    "on.assign(url);\nform.action = url;\nHTMLFormElement.prototype.submit.call(form);\n});\n};\ndocument.addEventListen"
-    "er(\"click\", function (e) {\nvar a = e.target.closest && e.target.closest(\"a[href]\");\nif (!a || e.defaultPrevent"
-    "ed || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;\nif (a.target || a.hasAttribute(\"do"
-    "wnload\") || !screen(a.href)) return;\nif (a.pathname == location.pathname && a.search == location.search && a.h"
-    "ash) return;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar pressed = null;\ndocument.addEventListener(\"click\""
-    ", function (e) {\npressed = e.target.closest && e.target.closest(\"button[type=submit]\");\n}, true);\ndocument.add"
-    "EventListener(\"submit\", function (e) {\nvar form = e.target, button = e.submitter || pressed;\nvar url = (button"
-    " && button.getAttribute(\"formaction\")) || form.getAttribute(\"action\");\nif (e.defaultPrevented || form.method !"
-    "= \"post\" || !url) return;\ne.preventDefault();\ngo(new URL(url, location.href).href, \"push\", form, button);\n});\n"
-    "window.addEventListener(\"popstate\", function () {\ngo(location.href, \"pop\");\n});\n})();";
+    "story.state, \"\", url);\ndocument.title = page.title;\ndocument.body.className = page.body.className;\nif (page.bo"
+    "dy.dataset.live) document.body.dataset.live = page.body.dataset.live;\nvar styles = document.head.querySelector"
+    "All(\"style\"), sent = page.head.querySelectorAll(\"style\");\nfor (var i = 0; i < styles.length && i < sent.length"
+    "; i++) {\nif (styles[i].textContent != sent[i].textContent) styles[i].textContent = sent[i].textContent;\n}\ndocu"
+    "ment.querySelector(\"main\").replaceWith(document.adoptNode(main));\ntyped = false;\nvar nav = document.querySelec"
+    "tor(\"nav.bar\"), next = page.querySelector(\"nav.bar\");\nif (nav && next) nav.replaceWith(document.adoptNode(next"
+    "));\nelse if (nav) nav.remove();\nelse if (next) document.body.insertBefore(document.adoptNode(next), main.nextS"
+    "ibling);\nstart();\nvar wrong = main.querySelector(\"[aria-invalid=true]\");\nif (wrong) {\nif (!wrong.closest(\"dial"
+    "og\")) wrong.focus();\n} else if (!same) {\nvar h = main.querySelector(\"h1\") || main;\nh.tabIndex = -1;\nh.focus({p"
+    "reventScroll: true});\n} else if (focus) {\nvar again = main.querySelector('button[formaction=\"' + focus + '\"]')"
+    ";\nif (again) again.focus({preventScroll: true});\n}\nif (how == \"pop\") window.scrollTo(0, (history.state && hist"
+    "ory.state.y) || 0);\nelse if (!same) window.scrollTo(0, 0);\n};\nif (document.startViewTransition && !same) docum"
+    "ent.startViewTransition(change);\nelse change();\nreturn true;\n};\nvar go = function (url, how, form, button) {\nv"
+    "ar mine = ++turn, ask = {headers: {\"Accept\": \"text/html\"}, credentials: \"same-origin\"};\nif (form) {\nask.method"
+    " = \"POST\";\nask.body = new URLSearchParams(new FormData(form));\nask.headers[\"Content-Type\"] = \"application/x-ww"
+    "w-form-urlencoded\";\n}\nif (how != \"pop\") keep();\nif (how != \"live\") loading(true);\ndocument.body.setAttribute(\""
+    "aria-busy\", \"true\");\nif (button) button.disabled = true;\nvar done = function () {\nif (mine != turn) return fal"
+    "se;\nloading(false);\ndocument.body.removeAttribute(\"aria-busy\");\nif (button) button.disabled = false;\nreturn tr"
+    "ue;\n};\nfetch(url, ask).then(function (r) {\nreturn r.text().then(function (html) {\nif (!done()) return;\nvar typ"
+    "e = r.headers.get(\"Content-Type\") || \"\";\nif (r.ok && type.indexOf(\"text/html\") == 0 && show(html, r.url, how, "
+    "button && button.getAttribute(\"formaction\"))) return;\nif (how == \"live\") return;\nif (!form) return location.as"
+    "sign(r.url);\ndocument.open();\ndocument.write(html);\ndocument.close();\n});\n}).catch(function () {\nif (!done() |"
+    "| how == \"live\") return;\nif (!form) return location.assign(url);\nform.action = url;\nHTMLFormElement.prototype."
+    "submit.call(form);\n});\n};\ndocument.addEventListener(\"click\", function (e) {\nvar a = e.target.closest && e.targ"
+    "et.closest(\"a[href]\");\nif (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.a"
+    "ltKey) return;\nif (a.target || a.hasAttribute(\"download\") || !screen(a.href)) return;\nif (a.pathname == locati"
+    "on.pathname && a.search == location.search && a.hash) return;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar "
+    "pressed = null;\ndocument.addEventListener(\"click\", function (e) {\npressed = e.target.closest && e.target.close"
+    "st(\"button[type=submit]\");\n}, true);\ndocument.addEventListener(\"submit\", function (e) {\nvar form = e.target, b"
+    "utton = e.submitter || pressed;\nvar url = (button && button.getAttribute(\"formaction\")) || form.getAttribute(\""
+    "action\");\nif (e.defaultPrevented || form.method != \"post\" || !url) return;\ne.preventDefault();\ngo(new URL(url,"
+    " location.href).href, \"push\", form, button);\n});\nwindow.addEventListener(\"popstate\", function () {\ngo(location"
+    ".href, \"pop\");\n});\nif (!window.EventSource || !document.body.dataset.live) return;\nvar behind = false, typed ="
+    " false;\nvar busy = function () {\nvar a = document.activeElement;\nreturn typed || document.body.hasAttribute(\"a"
+    "ria-busy\") || document.querySelector(\"dialog[open]\") ||\n(a && a.closest && a.closest(\"main\") && /^(INPUT|TEXTA"
+    "REA|SELECT)$/.test(a.tagName));\n};\nvar catchUp = function () {\nif (!behind || busy()) return;\nbehind = false;\n"
+    "go(location.href, \"live\");\n};\ndocument.addEventListener(\"input\", function (e) {\nif (e.target.closest && e.targ"
+    "et.closest(\"main form\") && e.target.type != \"search\") typed = true;\n});\ndocument.addEventListener(\"submit\", fu"
+    "nction () { typed = false; }, true);\ndocument.addEventListener(\"focusout\", function () { setTimeout(catchUp, 0"
+    "); });\ndocument.addEventListener(\"close\", function () { setTimeout(catchUp, 0); }, true);\nnew EventSource(\"/ev"
+    "ents\").addEventListener(\"message\", function (e) {\nif (e.data == document.body.dataset.live) return;\nbehind = t"
+    "rue;\ncatchUp();\n});\n})();";
 
 static const char ICONS[] =
     "activity\t<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l"
@@ -1428,7 +1522,10 @@ char *pl_app_piece(const char *kind, List *l) {
         }
         buf_puts(&b, "</head><body class=\"");
         put_html(&b, part(l, 2));
-        buf_puts(&b, "\"><main>");
+        char live[48];
+        snprintf(live, sizeof live, "\" data-live=\"%lld\"><main>", (long long)__atomic_load_n(&live_version, __ATOMIC_SEQ_CST));
+        buf_puts(&b, live);
+        is_app = 1;
         if (*part(l, 6)) {
             buf_puts(&b, "<div class=\"popup\" role=\"status\">");
             put_html(&b, part(l, 6));

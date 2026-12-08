@@ -225,11 +225,13 @@
       if (how != "pop" && same) history.replaceState(history.state, "", url);
       document.title = page.title;
       document.body.className = page.body.className;
+      if (page.body.dataset.live) document.body.dataset.live = page.body.dataset.live;
       var styles = document.head.querySelectorAll("style"), sent = page.head.querySelectorAll("style");
       for (var i = 0; i < styles.length && i < sent.length; i++) {
         if (styles[i].textContent != sent[i].textContent) styles[i].textContent = sent[i].textContent;
       }
       document.querySelector("main").replaceWith(document.adoptNode(main));
+      typed = false;
       var nav = document.querySelector("nav.bar"), next = page.querySelector("nav.bar");
       if (nav && next) nav.replaceWith(document.adoptNode(next));
       else if (nav) nav.remove();
@@ -261,7 +263,7 @@
       ask.headers["Content-Type"] = "application/x-www-form-urlencoded";
     }
     if (how != "pop") keep();
-    loading(true);
+    if (how != "live") loading(true);
     document.body.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
     var done = function () {
@@ -276,13 +278,14 @@
         if (!done()) return;
         var type = r.headers.get("Content-Type") || "";
         if (r.ok && type.indexOf("text/html") == 0 && show(html, r.url, how, button && button.getAttribute("formaction"))) return;
+        if (how == "live") return;
         if (!form) return location.assign(r.url);
         document.open();
         document.write(html);
         document.close();
       });
     }).catch(function () {
-      if (!done()) return;
+      if (!done() || how == "live") return;
       if (!form) return location.assign(url);
       form.action = url;
       HTMLFormElement.prototype.submit.call(form);
@@ -309,5 +312,30 @@
   });
   window.addEventListener("popstate", function () {
     go(location.href, "pop");
+  });
+  // Live: when what every visitor shares changes (another visitor's tap, work on a schedule), the screen comes
+  // again. Not while someone is typing, choosing or reading a dialog: then it comes when they are done.
+  if (!window.EventSource || !document.body.dataset.live) return;
+  var behind = false, typed = false;
+  var busy = function () {
+    var a = document.activeElement;
+    return typed || document.body.hasAttribute("aria-busy") || document.querySelector("dialog[open]") ||
+      (a && a.closest && a.closest("main") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName));
+  };
+  var catchUp = function () {
+    if (!behind || busy()) return;
+    behind = false;
+    go(location.href, "live");
+  };
+  document.addEventListener("input", function (e) {
+    if (e.target.closest && e.target.closest("main form") && e.target.type != "search") typed = true;
+  });
+  document.addEventListener("submit", function () { typed = false; }, true);
+  document.addEventListener("focusout", function () { setTimeout(catchUp, 0); });
+  document.addEventListener("close", function () { setTimeout(catchUp, 0); }, true);
+  new EventSource("/events").addEventListener("message", function (e) {
+    if (e.data == document.body.dataset.live) return;
+    behind = true;
+    catchUp();
   });
 })();

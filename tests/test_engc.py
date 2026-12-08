@@ -607,7 +607,7 @@ class Apps(unittest.TestCase):
         self.assertIn("kcal burned today", dashboard)
         self.assertIn("Morning Run", dashboard)
         self.assertIn('<a href="/dashboard" class="here" aria-current="page">Dashboard</a>', dashboard)
-        self.assertIn('<body class="dark has-nav">', dashboard)
+        self.assertIn('<body class="dark has-nav" data-live="0">', dashboard)
         self.assertIn('<b class="brand">Fit</b>', dashboard)
         self.assertIn('name="f-category"', got[2][2])
         self.assertEqual(got[3][:2], (303, "/add-workout"))
@@ -636,7 +636,7 @@ class Apps(unittest.TestCase):
                  ("GET", "/tip", {}), ("GET", "/look.css", {}), ("GET", "/logo.svg", {}),
                  ("POST", "/tap/work-it-out", {"f-bill": "1", "f-percent": "10", "f-people": ""}), ("GET", "/tip", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, self.FOLDER)
-        self.assertIn('<link rel="stylesheet" href="/look.css"></head><body class="light">', got[0][2])
+        self.assertIn('<link rel="stylesheet" href="/look.css"></head><body class="light" data-live="0">', got[0][2])
         self.assertIn('value="15"', got[0][2])
         self.assertIn('<img src="/logo.svg"', got[0][2])
         self.assertIn('inputmode="decimal"', got[0][2])
@@ -753,7 +753,7 @@ class Apps(unittest.TestCase):
                     'on the "Home" screen\n  show a stat "Shards" with 6.\nthat\'s all.\n')
         steps = [("GET", "/home", {})]
         got = browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], steps, BUILD)
-        self.assertIn('<body class="dark cards-glass compact sharp">', got[0][2])
+        self.assertIn('<body class="dark cards-glass compact sharp" data-live="0">', got[0][2])
         self.assertIn(':root{--accent:#10b981;--ink:#000000}:root{--font:"IBM Plex Sans",var(--system)}</style>', got[0][2])
         if os.path.exists(PLAIN_RS):
             exe = os.path.join(BUILD, "looks-rs")
@@ -2249,6 +2249,58 @@ class JsonByPath(unittest.TestCase):
             self.assertTrue(expected in out, expected)
 
 
+class LiveUpdates(unittest.TestCase):
+    """An app's open pages hear at /events when what every visitor shares changes."""
+
+    APP = ('the app is called "Board".\nthe app keeps notes.\nadd "first" to the notes.\n'
+           'on the "Board" screen\n  show a heading "Board".\n  for every note in the notes, say note.\n'
+           '  show a text box "Note" as their note.\n  show a button "Add".\nthat\'s all.\n'
+           'when someone taps "Add"\n  add their note to the notes.\nthat\'s all.\n')
+
+    def stream(self, command):
+        import http.client
+        import urllib.parse
+        import urllib.request
+        env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
+        p = subprocess.Popen(command, env=env, stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True, cwd=BUILD)
+        try:
+            port = int(p.stderr.readline().strip().rsplit(":", 1)[-1])
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            seen = re.findall(r'data-live="(\d+)"', opener.open(f"http://127.0.0.1:{port}/", timeout=10).read().decode())
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            c.request("GET", "/events")
+            r = c.getresponse()
+            seen.append(r.getheader("Content-Type"))
+
+            def data():
+                while True:
+                    line = r.fp.readline().decode()
+                    if line.startswith("data:"):
+                        return line.strip()
+            seen.append(data())
+            form = urllib.parse.urlencode({"f-note": "second", "_back": "/board"}).encode()
+            page = opener.open(f"http://127.0.0.1:{port}/tap/add", data=form, timeout=10).read().decode()
+            seen += re.findall(r'data-live="(\d+)"', page) + [data()]
+            c.close()
+            return seen
+        finally:
+            p.terminate()
+            p.communicate(timeout=10)
+
+    def test_events_in_every_mode(self):
+        path = os.path.join(BUILD, "board.eng")
+        with open(path, "w") as f:
+            f.write(self.APP)
+        expected = ["0", "text/event-stream", "data: 0", "1", "data: 1"]
+        self.assertEqual(self.stream([sys.executable, os.path.join(ROOT, "engc.py"), "run", path]), expected)
+        exe = os.path.join(BUILD, "board")
+        engc.build(engc.compile_file(path), exe)
+        self.assertEqual(self.stream([exe]), expected)
+        if shutil.which("cargo") and os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", path, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(self.stream([exe + "-rs"]), expected)
+
+
 class Schedules(unittest.TestCase):
     """every 5 minutes, …: work a site does on a schedule."""
 
@@ -2456,6 +2508,39 @@ const { chromium } = require("playwright");
             server.kill()
             server.wait()
         return json.loads(run.stdout or "null"), run.stderr
+
+    LIVE_SCRIPT = r"""
+const { chromium } = require("playwright");
+(async () => {
+  const B = process.argv[2], b = await chromium.launch(), seen = [];
+  const a = await (await b.newContext()).newPage(), c = await (await b.newContext()).newPage();
+  for (const p of [a, c]) p.on("pageerror", e => seen.push("error " + e.message));
+  await a.goto(B + "/"); await c.goto(B + "/");
+  await c.evaluate(() => window.kept = "yes");
+  await c.waitForTimeout(300);
+  await a.fill("input[name=f-note]", "hello");
+  await a.click("button:has-text('Add')");
+  await c.waitForSelector("main p:has-text('hello')", {timeout: 5000}).then(() => seen.push("other sees hello"),
+    () => seen.push("other missed hello"));
+  seen.push("kept " + await c.evaluate(() => window.kept));
+  await c.fill("input[name=f-note]", "typing");
+  await a.fill("input[name=f-note]", "again");
+  await a.click("button:has-text('Add')");
+  await c.waitForTimeout(1000);
+  seen.push("while typing " + (await c.locator("main p:has-text('again')").count()) + " " +
+    await c.inputValue("input[name=f-note]"));
+  await c.click("button:has-text('Add')");
+  await c.waitForSelector("main p:has-text('typing')");
+  seen.push("after its own tap " + (await c.locator("main p:has-text('again')").count()));
+  await b.close();
+  process.stdout.write(JSON.stringify(seen));
+})();
+"""
+
+    def test_live_screens(self):
+        """Another visitor's tap shows on an open screen without loading it, but not while someone types there."""
+        seen, why = self.drive("board", LiveUpdates.APP, self.LIVE_SCRIPT)
+        self.assertEqual(seen, ["other sees hello", "kept yes", "while typing 0 typing", "after its own tap 1"], why)
 
     def test_screens_without_loading(self):
         seen, why = self.drive("shop", self.APP, self.SCRIPT)

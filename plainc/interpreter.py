@@ -21,8 +21,10 @@ from .core import (AddTo, Ask, Assign, Bin, Break, Builtin, Call, CallStmt, Cmp,
                    RemoveValue, Repeat, Reply, Return, Reverse, Slice, Sort, Text, Truth, Var, While, WriteFile,
                    english, New, Field, Nothing, Try, Fail, ErrorText, Comprehension, BestBy, FromJson, Eval,
                    Lambda, Apply, IsKind, Parallel, ToMoney, Foreign, PY_RUNNER, spec_phrase, Background,
-                   Await, stored_lists, is_as_one, as_one_names, rule_temporaries, is_job, job_timing, job_first_run)
+                   Await, stored_lists, is_as_one, as_one_names, rule_temporaries, is_job, job_timing, job_first_run,
+                   rule_kinds)
 from .errors import EngError
+from . import values
 from .types import prune
 from .values import (app_piece, served_file, NUMBER_FORMATS, group_digits, number_format, JSON_WANTS, JsonPathError, json_at, DateError, TIME_UNITS, date_format, date_read, in_zone, moment_now, time_add, time_between,
                      PatternError, pattern_matches, pattern_replace, pattern_spans, DEC_RE, INT_RE, KINDS, Obj, fmt, from_data, fits, ratio_decimals, ratio_of_text, join_parts,
@@ -709,6 +711,8 @@ class Interpreter:
                 self.ctx["status"] = 404
             if a == "not allowed":                    # a screen the visitor's role may not open
                 self.ctx["status"] = 403
+            if a == "page start":
+                self.is_app = True                    # then /events is answered (live pages)
             return app_piece(a, args[1])
         if n == "serve_files":
             self.files_dir = a
@@ -1131,6 +1135,7 @@ class Interpreter:
             handlers = [s for s in self.prog if isinstance(s, Handler) and not is_job(s)]
             if handlers and isinstance(handlers[0].cond, Builtin) and handlers[0].cond.name == "web_is":
                 self.handlers_ = handlers
+                self.kinds_ = rule_kinds(self.prog, rule_temporaries(self.prog))
                 self.serve_web(handlers)
             elif handlers:
                 self.serve(handlers)
@@ -1281,6 +1286,7 @@ class Interpreter:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         rules = threading.Lock()
         done = threading.Event()
+        changed = threading.Condition()     # what every visitor shares was changed: open pages hear it
         answered = [0]
         persist = next((s for s in self.prog if isinstance(s, Persist)), None)
         path = self.ev(persist.path) if persist else None
@@ -1304,10 +1310,16 @@ class Interpreter:
             def answer(self, method):
                 n = int(self.headers.get("Content-Length") or 0)
                 body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+                if method == "GET" and self.path == "/events" and getattr(interp, "is_app", False):
+                    return self.watch()
                 with rules:
                     status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
                     if path:
                         interp.save(path)
+                    live = interp.ctx.get("live")
+                if live:
+                    with changed:
+                        changed.notify_all()
                 data = text if isinstance(text, bytes) else text.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers:
@@ -1321,11 +1333,45 @@ class Interpreter:
                     if left and answered[0] >= left:
                         done.set()
 
+            def watch(self):
+                """GET /events: an app's open page hears when what every visitor shares changes (runtime/web.c)."""
+                self.close_connection = True
+                self.send_response(200)
+                for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache"),
+                             ("X-Accel-Buffering", "no")):
+                    self.send_header(k, v)
+                self.end_headers()
+                with rules:
+                    answered[0] += 1
+                    if left and answered[0] >= left:
+                        done.set()
+                told = values.LIVE[0]
+                try:
+                    self.wfile.write(f"retry: 2000\n\ndata: {told}\n\n".encode())
+                    self.wfile.flush()
+                    quiet = 0.0
+                    while not done.is_set():
+                        with changed:
+                            changed.wait(0.5)
+                        if values.LIVE[0] != told:
+                            told = values.LIVE[0]
+                            self.wfile.write(f"data: {told}\n\n".encode())
+                            quiet = 0.0
+                        elif quiet >= 20:
+                            self.wfile.write(b": still here\n\n")
+                            quiet = 0.0
+                        else:
+                            quiet += 0.5
+                            continue
+                        self.wfile.flush()
+                except OSError:
+                    pass
+
         class Server(ThreadingHTTPServer):
             daemon_threads = False        # the last answers are sent before the program ends
 
         for job in [s for s in self.prog if is_job(s)]:
-            threading.Thread(target=self.job_loop, args=(job, rules, done, path), daemon=True).start()
+            threading.Thread(target=self.job_loop, args=(job, rules, done, path, changed), daemon=True).start()
         server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
         print(f"The site is running at http://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
         server.timeout = 0.2
@@ -1335,7 +1381,7 @@ class Interpreter:
         finally:
             server.server_close()
 
-    def job_loop(self, job, rules, done, path):
+    def job_loop(self, job, rules, done, path, changed):
         """every 5 minutes, …: the job runs alone, like a rule that changes what visitors share. A failing run is
         reported and the next one comes as usual."""
         import time
@@ -1343,6 +1389,7 @@ class Interpreter:
         due = job_first_run(timing, time.time())
         while not done.wait(max(0.0, due - time.time())):
             with rules:
+                values.LIVE[0] += 1
                 self.ctx = {"chat": None, "method": "", "path": "", "form": {}, "reply": [], "redirect": None,
                             "text": "", "name": ""}
                 try:
@@ -1352,6 +1399,8 @@ class Interpreter:
                 if path:
                     self.save(path)
                 self.out.flush()
+            with changed:
+                changed.notify_all()
             now = time.time()
             due += timing[0]
             while due <= now:          # a run that took too long skips the times it missed
@@ -1372,9 +1421,12 @@ class Interpreter:
                     "text": "", "name": ""}
         headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
         try:
-            for h in self.handlers_:
+            for h, kind in zip(self.handlers_, self.kinds_):
                 self.line, self.file = h.line, h.file
                 if self.ev(h.cond):
+                    if kind == 2 and method == "POST":          # a tap that changes what every visitor shares
+                        values.LIVE[0] += 1
+                        self.ctx["live"] = True
                     self.run_block(h.body)
                     break
             else:

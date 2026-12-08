@@ -1732,6 +1732,9 @@ def chart(kind, parts):
     return {"bar chart": bar_chart, "line chart": line_chart, "pie chart": pie_chart}[kind](points)
 
 
+LIVE = [0]      # how many times what every visitor shares was changed (a tap, work on a schedule): pages say it
+
+
 def app_piece(kind, parts):
     e = html_escape
     if kind == "page start":
@@ -1742,7 +1745,7 @@ def app_piece(kind, parts):
                 '<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">'
                 f"<style>{APP_CSS}</style><style>:root{{--accent:{e(accent)};--ink:{e(ink)}}}{more}</style>"
                 + (f'<link rel="stylesheet" href="{e(style)}">' if style else "")
-                + f'</head><body class="{e(theme)}"><main>'
+                + f'</head><body class="{e(theme)}" data-live="{LIVE[0]}"><main>'
                 + (f'<div class="popup" role="status">{e(popup)}</div>' if popup else "")
                 + f'<form method="post" action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
     if kind == "page end":

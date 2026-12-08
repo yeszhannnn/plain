@@ -466,7 +466,7 @@ Backend (M15, M16, M18):
     what each rule may change and takes a shared or a sole lock; a change made as one is undone when it fails)
 23. Background and scheduled work: `every 5 minutes, …`, `at 03:00 every day, …`. (done: also `every monday at
     09:00`; a job runs alone, has no visitor, and a failing run is reported)
-24. Live updates: a screen changes when its data does (server-sent events).
+24. Live updates: a screen changes when its data does (server-sent events). (done: `/events`, not while typing)
 25. An API from the same description: `the app answers "/api/shards" with their shards as json`, and its
     documentation made from it.
 26. Webhooks and other services: receiving their calls; calling them with retries and time limits.

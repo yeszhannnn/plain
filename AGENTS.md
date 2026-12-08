@@ -464,6 +464,8 @@ that's all.
   badge's text; a picture needs `described as "…"` or `as decoration`; parts need words, and a link's words say
   where it goes (not "here"). A screen without a heading gets one for screen readers.
 - Screens change without loading the page again (a short fade, a loading bar, Back works); nothing to write for it.
+  They are live too: when another visitor's tap or work on a schedule changes what the app keeps for everyone, open
+  screens come again by themselves (not while someone is typing there).
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
 - `the app keeps shards.` is one list every visitor shares (`the shards`), empty at first; sentences outside screens
   and taps run once at the start and can fill it. `their shards` then is an error.
