@@ -707,6 +707,13 @@ class Interpreter:
         if n == "request_path":
             return self.ctx["path"]
         if n == "app_piece":
+            if a == "api json":
+                self.ctx["json_reply"] = True
+                data = args[1][0]
+                if data == "null":
+                    self.ctx["status"] = 404
+                    return '{"error":"Not found"}'
+                return data
             if a == "not found":                      # the screen for a thing that is not there
                 self.ctx["status"] = 404
             if a == "not allowed":                    # a screen the visitor's role may not open
@@ -781,8 +788,10 @@ class Interpreter:
             if self.T(e.args[0]).name == "Ratio":
                 return ratio_decimals(a, args[1])
             return f"{float(a):.{min(max(args[1], 0), 20)}f}"
-        if n == "to_json":
+        if n in ("to_json", "api_data"):
             return json_text(a, self.T(e.args[0]))
+        if n == "api_schema":
+            return self.types.api_schema
         if n in ("fetch", "post"):
             return self.http(e, args)
         if n == "wait":
@@ -1449,6 +1458,9 @@ class Interpreter:
         if self.ctx["redirect"] is not None:
             return 303, headers + [("Location", self.ctx["redirect"])], ""
         text = "\n".join(self.ctx["reply"])
+        if self.ctx.get("json_reply"):
+            return self.ctx.get("status", 200), headers + [("Content-Type", "application/json; charset=utf-8"),
+                                                           ("Cache-Control", "no-store")], text
         return self.ctx.get("status", 200), headers + [("Content-Type", content_type(text))], text
 
     def serve(self, handlers):

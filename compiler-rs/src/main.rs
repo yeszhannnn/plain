@@ -1,5 +1,6 @@
 //! plain: compiler for Plain, a programming language written as plain English.
 
+mod api;
 mod core;
 mod dates;
 mod explain;

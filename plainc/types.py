@@ -1127,8 +1127,10 @@ class Checker:
                     self.fail(f'{words(c).capitalize()} can\'t be turned into a number.')
             self.when_known(a0, decide)
             return INT if n == "to_int" else FLOAT
-        if n in ("to_text", "to_json"):
+        if n in ("to_text", "to_json", "api_data"):
             self.rounded(a0)
+            return TEXT
+        if n == "api_schema":
             return TEXT
         if n == "is_number":
             self.eq(a0, TEXT, lambda: f'Only text can be checked for being a number, and "{sub}" is {words(a0)}.')
@@ -1708,4 +1710,7 @@ def check(prog, funcs):
     # backends see one function per generic use, with known types
     prog[:] = [s for s in prog if not (isinstance(s, FuncDef) and s.sig.name in generic)] + \
         [FuncDef(i) for i in c.instances]
-    return Types(c)
+    from .api import openapi
+    types = Types(c)
+    types.api_schema = openapi(prog, types)
+    return types

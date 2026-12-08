@@ -1151,6 +1151,26 @@ What the compiler checks: `their shards` in an app that keeps shards, and what t
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
+#### An app's JSON API
+
+```text
+the app answers "/api/shards" with the shards as json.
+the app answers "/api/preferences" with their preferences as json.
+```
+
+- Declare an endpoint outside screens, taps and commands. Its address starts with `/api/`. Each path segment
+  contains letters, digits, dashes or underscores. An address can have one GET rule. `/api` and `/openapi.json`
+  are reserved for the generated documentation when the app declares an endpoint.
+- The answer is a named value. A shared value is visible to every caller. A value named with `their` comes from
+  the visitor's cookie, and the first such request runs `when someone opens the app` for that visitor.
+  Built-in account records cannot be used as the endpoint's value. Expose a list containing the public fields
+  if an API needs account information.
+- Values use the same JSON encoding as `as json` (section 11.2). A missing value returns HTTP 404 with
+  `{"error":"Not found"}`. JSON replies carry `Content-Type: application/json; charset=utf-8` and
+  `Cache-Control: no-store`.
+- `/api` lists the endpoints. `/openapi.json` provides an OpenAPI 3.1 document with schemas derived from the
+  program's types, including the fields of its kinds. `plain explain` lists each generated GET rule.
+
 ### 9.7.5 Work on a schedule
 
 ```text
@@ -1419,6 +1439,6 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - a debugger in `plain` (the reference `engc.py debug` runs a program sentence by sentence in its interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
-- apps (9.7.4): screens with an address of their own (`/workouts/{id}`), and a time zone for each visitor (`the current moment` is UTC);
+- a time zone for each app visitor (`the current moment` is UTC);
 - HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
 - inline buttons under a message and sending a message to everyone.

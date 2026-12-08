@@ -2102,10 +2102,11 @@ impl Checker {
                 )?;
                 Ok(if n == "to_int" { int() } else { float() })
             }
-            "to_text" | "to_json" => {
+            "to_text" | "to_json" | "api_data" => {
                 self.rounded(a0)?;
                 Ok(text_t())
             }
+            "api_schema" => Ok(text_t()),
             "is_number" => {
                 let (sub3, a03) = (sub.clone(), a0.clone());
                 self.eq(
@@ -3020,6 +3021,7 @@ fn walk_no_funcs(body: &[S]) -> Vec<S> {
 /// The result of type checking, as the backends see it.
 pub struct Types {
     c: Checker,
+    pub api_schema: String,
 }
 
 impl Types {
@@ -3126,7 +3128,9 @@ pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
     for i in &c.instances {
         prog.push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(i.clone()) }));
     }
-    Ok(Types { c })
+    let mut types = Types { c, api_schema: String::new() };
+    types.api_schema = crate::api::openapi(prog, &types)?;
+    Ok(types)
 }
 
 /// "days_after" -> the place of "day" in the units, for the date builtins

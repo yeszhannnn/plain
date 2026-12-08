@@ -845,8 +845,10 @@ class Gen:
             return self.call("ptr", "pl_ratio_decimals", f"ptr {a}, i64 {vs[1]}")
         if n == "decimals":
             return self.call("ptr", "pl_decimals", f"double {self.conv(a, at, FLOAT)}, i64 {vs[1]}")
-        if n == "to_json":
+        if n in ("to_json", "api_data"):
             return self.call("ptr", "pl_to_json", f"i64 {self.to_slot(a, at)}, ptr {self.desc(at)}")
+        if n == "api_schema":
+            return self.string(self.types.api_schema)
         if n == "post":
             body = a if at.name == "Text" else self.call("ptr", "pl_to_json", f"i64 {self.to_slot(a, at)}, "
                                                                               f"ptr {self.desc(at)}")

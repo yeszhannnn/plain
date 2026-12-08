@@ -371,6 +371,8 @@ static const char *content_type(const char *body) {
     return "text/plain; charset=utf-8";
 }
 
+static const char api_json_type[] = "application/json; charset=utf-8";
+
 static void respond(void) {
     if (client < 0) return;
     const char *body = page.p ? page.p : "";
@@ -394,6 +396,7 @@ static void respond(void) {
         buf_puts(&h, "Content-Type: ");
         buf_puts(&h, forced_type ? forced_type : status != 500 ? content_type(body) : "text/plain; charset=utf-8");
         buf_puts(&h, "\r\n");
+        if (forced_type == api_json_type) buf_puts(&h, "Cache-Control: no-store\r\n");
     }
     size_t n = status == 303 ? 0 : file_body ? file_len : strlen(body);
     snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", n);
@@ -1500,7 +1503,15 @@ char *pl_app_piece(const char *kind, List *l) {
     Buf b = {0};
     buf_puts(&b, "");
     kind = nz(kind);
-    if (!strcmp(kind, "page start")) {
+    if (!strcmp(kind, "api json")) {
+        forced_type = api_json_type;
+        const char *data = part(l, 0);
+        if (!strcmp(data, "null")) {
+            status = 404;
+            return pl_strdup("{\"error\":\"Not found\"}");
+        }
+        return pl_strdup(data);
+    } else if (!strcmp(kind, "page start")) {
         buf_puts(&b, "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
                      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>");
         put_html(&b, part(l, 1));

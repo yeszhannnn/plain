@@ -468,7 +468,7 @@ Backend (M15, M16, M18):
     09:00`; a job runs alone, has no visitor, and a failing run is reported)
 24. Live updates: a screen changes when its data does (server-sent events). (done: `/events`, not while typing)
 25. An API from the same description: `the app answers "/api/shards" with their shards as json`, and its
-    documentation made from it.
+    documentation made from it. (done: JSON GET routes, visitor data, and generated OpenAPI 3.1 docs)
 26. Webhooks and other services: receiving their calls; calling them with retries and time limits.
 27. Secrets and settings: `the setting "STRIPE_KEY"` from the environment, never printed or logged.
 28. Files sent by visitors, kept with limits on size and kind.

@@ -4843,6 +4843,22 @@ impl<'a> Parser<'a> {
         let n = toks.len();
         let k: Vec<&str> = toks.iter().map(|t| t.kind.as_str()).collect();
         let w = |i: usize, words: &[&str]| -> bool { i < n && toks[i].is_word(words) };
+        if w(0, &["app"]) && w(1, &["answers"]) {
+            if n < 6 || k[2] != "STR" || !w(3, &["with"]) || k[n - 1] != "ASJSON" {
+                return self.err("Write it like: the app answers \"/api/shards\" with the shards as json.");
+            }
+            let path = &toks[2].value;
+            if !path.strip_prefix("/api/").is_some_and(|tail| tail.split('/').all(|part| {
+                !part.is_empty() && part.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            })) {
+                return self.err("An app API address starts with /api/ and uses letters, digits, dashes and underscores in each part.");
+            }
+            let value = self.one_expr(&toks[4..n - 1], "this")?;
+            if !matches!(&value.k, Ex::Var(v) if v.scope == "global" || v.scope == "user") {
+                return self.err("An app API answers with a name the app already keeps, like the shards or their shards.");
+            }
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_api", vec![text(path), value]))))));
+        }
         if n >= 3 && w(0, &["app"]) && k[1] == "IS" && w(2, &["called"]) {
             if n != 4 || k[3] != "STR" {
                 return self.err("Write it like: the app is called \"Fit\".");
@@ -5763,10 +5779,15 @@ impl<'a> Parser<'a> {
         let mut kept_root: Vec<S> = Vec::new();
         let mut stored: Vec<(E, String, Kind, S)> = Vec::new();
         let mut onlys: Vec<S> = Vec::new();
+        let mut apis = Vec::new();
         for s in root {
             if let St::Eval(e) = &s.k {
                 if app_marker(e, "app_only").is_some() {
                     onlys.push(s.clone());
+                    continue;
+                }
+                if app_marker(e, "app_api").is_some() {
+                    apis.push(s.clone());
                     continue;
                 }
                 if let Some(args) = app_marker(e, "app_keeps") {
@@ -5794,6 +5815,9 @@ impl<'a> Parser<'a> {
                 }
                 if app_marker(e, "app_only").is_some() {
                     return Err(fail("Who can open a screen or tap a button is said once for the whole app, outside screens, taps and commands: only someone signed in can open the \"Today\" screen.".into(), &st));
+                }
+                if app_marker(e, "app_api").is_some() {
+                    return Err(fail("An app API is declared outside screens, taps and commands.".into(), &st));
                 }
             }
             for e in stmt_exprs(&st) {
@@ -6890,7 +6914,62 @@ impl<'a> Parser<'a> {
         let mut out = rest;
         out.extend(made);
         out.push(home);
-        Ok(self.keep_stored(out, &stored))
+        let mut out = self.keep_stored(out, &stored);
+        if apis.is_empty() {
+            return Ok(out);
+        }
+        let mut paths: Vec<String> = out.iter().filter_map(|s| {
+            let St::Handler { cond, .. } = &s.k else { return None };
+            let args = app_marker(cond, "web_is")?;
+            (text_value(&args[0]) == "GET").then(|| text_value(&args[1]))
+        }).collect();
+        let mut api_route = |path: &str, body: Vec<S>, source: &S| -> Res<()> {
+            let path_parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+            if paths.iter().any(|known| {
+                let parts: Vec<&str> = known.trim_matches('/').split('/').collect();
+                parts.len() == path_parts.len() && parts.iter().zip(&path_parts).all(|(a, b)| {
+                    a == b || (a.len() > 2 && a.starts_with('{') && a.ends_with('}'))
+                })
+            }) {
+                return Err(fail(format!("The app API address \"{}\" already has a GET rule.", path), source));
+            }
+            paths.push(path.to_owned());
+            let cond = builtin("web_is", vec![text("GET"), text(path)]);
+            out.push(at(St::Handler { cond, body: RefCell::new(body) }, source));
+            Ok(())
+        };
+        let reply = |value: E, src: &S| at(St::Reply { parts: vec![value], buttons: vec![] }, src);
+        let mut links = String::new();
+        for s in &apis {
+            let St::Eval(e) = &s.k else { unreachable!() };
+            let args = app_marker(e, "app_api").unwrap();
+            let path = text_value(&args[0]);
+            let value = &args[1];
+            let Ex::Var(v) = &value.k else { unreachable!() };
+            let app = self.app.as_ref().unwrap();
+            if app.accounts.is_some() && v.name == "accounts" {
+                return Err(fail("An app API can't publish the accounts list. Make a list with just the public fields first.".into(), s));
+            }
+            if let Some(said) = v.name.strip_prefix(USER).and_then(|n| app.keeps.get(n)) {
+                return Err(fail(format!("The app keeps {} for every visitor, so they are no one's own: write the {}, not their {}.", said, said, said), s));
+            }
+            let mut first = Vec::new();
+            if let Some(st) = starts.first().filter(|_| v.scope == "user") {
+                let started = self.app_var("__started", "their start");
+                let mut then = vec![at(St::Assign { target: started.clone(), expr: num(1) }, st)];
+                then.extend(start_body.iter().cloned());
+                first.push(at(St::If { cond: cmp("==", started, num(0)), then: body(then), else_: RefCell::new(None) }, st));
+            }
+            let data = builtin("api_data", vec![value.clone(), args[0].clone()]);
+            first.push(reply(piece("api json", vec![data]), s));
+            api_route(&path, first, s)?;
+            links.push_str(&format!("<li>GET <a href=\"{0}\">{0}</a></li>", path));
+        }
+        let docs = format!("<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\"><title>API</title><h1>API</h1><ul>{}</ul><p><a href=\"/openapi.json\">OpenAPI document</a></p></html>", links);
+        let source = &apis[0];
+        api_route("/api", vec![reply(text(&docs), source)], source)?;
+        api_route("/openapi.json", vec![reply(piece("api json", vec![builtin("api_schema", vec![])]), source)], source)?;
+        Ok(out)
     }
 
     /// At the start of each screen and tap of an app with accounts: the visitor's account as it is now (an admin may

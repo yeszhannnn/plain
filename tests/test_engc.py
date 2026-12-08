@@ -597,6 +597,40 @@ class Apps(unittest.TestCase):
         import re
         return [(a, b, re.sub(r"\d\d:\d\d", "hh:mm", c)) for a, b, c in got]
 
+    def test_json_api_in_every_mode(self):
+        program = os.path.join(self.FOLDER, "api.eng")
+        steps = [("GET", "/api/label", {}), ("POST", "/tap/mark", {"_back": "/home"}),
+                 ("GET", "/api/label", {}), ("NEW", "", {}), ("GET", "/api/label", {}),
+                 ("GET", "/api/shards", {}), ("GET", "/api/latest", {}), ("GET", "/api", {}),
+                 ("GET", "/openapi.json", {}), ("POST", "/api/shards", {})]
+        python = [sys.executable, os.path.join(ROOT, "engc.py")]
+        got = browse([*python, "run", program], steps, self.FOLDER)
+        media = "application/json; charset=utf-8"
+        self.assertEqual(got[0], (200, media, '"New visitor"'))
+        self.assertEqual(got[2], (200, media, '"Marked"'))
+        self.assertEqual(got[4], got[0])
+        self.assertEqual(got[5][:2], (200, media))
+        self.assertEqual(json.loads(got[5][2]), [{"name": "Alpha", "size": 12}])
+        self.assertEqual(got[6], (404, media, '{"error":"Not found"}'))
+        self.assertIn('<a href="/api/shards">/api/shards</a>', got[7][2])
+        self.assertEqual(got[8][:2], (200, media))
+        spec = json.loads(got[8][2])
+        self.assertEqual(spec["openapi"], "3.1.0")
+        self.assertEqual(spec["components"]["schemas"]["shard"]["properties"],
+                         {"name": {"type": "string"}, "size": {"type": "integer"}})
+        responses = spec["paths"]["/api/shards"]["get"]["responses"]
+        self.assertEqual(responses["200"]["content"]["application/json"]["schema"]["type"], "array")
+        self.assertIn("404", spec["paths"]["/api/latest"]["get"]["responses"])
+        self.assertEqual(got[9][0], 404)
+        for index, compiler in enumerate((python, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"api-{index}")
+            subprocess.run([*compiler, "build", program, "-o", exe], check=True, capture_output=True)
+            self.assertEqual(browse([exe], steps, self.FOLDER), got)
+        for command in ("core", "ir", "explain", "check", "fmt"):
+            a = subprocess.check_output([*python, command, program])
+            b = subprocess.check_output([PLAIN_RS, command, program])
+            self.assertEqual(a, b, command)
+
     def test_fitness_in_every_mode(self):
         program = os.path.join(self.FOLDER, "fitness.eng")
         got = self.masked(browse([sys.executable, os.path.join(ROOT, "engc.py"), "run", program], self.STEPS,
@@ -2849,6 +2883,22 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
 RECORD = ('a shard has a code and a name.\non the "Shards" screen\n  show a heading "Shards".\nthat\'s all.\n'
           'on the "Shard" screen for a shard in their shards by its code\n  show a heading the name of the shard.\n')
 APP_ERRORS = [
+    ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/data" with n as json.\n',
+     "An app API address starts with /api/"),
+    ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/api/data" with n.\n',
+     'Write it like: the app answers "/api/shards" with the shards as json.'),
+    ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/api/data" with 42 as json.\n',
+     "An app API answers with a name"),
+    ('set n to 1.\non the "Home" screen\n  the app answers "/api/data" with n as json.\nthat\'s all.\n',
+     "An app API is declared outside screens, taps and commands."),
+    ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/api/data" with n as json.\n'
+     'the app answers "/api/data" with n as json.\n', 'The app API address "/api/data" already has a GET rule.'),
+    ('set n to 1.\non the "API" screen, say "API".\nthe app answers "/api/data" with n as json.\n',
+     'The app API address "/api" already has a GET rule.'),
+    ('the app has accounts.\non the "Home" screen, say "Home".\n'
+     'the app answers "/api/data" with the accounts as json.\n', "An app API can't publish the accounts list."),
+    ('set work to 42, in the background.\non the "Home" screen, say "Home".\n'
+     'the app answers "/api/data" with work as json.\n', "An app API answers with data"),
     ('the app keeps notes.\non the "A" screen\n  for every n in their notes, say n.\nthat\'s all.\n',
      'The app keeps notes for every visitor, so they are no one\'s own: write the notes, not their notes.'),
     ('the app keeps notes and notes.\non the "A" screen\n  say "a".\nthat\'s all.\n', 'The app already keeps notes.'),

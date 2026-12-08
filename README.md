@@ -161,7 +161,7 @@ works the same on any phone or computer with a browser, with no JavaScript of it
 
 | | |
 |---|---|
-| apps | screens, cards, progress rings, stats, pictures, boxes to type in, choices, buttons, popups, a navigation bar, a theme and an accent color, a stylesheet of your own; the compiler checks every button has a tap and every screen named exists |
+| apps | screens, cards, progress rings, stats, pictures, boxes to type in, choices, buttons, popups, navigation, themes, custom stylesheets and JSON APIs with generated OpenAPI documentation |
 | values | whole numbers, decimals, exact numbers (`0.1 exactly + 0.2 exactly is 0.3 exactly`), text (UTF-8), yes/no, lists, tables, exact money in 8 currencies |
 | your own types | `a book has a title and a year`; kinds of kinds (`a dog is a kind of animal`), versions of a command for each kind; one-of kinds (`a shape is either a circle or a square`) whose commands must handle every choice; values that may be nothing only where the type says so (`a phone (text or nothing)`, `defaulting to`) |
 | functions | commands and functions written as phrases, recursion, generic functions, functions as values (`a function that turns x into x times 2`), your own adjectives (`a number is even if it mod 2 is 0`); command words can be names (`set output to 5`) |

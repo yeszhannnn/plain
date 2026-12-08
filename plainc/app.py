@@ -132,6 +132,16 @@ def app_sentence(p, toks):
     from .parser import is_word, strip_commas
     app = p.app
     k = [t.kind for t in toks]
+    if len(toks) >= 2 and is_word(toks[0], "app") and is_word(toks[1], "answers"):
+        if len(toks) < 6 or k[2] != "STR" or not is_word(toks[3], "with") or k[-1] != "ASJSON":
+            p.err('Write it like: the app answers "/api/shards" with the shards as json.')
+        path = toks[2].value
+        if not re.fullmatch(r"/api(?:/[a-zA-Z0-9_-]+)+", path):
+            p.err('An app API address starts with /api/ and uses letters, digits, dashes and underscores in each part.')
+        value = p.one_expr(toks[4:-1])
+        if not isinstance(value, Var) or value.scope not in ("global", "user"):
+            p.err('An app API answers with a name the app already keeps, like the shards or their shards.')
+        return p.at(Eval(Builtin("app_api", [Text(path), value])))
     if len(toks) >= 3 and is_word(toks[0], "app") and k[1] == "IS" and is_word(toks[2], "called"):
         if len(toks) != 4 or k[3] != "STR":
             p.err('Write it like: the app is called "Fit".')
@@ -928,10 +938,12 @@ def lower(root, p):
         raise EngError(msg, node.line, node.file)
 
     # the app keeps shards: one list every visitor shares, empty at first
-    kept_root, stored, onlys = [], {}, []
+    kept_root, stored, onlys, apis = [], {}, [], []
     for s in root:
         if isinstance(s, Eval) and is_app_marker(s.expr, "app_only"):
             onlys.append(s)
+        elif isinstance(s, Eval) and is_app_marker(s.expr, "app_api"):
+            apis.append(s)
         elif isinstance(s, Eval) and is_app_marker(s.expr, "app_keeps"):
             for v in s.expr.args:
                 a = Assign(v, ListLit([]))
@@ -968,6 +980,8 @@ def lower(root, p):
         return out
 
     for st in walk_stmts(root):
+        if isinstance(st, Eval) and is_app_marker(st.expr, "app_api"):
+            fail("An app API is declared outside screens, taps and commands.", st)
         if isinstance(st, Eval) and is_app_marker(st.expr, "app_keeps"):
             fail('What the app keeps is said once for the whole app, outside screens, taps and commands: '
                  'the app keeps shards.', st)
@@ -1516,4 +1530,37 @@ def lower(root, p):
     start = Text(names[home_name])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
                       [at(Eval(Builtin("redirect", [start])), homes[0])]), homes[0])
-    return keep_stored(rest + made + [home])
+    out = keep_stored(rest + made + [home])
+    if not apis:
+        return out
+
+    from .values import path_match
+    routes = [s.cond.args[1].value for s in out if isinstance(s, Handler) and
+              is_app_marker(s.cond, "web_is") and s.cond.args[0].value == "GET"]
+
+    def api_route(path, body, src):
+        if any(path_match(route, path) is not None for route in routes):
+            fail(f'The app API address "{path}" already has a GET rule.', src)
+        routes.append(path)
+        out.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), body), src))
+
+    links = []
+    for s in apis:
+        address, value = s.expr.args
+        if app["accounts"] is not None and value.name == "accounts":
+            fail("An app API can't publish the accounts list. Make a list with just the public fields first.", s)
+        if value.scope == "user" and value.name[len(USER):] in app["keeps"]:
+            said = app["keeps"][value.name[len(USER):]]
+            fail(f'The app keeps {said} for every visitor, so they are no one\'s own: write the {said}, not their {said}.', s)
+        first = []
+        if value.scope == "user" and starts:
+            first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
+                            starts[0]))
+        out_body = first + [at(Reply([piece("api json", [Builtin("api_data", [value, address])])]), s)]
+        api_route(address.value, out_body, s)
+        links.append(f'<li>GET <a href="{address.value}">{address.value}</a></li>')
+    docs = '<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>API</title><h1>API</h1><ul>' + \
+        "".join(links) + '</ul><p><a href="/openapi.json">OpenAPI document</a></p></html>'
+    api_route("/api", [at(Reply([Text(docs)]), apis[0])], apis[0])
+    api_route("/openapi.json", [at(Reply([piece("api json", [Builtin("api_schema", [])])]), apis[0])], apis[0])
+    return out

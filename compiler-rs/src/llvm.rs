@@ -1266,12 +1266,13 @@ impl<'a> Gen<'a> {
                 let v = self.conv(a, at.as_ref().unwrap(), &fl);
                 self.call("ptr", "pl_decimals", &format!("double {}, i64 {}", v, vs[1]))
             }
-            "to_json" => {
+            "to_json" | "api_data" => {
                 let at = at.unwrap();
                 let s = self.to_slot(a, &at);
                 let d = self.desc(&at);
                 self.call("ptr", "pl_to_json", &format!("i64 {}, ptr {}", s, d))
             }
+            "api_schema" => self.string(&self.types.api_schema.clone()),
             "post" => {
                 let at = at.unwrap();
                 let body = if atn == "Text" {
