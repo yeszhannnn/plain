@@ -61,9 +61,28 @@ fn remote(host: &str) -> Command {
 
 fn service_file(name: &str, secure: bool) -> String {
     let (scheme, tls) = if secure { ("https", " --insecure") } else { ("http", "") };
-    format!(
-        "[Unit]\nDescription=Plain site {name}\nAfter=network-online.target\nWants=network-online.target\n\n+         [Service]\nType=simple\nDynamicUser=yes\nStateDirectory={name}\nWorkingDirectory=/var/lib/{name}\n+         Environment=PORT=8080\nEnvironmentFile=-/etc/plain/{name}.env\nExecStart=/opt/{name}/app\n+         ExecStartPost=/bin/sh -c 'exec curl --fail --silent --show-error --max-time 3 --retry 6 --retry-connrefused{tls} {scheme}://127.0.0.1:$${{PORT:-8080}}/health'\n+         Restart=on-failure\nRestartSec=2\nNoNewPrivileges=yes\nPrivateTmp=yes\n\n+         [Install]\nWantedBy=multi-user.target\n"
-    )
+    format!(r#"[Unit]
+Description=Plain site {name}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory={name}
+WorkingDirectory=/var/lib/{name}
+Environment=PORT=8080
+EnvironmentFile=-/etc/plain/{name}.env
+ExecStart=/opt/{name}/app
+ExecStartPost=/bin/sh -c 'exec curl --fail --silent --show-error --max-time 3 --retry 6 --retry-connrefused{tls} {scheme}://127.0.0.1:$${{PORT:-8080}}/health'
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+"#)
 }
 
 fn host_part(text: &str) -> bool {

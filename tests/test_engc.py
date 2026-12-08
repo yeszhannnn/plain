@@ -1525,6 +1525,8 @@ class Sites(unittest.TestCase):
                 server_thread.join()
 
     def test_deploy_uses_ssh_scp_systemd_and_health_check(self):
+        import configparser
+
         if not os.path.exists(PLAIN_RS):
             self.skipTest("needs the Rust compiler")
         with tempfile.TemporaryDirectory(dir=BUILD) as folder:
@@ -1557,13 +1559,17 @@ cp "$5" "$DEPLOY_TEST_DIR/unit"
             self.assertTrue(ssh_stage.endswith("user@host.example mktemp -d /tmp/plain-XXXXXXXX"))
             self.assertTrue(scp.endswith("user@host.example:/tmp/plain-1234AbCD/"))
             self.assertTrue(ssh_install.endswith("user@host.example sh -s -- /tmp/plain-1234AbCD plain-site"))
+            unit = configparser.ConfigParser(interpolation=None)
             with open(os.path.join(folder, "unit")) as f:
-                unit = f.read()
-            self.assertIn("ExecStart=/opt/plain-site/app", unit)
-            self.assertIn("DynamicUser=yes", unit)
-            self.assertIn("http://127.0.0.1:$${PORT:-8080}/health", unit)
+                unit.read_file(f)
+            self.assertEqual(unit.sections(), ["Unit", "Service", "Install"])
+            self.assertEqual(unit["Service"]["ExecStart"], "/opt/plain-site/app")
+            self.assertTrue(unit["Service"].getboolean("DynamicUser"))
+            self.assertIn("http://127.0.0.1:$${PORT:-8080}/health", unit["Service"]["ExecStartPost"])
+            self.assertEqual(unit["Install"]["WantedBy"], "multi-user.target")
             with open(os.path.join(folder, "install")) as f:
                 install = f.read()
+            subprocess.run(["sh", "-n"], text=True, input=install, check=True, capture_output=True)
             self.assertIn('systemctl restart "$service.service"', install)
             self.assertIn("previous-unit", install)
             rejected = subprocess.run([PLAIN_RS, "deploy", filename, "user@host;exit"], cwd=folder, env=env,
