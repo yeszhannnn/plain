@@ -1182,6 +1182,16 @@ impl<'a> Gen<'a> {
             "request_header" => self.call("ptr", "pl_request_header", &format!("ptr {}", a)),
             "web_signature" => self.truthy("pl_web_signature", &format!("ptr {}, ptr {}", a, vs[1])),
             "web_csrf" => self.truthy("pl_web_csrf", ""),
+            "form_token" => self.call("ptr", "pl_current_form_token", ""),
+            "https" => {
+                self.call("void", "pl_enable_https", &format!("ptr {}, ptr {}", a, vs[1]));
+                "0".into()
+            }
+            "signin_allowed" => self.truthy("pl_signin_allowed", &format!("ptr {}", a)),
+            "signin_result" => {
+                self.call("void", "pl_signin_result", &format!("ptr {}, i1 {}", a, vs[1]));
+                "0".into()
+            }
             "web_status" => {
                 self.call("void", "pl_web_status", &format!("i64 {}", a));
                 "0".into()

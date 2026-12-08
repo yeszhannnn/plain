@@ -2206,6 +2206,23 @@ impl Checker {
             "kind_name" | "error_kind" => Ok(text_t()),
             "web_is" | "every" | "web_csrf" => Ok(boolean()),
             "enable_uploads" => Ok(int()),
+            "https" => {
+                if !self.site {
+                    return self.fail("HTTPS needs a site or an app with a request rule.");
+                }
+                Ok(int())
+            }
+            "signin_allowed" | "signin_result" => {
+                self.eq(&a0, &text_t(), m("The sign-in name must be text."))?;
+                Ok(if n == "signin_allowed" { boolean() } else { int() })
+            }
+            "form_token" => {
+                if !self.site {
+                    return self.fail("\"the form token\" works inside a site or app request.");
+                }
+                self.bot_word("the form token")?;
+                Ok(text_t())
+            }
             "has_upload" => Ok(boolean()),
             "keep_upload" => Ok(text_t()),
             "form_choice" => {

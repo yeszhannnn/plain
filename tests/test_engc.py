@@ -1411,6 +1411,124 @@ class Apps(unittest.TestCase):
 
 
 class Sites(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a test certificate")
+    def test_https_redirect_and_secure_cookie_in_every_mode(self):
+        import http.client
+        import ssl
+
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                            "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost",
+                            "-keyout", "key.pem", "-out", "cert.pem"],
+                           cwd=folder, check=True, capture_output=True)
+            filename = os.path.join(folder, "serve.eng")
+            with open(filename, "w") as f:
+                f.write('the site uses HTTPS with the certificate "cert.pem" and the key "key.pem".\n'
+                        'when someone opens "/home", reply the form token.\n')
+            py = [sys.executable, os.path.join(ROOT, "engc.py")]
+            commands = [[*py, "run", filename]]
+            for i, compiler in enumerate((py, [PLAIN_RS])):
+                exe = os.path.join(folder, f"serve-{i}")
+                subprocess.run([*compiler, "build", filename, "-o", exe], check=True, capture_output=True)
+                subprocess.run([*compiler, "fmt", filename, "--check"], check=True, capture_output=True)
+                commands.append([exe])
+            for command in ("core", "ir", "explain", "check"):
+                self.assertEqual(subprocess.check_output([*py, command, filename]),
+                                 subprocess.check_output([PLAIN_RS, command, filename]), command)
+
+            trust = ssl.create_default_context(cafile=os.path.join(folder, "cert.pem"))
+            for cmd in commands:
+                with self.subTest(command=cmd), subprocess.Popen(
+                        cmd, cwd=folder, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="1", PLAIN_PUBLIC_ORIGIN=""),
+                        stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True) as proc:
+                    try:
+                        startup = proc.stderr.readline().strip()
+                        self.assertIn("https://localhost:", startup)
+                        port = int(startup.rsplit(":", 1)[-1])
+                        conn = http.client.HTTPConnection("localhost", port, timeout=5)
+                        conn.request("GET", "/home?x=1", headers={"Host": "untrusted.example"})
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, 308)
+                            self.assertEqual(response.getheader("Location"), f"https://localhost:{port}/home?x=1")
+                            self.assertIsNone(response.getheader("Strict-Transport-Security"))
+                        conn.close()
+                        conn = http.client.HTTPSConnection("localhost", port, timeout=5, context=trust)
+                        conn.request("GET", "/home?x=1")
+                        with conn.getresponse() as response:
+                            self.assertEqual(response.status, 200)
+                            self.assertEqual(response.read().decode(), response.getheader("X-Plain-CSRF"))
+                            self.assertEqual(response.getheader("Strict-Transport-Security"), "max-age=31536000")
+                            self.assertIn("; Secure", response.getheader("Set-Cookie"))
+                        conn.close()
+                        self.assertEqual(proc.wait(timeout=5), 0)
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+
+    def test_app_signin_audit_and_lockout_in_every_mode(self):
+        import http.client
+        from urllib.parse import urlencode
+
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            filename = os.path.join(folder, "accounts.eng")
+            with open(filename, "w") as f:
+                f.write('the app has accounts.\non the "Home" screen, say "Welcome".\n')
+            py = [sys.executable, os.path.join(ROOT, "engc.py")]
+            commands = [[*py, "run", filename]]
+            for i, compiler in enumerate((py, [PLAIN_RS])):
+                exe = os.path.join(folder, f"accounts-{i}")
+                subprocess.run([*compiler, "build", filename, "-o", exe], check=True, capture_output=True)
+                commands.append([exe])
+            for cmd in commands:
+                with self.subTest(command=cmd), subprocess.Popen(
+                        cmd, cwd=folder, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="12"),
+                        stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True) as proc:
+                    try:
+                        startup = proc.stderr.readline().strip()
+                        self.assertIn("http://localhost:", startup)
+                        port = int(startup.rsplit(":", 1)[-1])
+                        cookie, token = "", ""
+
+                        def request(path, form=None):
+                            nonlocal cookie, token
+                            conn = http.client.HTTPConnection("localhost", port, timeout=5)
+                            try:
+                                headers = {"Cookie": cookie, "X-Plain-CSRF": token,
+                                           "Content-Type": "application/x-www-form-urlencoded"}
+                                conn.request("GET" if form is None else "POST", path,
+                                             body=None if form is None else urlencode(form), headers=headers)
+                                with conn.getresponse() as response:
+                                    if response.getheader("Set-Cookie"):
+                                        cookie = response.getheader("Set-Cookie").split(";", 1)[0]
+                                    token = response.getheader("X-Plain-CSRF")
+                                    return response.status, response.getheader("Location"), response.read()
+                            finally:
+                                conn.close()
+
+                        self.assertEqual(request("/sign-up")[0], 200)
+                        self.assertEqual(request("/tap/create-account", {"_back": "/sign-up", "f-newemail": "foo@example.com",
+                                                                         "f-newpassword": "fresh password"})[0], 303)
+                        self.assertEqual(request("/tap/sign-out", {"_back": "/sign-in"})[0], 303)
+                        signin = {"_back": "/sign-in", "f-login": "FOO@example.com", "f-password": "fresh password"}
+                        self.assertEqual(request("/tap/sign-in", signin)[:2], (303, "/"))
+                        self.assertEqual(request("/tap/sign-out", {"_back": "/sign-in"})[0], 303)
+                        for password in ["wrong password"] * 5 + ["fresh password"]:
+                            self.assertEqual(request("/tap/sign-in", dict(signin, **{"f-password": password}))[:2],
+                                             (303, "/sign-in"))
+                        self.assertIn(b"The email or the password is wrong.", request("/sign-in")[2])
+                        _, audit = proc.communicate(timeout=5)
+                        self.assertEqual(proc.returncode, 0)
+                        self.assertNotIn("password", audit)
+                        records = [json.loads(line) for line in audit.splitlines()]
+                        self.assertEqual([r["result"] for r in records], ["success"] + ["failure"] * 5 + ["locked"])
+                        for record in records:
+                            self.assertEqual((record["event"], record["account"], record["address"]),
+                                             ("signin", "foo@example.com", "127.0.0.1"))
+                            self.assertRegex(record["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+                    finally:
+                        if proc.poll() is None:
+                            proc.kill()
+
     def test_signed_webhook_in_every_mode(self):
         import hmac
         from urllib.error import HTTPError
@@ -3471,6 +3589,12 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'the site uses HTTPS with the certificate "cert.pem".\n',
+    'the site uses HTTPS with the certificate "cert.pem" and the key "key.pem".\n',
+    'the site uses HTTPS with the certificate "cert.pem" and the key "key.pem".\n'
+    'the app uses HTTPS with the certificate "other.pem" and the key "key.pem".\n'
+    'when someone opens "/", reply "hi".\n',
+    'say the form token.\n',
     'send an email to "reader@example.com" with the subject 42 saying "Hi".\n',
     'send an email to "reader@example.com" saying "Hi".\n',
     'say the setting "TOKEN".\n',

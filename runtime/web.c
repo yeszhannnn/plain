@@ -25,6 +25,8 @@
 #include <unistd.h>
 
 #include "json.h"
+#define PL_WITH_TLS
+#include "libs.h"
 
 #ifndef MSG_NOSIGNAL /* macOS: a visitor who leaves mid-answer must not stop the site, so SIGPIPE is ignored instead */
 #define MSG_NOSIGNAL 0
@@ -50,17 +52,23 @@ char *pl_new_id(const char *prefix);
 static int server = -1, left, stopped;
 static int active_connections;
 static unsigned char csrf_key[32];
+static SSL_CTX *tls_context;
+static const char *redirect_origin;
+static char default_origin[64];
 
 /* Live: an app's open pages listen at /events (server-sent events) and come again when what every visitor shares
    changes: a tap that changes it (a POST rule of kind 2), or work on a schedule. live_version counts the changes;
    pages carry it (data-live), so a page that is already new is left alone. */
 static int64_t live_version;
 static int is_app;               /* an app's page was drawn: /events is answered */
-static int *watchers, nwatchers, watchers_room;   /* under mu */
+typedef struct { int fd; SSL *ssl; } Watcher;
+static Watcher *watchers;
+static int nwatchers, watchers_room;   /* under mu */
 
 /* requests that have fully arrived, oldest first; answers still being sent */
 typedef struct Arrived {
     int fd;
+    SSL *ssl;
     uint32_t address;
     Buf data;
     struct Arrived *next;
@@ -83,6 +91,8 @@ typedef struct {
 
 typedef struct {
     int client, handled, replies, status, nfields;
+    SSL *ssl;
+    uint32_t address;
     int lock;                    /* what the rule may change (pl_rules_lock), or -1 before a rule matched */
     int stripe;                  /* the visitor's lock */
     int live;                    /* the rule changed what every visitor shares: tell the pages that are open */
@@ -131,6 +141,29 @@ static char *url_decode(const char *s, size_t n, int plus);
 
 void pl_serve_files(const char *dir) { files_dir = pl_strdup(nz(dir)); }
 void pl_enable_uploads(void) { uploads_enabled = 1; }
+
+void pl_enable_https(const char *cert, const char *key) {
+    if (!pl_load_tls()) pl_fail_kind("https", "HTTPS needs the OpenSSL shared library.");
+    tls_context = pl_tls.ctx_new(pl_tls.server_method());
+    if (!tls_context || !pl_tls.ctx_ctrl(tls_context, 123, 0x0303, NULL) || /* minimum TLS version 1.2 */
+        !pl_tls.certificate(tls_context, cert) || !pl_tls.private_key(tls_context, key, 1) ||
+        !pl_tls.check_key(tls_context))
+        pl_fail_kind("https", "I couldn't load the HTTPS certificate and key.");
+    const char *origin = getenv("PLAIN_PUBLIC_ORIGIN");
+    if (origin && *origin) {
+        if (strncmp(origin, "https://", 8) || !origin[8]) pl_fail_kind("https", "PLAIN_PUBLIC_ORIGIN must be an HTTPS origin.");
+        const char *p = origin + 8;
+        size_t host = strspn(p, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-");
+        p += host;
+        if (*p == ':') {
+            size_t digits = strspn(++p, "0123456789");
+            if (!digits || digits > 5) pl_fail_kind("https", "PLAIN_PUBLIC_ORIGIN must be an HTTPS origin.");
+            p += digits;
+        }
+        if (!host || *p) pl_fail_kind("https", "PLAIN_PUBLIC_ORIGIN must be an HTTPS origin.");
+        redirect_origin = pl_strdup(origin);
+    }
+}
 
 static int serve_upload(void) {
     const char *name = path + sizeof(UPLOAD_PREFIX) - 1;
@@ -457,6 +490,7 @@ char *pl_keep_upload(const char *name, int64_t max, const char *kinds) {
 static void *accept_loop(void *unused);
 
 static const char *current_token(void) { return rq ? rq->token : ""; }
+const char *pl_current_form_token(void) { return current_token(); }
 static const char *current_nonce(void) { return rq ? rq->nonce : ""; }
 
 static void make_token(void) {
@@ -465,7 +499,93 @@ static void make_token(void) {
     pl_hmac_sha256_hex(csrf_key, sizeof csrf_key, id, (size_t)n, rq->token);
 }
 
-static void close_connection(int fd) {
+typedef struct {
+    char key[65];
+    double expires;
+    int attempts;
+} SignIn;
+static SignIn signins[1024];
+static pthread_mutex_t signin_lock = PTHREAD_MUTEX_INITIALIZER;
+char *pl_trim(const char *s);
+
+static SignIn *signin_for(const char *name, double now) {
+    char key[65];
+    pl_hmac_sha256_hex(csrf_key, sizeof csrf_key, name, strlen(name), key);
+    SignIn *vacant = NULL;
+    for (size_t i = 0; i < sizeof signins / sizeof *signins; i++) {
+        SignIn *entry = &signins[i];
+        if (entry->expires > now && !strcmp(entry->key, key)) return entry;
+        if (!vacant && entry->expires <= now) vacant = entry;
+    }
+    if (vacant) {
+        memcpy(vacant->key, key, sizeof key);
+        vacant->expires = now + 300;
+        vacant->attempts = 0;
+    }
+    return vacant;
+}
+
+static void signin_log(const char *name, const char *result) {
+    char stamp[32], address[INET_ADDRSTRLEN] = "", account[255];
+    time_t seconds = time(NULL);
+    struct tm utc;
+    gmtime_r(&seconds, &utc);
+    strftime(stamp, sizeof stamp, "%Y-%m-%dT%H:%M:%SZ", &utc);
+    inet_ntop(AF_INET, &rq->address, address, sizeof address);
+    size_t n = strlen(name);
+    if (n >= sizeof account) {
+        n = sizeof account - 1;
+        while (n && ((unsigned char)name[n] & 0xc0) == 0x80) n--;
+    }
+    memcpy(account, name, n);
+    account[n] = 0;
+    Buf log = {0};
+    buf_puts(&log, "{\"event\":\"signin\",\"time\":");
+    json_text(&log, stamp);
+    buf_puts(&log, ",\"account\":");
+    json_text(&log, account);
+    buf_puts(&log, ",\"address\":");
+    json_text(&log, address);
+    buf_puts(&log, ",\"result\":");
+    json_text(&log, result);
+    buf_putc(&log, '}');
+    fprintf(stderr, "%s\n", log.p);
+}
+
+static double signin_now(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + now.tv_nsec / 1e9;
+}
+
+int32_t pl_signin_allowed(const char *name) {
+    const char *account = pl_lower(pl_trim(name));
+    pthread_mutex_lock(&signin_lock);
+    SignIn *entry = signin_for(account, signin_now());
+    int ok = entry && entry->attempts < 5;
+    if (ok) entry->attempts++;
+    pthread_mutex_unlock(&signin_lock);
+    if (!ok) signin_log(account, "locked");
+    return ok;
+}
+
+void pl_signin_result(const char *name, _Bool success) {
+    const char *account = pl_lower(pl_trim(name));
+    if (success) {
+        pthread_mutex_lock(&signin_lock);
+        SignIn *entry = signin_for(account, signin_now());
+        if (entry) entry->expires = 0;
+        pthread_mutex_unlock(&signin_lock);
+    }
+    signin_log(account, success ? "success" : "failure");
+}
+
+static void close_connection(int fd, SSL *ssl) {
+    if (ssl) {
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        pl_tls.shutdown(ssl);
+        pl_tls.free(ssl);
+    }
     close(fd);
     __atomic_sub_fetch(&active_connections, 1, __ATOMIC_RELAXED);
 }
@@ -496,38 +616,41 @@ void pl_web_start(int n, const char **names, const char **descs) {
     }
     socklen_t len = sizeof a;
     getsockname(server, (struct sockaddr *)&a, &len);
+    snprintf(default_origin, sizeof default_origin, "https://localhost:%d", ntohs(a.sin_port));
 #ifdef PL_IGNORE_SIGPIPE
     signal(SIGPIPE, SIG_IGN);
+#else
+    if (tls_context) signal(SIGPIPE, SIG_IGN);
 #endif
-    fprintf(stderr, "The site is running at http://localhost:%d\n", ntohs(a.sin_port));
+    fprintf(stderr, "The site is running at %s://localhost:%d\n", tls_context ? "https" : "http", ntohs(a.sin_port));
     pthread_t t;
     pthread_create(&t, NULL, accept_loop, NULL);
     pthread_detach(t);
 }
 
-static void send_all(int fd, const char *s, size_t n) {
+static void send_all(int fd, SSL *ssl, const char *s, size_t n) {
     while (n) {
-        ssize_t w = send(fd, s, n, MSG_NOSIGNAL);
-        if (w < 0 && errno == EINTR) continue;     /* the collector stopped this thread for a moment */
+        ssize_t w = ssl ? pl_tls.write(ssl, s, (int)n) : send(fd, s, n, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR && (!ssl || pl_tls.error(ssl, (int)w) == 5)) continue;
         if (w <= 0) return;
         s += w, n -= (size_t)w;
     }
 }
 
 /* recv, again when the collector's signal cut it short (a socket with a time limit is not restarted by itself) */
-static ssize_t receive(int fd, char *into, size_t n) {
+static ssize_t receive(int fd, SSL *ssl, char *into, size_t n) {
     ssize_t got;
-    do got = recv(fd, into, n, 0);
-    while (got < 0 && errno == EINTR);
+    do got = ssl ? pl_tls.read(ssl, into, (int)n) : recv(fd, into, n, 0);
+    while (got < 0 && errno == EINTR && (!ssl || pl_tls.error(ssl, (int)got) == 5));
     return got;
 }
 
-static void refuse_connection(int fd, const char *status_line, const char *extra) {
+static void refuse_connection(int fd, SSL *ssl, const char *status_line, const char *extra) {
     char reply[256];
     int n = snprintf(reply, sizeof reply, "HTTP/1.1 %s\r\nContent-Length: 0\r\nConnection: close\r\n%s\r\n",
                      status_line, extra);
-    send_all(fd, reply, (size_t)n);
-    close_connection(fd);
+    send_all(fd, ssl, reply, (size_t)n);
+    close_connection(fd, ssl);
 }
 
 static int within_rate(uint32_t address) {
@@ -554,32 +677,77 @@ static int within_rate(uint32_t address) {
     return ok;
 }
 
+static void redirect_to_https(int fd, const char *request) {
+    const char *target = strchr(request, ' ');
+    const char *end = target ? strchr(++target, ' ') : NULL;
+    size_t n = end ? (size_t)(end - target) : 0;
+    int safe = n > 0 && target[0] == '/' && (n == 1 || target[1] != '/');
+    for (size_t i = 0; i < n && safe; i++)
+        if ((unsigned char)target[i] < 33 || (unsigned char)target[i] > 126) safe = 0;
+    Buf reply = {0};
+    buf_puts(&reply, "HTTP/1.1 308 Permanent Redirect\r\nLocation: ");
+    buf_puts(&reply, redirect_origin ? redirect_origin : default_origin);
+    buf_put(&reply, safe ? target : "/", safe ? n : 1);
+    buf_puts(&reply, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    send_all(fd, NULL, reply.p, reply.n);
+    close_connection(fd, NULL);
+}
+
 /* a whole request: the head, and as much body as Content-Length says (a visitor gets 15 seconds) */
 static void *read_request(void *arg) {
     Arrived *a = arg;
     struct timeval limit = {15, 0};
     setsockopt(a->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     setsockopt(a->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
+    if (tls_context) {
+        unsigned char first;
+        ssize_t n;
+        do n = recv(a->fd, &first, 1, MSG_PEEK);
+        while (n < 0 && errno == EINTR);
+        if (n <= 0) {
+            close_connection(a->fd, NULL);
+            GC_FREE(a);
+            return NULL;
+        }
+        if (first == 0x16) {
+            a->ssl = pl_tls.new_connection(tls_context);
+            int ok = a->ssl && pl_tls.set_fd(a->ssl, a->fd);
+            if (ok) {
+                do ok = pl_tls.accept(a->ssl);
+                while (ok < 0 && errno == EINTR && pl_tls.error(a->ssl, ok) == 5);
+            }
+            if (ok != 1) {
+                close_connection(a->fd, a->ssl);
+                GC_FREE(a);
+                return NULL;
+            }
+        }
+    }
     if (!within_rate(a->address)) {
-        refuse_connection(a->fd, "429 Too Many Requests", "Retry-After: 1\r\n");
+        refuse_connection(a->fd, a->ssl, "429 Too Many Requests", "Retry-After: 1\r\n");
         GC_FREE(a);
         return NULL;
     }
     char chunk[8192];
     char *end = NULL;
     while (!end && a->data.n < 65536) {
-        ssize_t got = receive(a->fd, chunk, sizeof chunk);
+        ssize_t got = receive(a->fd, a->ssl, chunk, sizeof chunk);
         if (got <= 0) break;
         buf_put(&a->data, chunk, (size_t)got);
         end = strstr(a->data.p, "\r\n\r\n");
     }
     if (!end) {
-        if (a->data.n >= 65536) refuse_connection(a->fd, "431 Request Header Fields Too Large", "");
-        else close_connection(a->fd);
+        if (a->data.n >= 65536) refuse_connection(a->fd, a->ssl, "431 Request Header Fields Too Large", "");
+        else close_connection(a->fd, a->ssl);
         GC_FREE(a);
         return NULL;
     }
     size_t head = (size_t)(end - a->data.p) + 4, want = 0;
+    if (tls_context && !a->ssl && head <= 65536) {
+        redirect_to_https(a->fd, a->data.p);
+        GC_FREE(a);
+        return NULL;
+    }
     int length = 0, invalid = 0;
     for (char *p = a->data.p; p < end; p = strstr(p, "\r\n") + 2) {
         if (!strncasecmp(p, "Transfer-Encoding:", 18)) invalid = 1;
@@ -596,18 +764,18 @@ static void *read_request(void *arg) {
         if (!strstr(p, "\r\n")) break;
     }
     if (head > 65536 || invalid || want > MAX_BODY) {
-        refuse_connection(a->fd, invalid ? "400 Bad Request" : head > 65536 ?
+        refuse_connection(a->fd, a->ssl, invalid ? "400 Bad Request" : head > 65536 ?
                           "431 Request Header Fields Too Large" : "413 Content Too Large", "");
         GC_FREE(a);
         return NULL;
     }
     while (a->data.n - head < want) {
-        ssize_t got = receive(a->fd, chunk, sizeof chunk);
+        ssize_t got = receive(a->fd, a->ssl, chunk, sizeof chunk);
         if (got <= 0) break;
         buf_put(&a->data, chunk, (size_t)got);
     }
     if (a->data.n - head < want) {
-        close_connection(a->fd);
+        close_connection(a->fd, a->ssl);
         GC_FREE(a);
         return NULL;
     }
@@ -628,7 +796,7 @@ static void *accept_loop(void *unused) {
         int fd = accept(server, (struct sockaddr *)&addr, &len);
         if (fd < 0) continue;
         if (__atomic_add_fetch(&active_connections, 1, __ATOMIC_RELAXED) > 256) {
-            close_connection(fd);
+            close_connection(fd, NULL);
             continue;
         }
         Arrived *a = GC_MALLOC_UNCOLLECTABLE(sizeof *a);
@@ -637,7 +805,7 @@ static void *accept_loop(void *unused) {
         pthread_t t;
         if (pthread_create(&t, NULL, read_request, a) == 0) pthread_detach(t);
         else {
-            close_connection(fd);
+            close_connection(fd, NULL);
             GC_FREE(a);
         }
     }
@@ -646,6 +814,7 @@ static void *accept_loop(void *unused) {
 
 typedef struct {
     int fd;
+    SSL *ssl;
     Buf head;
     char *body;
     size_t n;
@@ -653,9 +822,9 @@ typedef struct {
 
 static void *send_answer(void *arg) {
     Answer *w = arg;
-    send_all(w->fd, w->head.p, w->head.n);
-    send_all(w->fd, w->body, w->n);
-    close_connection(w->fd);
+    send_all(w->fd, w->ssl, w->head.p, w->head.n);
+    send_all(w->fd, w->ssl, w->body, w->n);
+    close_connection(w->fd, w->ssl);
     GC_FREE(w);
     pthread_mutex_lock(&mu);
     sending--;
@@ -682,6 +851,7 @@ static void respond(void) {
                          status == 500 ? "Internal Server Error" : "Response";
     Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
     w->fd = client;
+    w->ssl = rq->ssl;
     Buf h = {0};
     char line[160];
     snprintf(line, sizeof line, "HTTP/1.1 %d %s\r\n", status, reason);
@@ -697,10 +867,11 @@ static void respond(void) {
     buf_puts(&h, "'; style-src-attr 'unsafe-inline'\r\nX-Plain-CSRF: ");
     buf_puts(&h, rq->token);
     buf_puts(&h, "\r\n");
+    if (rq->ssl) buf_puts(&h, "Strict-Transport-Security: max-age=31536000\r\n");
     if (cookie) {
         buf_puts(&h, "Set-Cookie: plain_id=");
         buf_puts(&h, cookie);
-        buf_puts(&h, "; Path=/; HttpOnly; SameSite=Lax\r\n");
+        buf_puts(&h, rq->ssl ? "; Path=/; HttpOnly; SameSite=Lax; Secure\r\n" : "; Path=/; HttpOnly; SameSite=Lax\r\n");
     }
     if (status == 303) {
         buf_puts(&h, "Location: ");
@@ -731,12 +902,14 @@ static void respond(void) {
 static void live_send(const char *msg) {
     size_t n = strlen(msg);
     for (int i = 0; i < nwatchers;) {
-        ssize_t w = send(watchers[i], msg, n, MSG_NOSIGNAL | MSG_DONTWAIT);
-        if (w == (ssize_t)n || (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
+        Watcher wire = watchers[i];
+        ssize_t w = wire.ssl ? pl_tls.write(wire.ssl, msg, (int)n) :
+                               send(wire.fd, msg, n, MSG_NOSIGNAL | MSG_DONTWAIT);
+        if (w == (ssize_t)n || (!wire.ssl && w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR))) {
             i++;
             continue;
         }
-        close_connection(watchers[i]);
+        close_connection(wire.fd, wire.ssl);
         watchers[i] = watchers[--nwatchers];
     }
 }
@@ -774,9 +947,12 @@ static void start_pings(void) {
 static void live_watch(void) {
     char head[320];
     snprintf(head, sizeof head,
-             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n\r\n"
-             "retry: 2000\n\ndata: %lld\n\n", (long long)__atomic_load_n(&live_version, __ATOMIC_SEQ_CST));
-    send_all(client, head, strlen(head));
+             "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\n"
+             "%s\r\nretry: 2000\n\ndata: %lld\n\n",
+             rq->ssl ? "Strict-Transport-Security: max-age=31536000\r\n" : "",
+             (long long)__atomic_load_n(&live_version, __ATOMIC_SEQ_CST));
+    send_all(client, rq->ssl, head, strlen(head));
+    if (rq->ssl) fcntl(client, F_SETFL, O_NONBLOCK);
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, start_pings);
     pthread_mutex_lock(&mu);
@@ -784,7 +960,7 @@ static void live_watch(void) {
         watchers_room = watchers_room ? 2 * watchers_room : 16;
         watchers = realloc(watchers, (size_t)watchers_room * sizeof *watchers);
     }
-    watchers[nwatchers++] = client;
+    watchers[nwatchers++] = (Watcher){client, rq->ssl};
     pthread_mutex_unlock(&mu);
     client = -1;
     handled = 1;
@@ -800,6 +976,8 @@ static void take_request(void) {
         if (!first_arrived) last_arrived = NULL;
         pthread_mutex_unlock(&mu);
         client = a->fd;
+        rq->ssl = a->ssl;
+        rq->address = a->address;
         req = a->data;
         GC_FREE(a);
         char *end = strstr(req.p, "\r\n\r\n");
@@ -814,7 +992,7 @@ static void take_request(void) {
         /* request line */
         char *sp = strchr(req.p, ' '), *sp2 = sp ? strchr(sp + 1, ' ') : NULL;
         if (!sp || !sp2) {
-            close_connection(client);
+            close_connection(client, rq->ssl);
             client = -1;
             continue;
         }

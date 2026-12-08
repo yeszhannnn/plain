@@ -812,7 +812,9 @@ that's all.
   It returns empty text for an absent or repeated header.
 - App forms and forms built with `a form sending to …` carry a token bound to the current visitor cookie.
   A matching POST without the token receives HTTP 403. Custom HTTP clients can read `X-Plain-CSRF` from a
-  response and send it with a POST using the same cookies. Signed POST rules check their signature in its place.
+  response and send it with a POST using the same cookies. In a hand-written HTML form, put
+  `the form token` in a hidden field named `_csrf`. This expression is available only inside a site or app
+  request. Signed POST rules check their signature in its place.
 - Sites cap request bodies at 16 MB, concurrent connections at 256, and requests from a client at 30 per
   second with a burst of 120. A rate-limited request returns 429 and `Retry-After: 1`.
 - Responses disable MIME sniffing, framing and caching, set a referrer and permissions policy, and apply a
@@ -824,6 +826,17 @@ that's all.
 - In a built program the rules run at the same time too, on as many threads as the computer has cores (2 to 64; the `PLAIN_WEB_THREADS` setting gives another number). Nothing is written for it: the compiler reads what each rule may change and the rule waits for what it needs. A rule that changes what visitors share (a name set outside the rules, a list or table it changes in place, a file) runs alone. A rule that only reads what they share, or changes only the visitor's own values (`their …`), runs beside the others. One visitor's requests are worked on one at a time. So a rule never sees another rule's half-done change, and what the site does is what it would do one rule after another. A name that each rule sets before it reads it is the request's own, so rules never share it. Queries to a database wait for each other's writes (up to 10 seconds). The reference interpreter (`engc.py run`) runs them one after another.
 - Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
 - The port comes from the environment variable `PORT`, by default 8080. A program can't have both site rules and message rules.
+
+Write `the app uses HTTPS with the certificate "cert.pem" and the key "key.pem".` once, outside screens and
+rules. A plain site can use `the site uses HTTPS` with the same endings. The paths are relative to the
+working directory. The program loads the certificate chain and matching private key before accepting
+requests. Native programs need the OpenSSL shared library at runtime. A missing library or invalid
+certificate or key stops startup with an `https` error.
+
+The configured port speaks TLS 1.2 or later and redirects plain HTTP requests on that port with status 308.
+The redirect uses `https://localhost:PORT` by default. Set `PLAIN_PUBLIC_ORIGIN` to the public HTTPS origin
+such as `https://notes.example.com` or `https://notes.example.com:8443`. The origin contains only a hostname
+and optional port. HTTPS responses carry HSTS for one year and mark the visitor cookie `Secure`.
 
 A signed webhook declares how to check its request before running its rule.
 
@@ -975,6 +988,11 @@ Screens and taps:
     (PBKDF2-SHA256, 600 000 rounds, a random salt). A wrong email and a wrong password get the same message after the
     same work. Signing in, up or out starts a new visit (`start a new visit.`: the visitor's values move to a new cookie),
     so a cookie someone saw before is worth nothing.
+  - The built-in sign-in tap allows five attempts per normalized email in a five-minute window. A successful
+    sign-in clears the count. Further attempts see the same generic failure message until the window ends.
+    The site tracks at most 1,024 active windows and temporarily refuses new windows when those slots are full.
+    It writes one JSON line to stderr for each sign-in result, with UTC time, email, peer address and
+    `success`, `failure` or `locked`. Keep access to these logs restricted.
   - `only someone signed in can open the "Notes" screen.` and `only someone whose role is "admin" can open the "Admin"
     screen.` (also `whose role is "admin" or "owner"`) guard a screen: someone not signed in goes to the "Sign in"
     screen and comes back to it after signing in; a role that may not gets a page that says so (status 403).
@@ -1530,5 +1548,4 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
 - a time zone for each app visitor (`the current moment` is UTC);
-- HTTPS in the program itself: a site speaks HTTP, and a reverse proxy (nginx, Caddy) gives HTTPS;
 - inline buttons under a message and sending a message to everyone.

@@ -651,6 +651,8 @@ const BUILTIN_FORMS: &[(&str, &str)] = &[
     ("char", "the letter with code {0}"),
     ("env", "the environment variable {0}"),
     ("form_value", "the form field {0}"),
+    ("form_token", "the form token"),
+    ("https", "the site uses HTTPS with the certificate {0} and the key {1}"),
     ("now", "the current time"),
     ("timestamp", "the current timestamp"),
     ("millis", "the current time in milliseconds"),

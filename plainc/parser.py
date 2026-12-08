@@ -812,6 +812,8 @@ class Parser:
     def word_atoms(self, toks, i):
         t = toks[i]
         k = t.kind
+        if is_word(t, "form") and i + 1 < len(toks) and is_word(toks[i + 1], "token") and self.scope_of("form token") is None:
+            return [(Builtin("form_token", []), i + 2)]
         if is_word(t, "header") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
             return [(Builtin("request_header", [Text(toks[i + 1].value)]), i + 2)]
         if is_word(t, "setting") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
@@ -1725,6 +1727,11 @@ class Parser:
         k = toks[0].kind
         if k == "END" and len(toks) == 1:
             return End()
+        if len(toks) >= 3 and is_word(toks[0], "app", "site") and is_word(toks[1], "uses") and is_word(toks[2], "https"):
+            if len(toks) != 9 or not is_word(toks[3], "with") or not is_word(toks[4], "certificate") or \
+                    toks[5].kind != "STR" or toks[6].kind != "AND" or not is_word(toks[7], "key") or toks[8].kind != "STR":
+                self.err('Write it like: the app uses HTTPS with the certificate "cert.pem" and the key "key.pem".')
+            return self.at(Eval(Builtin("https", [Text(toks[5].value), Text(toks[8].value)])))
         if self.app is not None:                 # an app: screens, taps, parts and the app as a whole
             got = app_sentence(self, toks)
             if got == "done":
@@ -2489,6 +2496,10 @@ def parse_program(src, file="", lx=None, as_written=False):
                 st.line, st.file = rule.line, rule.file
             rule.body = [guard]
     jobs = [s for s in root if is_job(s)]
+    tls = [s for s in walk_stmts(root) if isinstance(s, Eval) and isinstance(s.expr, Builtin) and s.expr.name == "https"]
+    for s in tls:
+        if not any(s is top for top in root) or s is not tls[0]:
+            raise EngError("Write the HTTPS certificate and key once, outside screens, rules and commands.", s.line, s.file)
     inside = [s for s in walk_stmts(root) if is_job(s) and not any(s is t for t in root)]
     if inside:
         raise EngError("Work on a schedule is written on its own, not inside another group: start the sentence "

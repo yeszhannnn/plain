@@ -488,7 +488,8 @@ that's all.
   account is an admin), `their email`, `their role` and `the accounts`. `only someone signed in can open the "Notes"
   screen.`, `only someone whose role is "admin" can open the "Admin" screen.` and `… can tap "Clear".` guard screens
   and buttons (a guarded button is shown only to those who may tap it). `show a password box "Password" as their
-  password` hides what is typed.
+  password` hides what is typed. Built-in sign-ins log their result and temporarily lock an account after
+  five attempts in five minutes.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.
@@ -532,6 +533,11 @@ what visitors share runs alone, so no rule sees another's half-done change.
 Pages: `reply a page titled "Notes" with a heading saying "Notes" and then a list showing notes and then
 (a form sending to "/add" with a text field named "text" and then a button saying "Add").` Every text is
 escaped; what follows `with` runs to the end of the sentence or bracket. Sites are installable on phones.
+
+Generated forms include a visitor token. In hand-written HTML, put `the form token` into a hidden field
+named `_csrf`. For built-in HTTPS, write
+`the app uses HTTPS with the certificate "cert.pem" and the key "key.pem".`
+(or `the site uses HTTPS …`). Set `PLAIN_PUBLIC_ORIGIN` to the public HTTPS origin for redirects.
 
 Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
 `if the form field "password" matches the password hash stored, set their user to name.`

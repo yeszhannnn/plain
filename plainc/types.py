@@ -1204,6 +1204,18 @@ class Checker:
             return BOOL
         if n == "enable_uploads":
             return INT
+        if n == "https":
+            if not self.site:
+                self.fail("HTTPS needs a site or an app with a request rule.")
+            return INT
+        if n in ("signin_allowed", "signin_result"):
+            self.eq(a0, TEXT, "The sign-in name must be text.")
+            return BOOL if n == "signin_allowed" else INT
+        if n == "form_token":
+            if not self.site:
+                self.fail('"the form token" works inside a site or app request.')
+            self.bot_word("the form token")
+            return TEXT
         if n == "has_upload":
             return BOOL
         if n == "keep_upload":

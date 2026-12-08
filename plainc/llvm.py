@@ -801,6 +801,16 @@ class Gen:
             return self.truthy("pl_web_signature", f"ptr {a}, ptr {vs[1]}")
         if n == "web_csrf":
             return self.truthy("pl_web_csrf", "")
+        if n == "form_token":
+            return self.call("ptr", "pl_current_form_token", "")
+        if n == "https":
+            self.call("void", "pl_enable_https", f"ptr {a}, ptr {vs[1]}")
+            return "0"
+        if n == "signin_allowed":
+            return self.truthy("pl_signin_allowed", f"ptr {a}")
+        if n == "signin_result":
+            self.call("void", "pl_signin_result", f"ptr {a}, i1 {vs[1]}")
+            return "0"
         if n == "web_status":
             self.call("void", "pl_web_status", f"i64 {a}")
             return "0"

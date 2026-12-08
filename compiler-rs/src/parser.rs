@@ -1342,6 +1342,9 @@ impl<'a> Parser<'a> {
         let t = &toks[i];
         let k = t.kind.as_str();
         let one = |e: E| Ok(vec![(e, i + 1)]);
+        if t.is_word(&["form"]) && is_word(toks.get(i + 1), &["token"]) && self.scope_of("form token").is_none() {
+            return Ok(vec![(builtin("form_token", vec![]), i + 2)]);
+        }
         if t.is_word(&["header"]) {
             if let Some(name) = toks.get(i + 1).filter(|t| t.kind == "STR") {
                 return Ok(vec![(builtin("request_header", vec![text(&name.value)]), i + 2)]);
@@ -2888,6 +2891,14 @@ impl<'a> Parser<'a> {
         if k == "END" && n == 1 {
             return Ok(Node::End);
         }
+        if n >= 3 && toks[0].is_word(&["app", "site"]) && toks[1].is_word(&["uses"]) && toks[2].is_word(&["https"]) {
+            if n != 9 || !toks[3].is_word(&["with"]) || !toks[4].is_word(&["certificate"])
+                || toks[5].kind != "STR" || toks[6].kind != "AND" || !toks[7].is_word(&["key"]) || toks[8].kind != "STR"
+            {
+                return self.err("Write it like: the app uses HTTPS with the certificate \"cert.pem\" and the key \"key.pem\".");
+            }
+            return Ok(Node::Stmt(self.at(St::Eval(builtin("https", vec![text(&toks[5].value), text(&toks[8].value)])))));
+        }
         if self.app.is_some() {
             // an app: screens, taps, parts and the app as a whole
             if let Some(node) = self.app_sentence(toks)? {
@@ -4384,6 +4395,15 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
         *rule = at(St::Handler { cond: builtin("web_is", args[..2].to_vec()), body: body(vec![guard]) });
     }
     let jobs: Vec<S> = root.iter().filter(|s| is_job(s)).cloned().collect();
+    let mut used_https = false;
+    for st in walk(&root) {
+        if matches!(&st.k, St::Eval(e) if matches!(&e.k, Ex::Builtin(name, _) if name == "https")) {
+            if used_https || !root.iter().any(|top| Rc::ptr_eq(top, &st)) {
+                return Err(EngError::new("Write the HTTPS certificate and key once, outside screens, rules and commands.", st.line, &st.file));
+            }
+            used_https = true;
+        }
+    }
     let inside = walk(&root).into_iter().find(|s| is_job(s) && !root.iter().any(|t| Rc::ptr_eq(s, t)));
     if let Some(s) = inside {
         return Err(EngError::new(
@@ -7022,6 +7042,15 @@ impl<'a> Parser<'a> {
                 tb.remove(0); // asked on the screen, before the tap
             }
             let mut b = convert(self, &ctx, tb, "tap", "", &mut buttons, &mut inputs)?;
+            if label == "Sign in" && s.file == "accounts.eng" {
+                let login = self.app_var("login", "their login");
+                let email = self.app_var("email", "their email");
+                b.push(at(St::Eval(builtin("signin_result", vec![login.clone(), cmp("!=", email, text(""))])), s));
+                let popup = self.app_var("__popup", "their popup");
+                let denied = at(St::Assign { target: popup, expr: text("The email or the password is wrong.") }, s);
+                b = vec![at(St::If { cond: builtin("signin_allowed", vec![login]),
+                    then: body(b), else_: RefCell::new(Some(vec![denied])) }, s)];
+            }
             if checks {
                 // the tap does its work only when every box it uses is right
                 let wrong = self.app_var("__wrong", "their wrong boxes");

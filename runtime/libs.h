@@ -89,6 +89,38 @@ static int pl_load_curl(void) {
 #define curl_slist_free_all pl_curl.slist_free_all
 #endif
 
+#ifdef PL_WITH_TLS
+typedef struct ssl_st SSL;
+typedef struct ssl_ctx_st SSL_CTX;
+typedef struct ssl_method_st SSL_METHOD;
+
+static struct {
+    const SSL_METHOD *(*server_method)(void);
+    SSL_CTX *(*ctx_new)(const SSL_METHOD *);
+    long (*ctx_ctrl)(SSL_CTX *, int, long, void *);
+    int (*certificate)(SSL_CTX *, const char *);
+    int (*private_key)(SSL_CTX *, const char *, int);
+    int (*check_key)(const SSL_CTX *);
+    SSL *(*new_connection)(SSL_CTX *);
+    int (*set_fd)(SSL *, int);
+    int (*accept)(SSL *);
+    int (*read)(SSL *, void *, int);
+    int (*write)(SSL *, const void *, int);
+    int (*error)(const SSL *, int);
+    int (*shutdown)(SSL *);
+    void (*free)(SSL *);
+} pl_tls;
+
+static int pl_load_tls(void) {
+    static const char *const libraries[] = {"libssl.so.3", "libssl.so.1.1", "libssl.so", "libssl.3.dylib",
+                                            "libssl.1.1.dylib", "libssl.dylib", NULL};
+    static const char *const names[] = {"TLS_server_method", "SSL_CTX_new", "SSL_CTX_ctrl",
+        "SSL_CTX_use_certificate_chain_file", "SSL_CTX_use_PrivateKey_file", "SSL_CTX_check_private_key",
+        "SSL_new", "SSL_set_fd", "SSL_accept", "SSL_read", "SSL_write", "SSL_get_error", "SSL_shutdown", "SSL_free", NULL};
+    return pl_load_functions(libraries, names, (void **)&pl_tls);
+}
+#endif
+
 #ifdef PL_WITH_SQLITE
 typedef struct sqlite3 sqlite3;
 typedef struct sqlite3_stmt sqlite3_stmt;

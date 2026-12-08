@@ -12,6 +12,7 @@ when someone opens "/"
   set the values of "title" to "Notes".
   set the values of "count" to the number of items in notes as text.
   set the values of "yours" to their added as text.
+  set the values of "csrf" to the form token.
   reply the file "page.html" filled with values.
   for every n in notes
     reply "<p><a href=\"/notes/" and then the id of n and then "\">" and then the text of n as html and then "</a></p>".

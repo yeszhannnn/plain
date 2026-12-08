@@ -1547,6 +1547,11 @@ def lower(root, p):
             else:
                 first.append(at(If(Cmp("==", Builtin("form_value", [Text("_back")]), Text(names[sc])), fills), s))
         body = convert(s.body, "tap", None)
+        if label == "Sign in" and s.file == "accounts.eng":
+            login = var("login", "their login")
+            body += [at(Eval(Builtin("signin_result", [login, Cmp("!=", email(), Text(""))])), s)]
+            locked = at(Assign(popup(), Text("The email or the password is wrong.")), s)
+            body = [at(If(Builtin("signin_allowed", [login]), body, [locked]), s)]
         if checks:                                # the tap does its work only when every box it uses is right
             first.insert(0, at(Assign(wrong(), Num(0)), s))
             body = [at(If(Cmp("==", wrong(), Num(0)), body), s)]

@@ -713,6 +713,27 @@ class Interpreter:
             return value or ""
         if n == "request_path":
             return self.ctx["path"]
+        if n == "form_token":
+            return self.csrf()
+        if n == "https":
+            import ssl
+            self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self.tls.minimum_version = ssl.TLSVersion.TLSv1_2
+            try:
+                self.tls.load_cert_chain(a, args[1])
+            except (OSError, ValueError):
+                self.fail_as("https", "I couldn't load the HTTPS certificate and key.")
+            self.public_origin = os.environ.get("PLAIN_PUBLIC_ORIGIN", "")
+            if self.public_origin and not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::[0-9]{1,5})?", self.public_origin):
+                self.fail_as("https", "PLAIN_PUBLIC_ORIGIN must be an HTTPS origin.")
+            return 0
+        if n == "signin_allowed":
+            return self.signin_allowed(a)
+        if n == "signin_result":
+            if args[1]:
+                self.signin_attempts.pop(lower(a.strip()), None)
+            self.signin_log(a, "success" if args[1] else "failure")
+            return 0
         if n == "request_body":
             return self.ctx["body"].split(b"\0", 1)[0].decode("utf-8", "replace")
         if n in ("request_header", "web_signature"):
@@ -1387,9 +1408,12 @@ class Interpreter:
         """A site: every request runs the first rule that matches it. "their ..." belongs to the visitor.
         Requests are received and answered in their own threads; the rules run one at a time."""
         import threading
+        import socket
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         rules = threading.Lock()
         self.csrf_key = secrets.token_bytes(32)
+        self.signin_attempts = {}
+        tls = getattr(self, "tls", None)
         admission = threading.Lock()
         slots = threading.BoundedSemaphore(256)
         rates = {}
@@ -1446,7 +1470,8 @@ class Interpreter:
                 if method == "GET" and self.path == "/events" and getattr(interp, "is_app", False):
                     return self.watch()
                 with rules:
-                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""), self.headers)
+                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""),
+                                                               self.headers, self.client_address[0])
                     headers = [(k, v) for k, v in headers if k not in ("Cache-Control", "X-Content-Type-Options")]
                     nonce, token = interp.ctx["nonce"], interp.csrf()
                     if path:
@@ -1461,6 +1486,8 @@ class Interpreter:
                     self.send_header(k, v)
                 for k, v in interp.security_headers(nonce):
                     self.send_header(k, v)
+                if tls:
+                    self.send_header("Strict-Transport-Security", "max-age=31536000")
                 self.send_header("X-Plain-CSRF", token)
                 self.send_header("Content-Length", str(len(data)))
                 self.send_header("Connection", "close")
@@ -1478,6 +1505,8 @@ class Interpreter:
                 for k, v in (("Content-Type", "text/event-stream"), ("Cache-Control", "no-cache"),
                              ("X-Accel-Buffering", "no")):
                     self.send_header(k, v)
+                if tls:
+                    self.send_header("Strict-Transport-Security", "max-age=31536000")
                 self.end_headers()
                 with rules:
                     answered[0] += 1
@@ -1520,6 +1549,25 @@ class Interpreter:
 
             def process_request_thread(self, request, address):
                 try:
+                    if tls:
+                        request.settimeout(15)
+                        try:
+                            if request.recv(1, socket.MSG_PEEK) == b"\x16":
+                                request = tls.wrap_socket(request, server_side=True)
+                            else:
+                                with request.makefile("rb") as stream:
+                                    line = stream.readline(8192).split(b" ")
+                                path = line[1] if len(line) >= 3 else b"/"
+                                if not path.startswith(b"/") or path.startswith(b"//") or any(c < 33 or c > 126 for c in path):
+                                    path = b"/"
+                                origin = interp.public_origin or f"https://localhost:{self.server_address[1]}"
+                                request.sendall(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: " + origin.encode("ascii") + path +
+                                                b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                self.shutdown_request(request)
+                                return
+                        except OSError:
+                            self.shutdown_request(request)
+                            return
                     super().process_request_thread(request, address)
                 finally:
                     slots.release()
@@ -1527,7 +1575,8 @@ class Interpreter:
         for job in [s for s in self.prog if is_job(s)]:
             threading.Thread(target=self.job_loop, args=(job, rules, done, path, changed), daemon=True).start()
         server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
-        print(f"The site is running at http://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
+        scheme = "https" if tls else "http"
+        print(f"The site is running at {scheme}://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
         server.timeout = 0.2
         try:
             while not done.is_set():
@@ -1560,7 +1609,7 @@ class Interpreter:
             while due <= now:          # a run that took too long skips the times it missed
                 due += timing[0]
 
-    def web_request(self, method, target, body, cookie, request_headers):
+    def web_request(self, method, target, body, cookie, request_headers, address):
         path, _, query = target.partition("?")
         sid, new = None, False
         for part in cookie.split(";"):
@@ -1572,8 +1621,9 @@ class Interpreter:
         form = form_fields(query)
         self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,
                     "body": body, "headers": request_headers, "text": "", "name": "",
-                    "nonce": secrets.token_hex(16), "submitted_token": ""}
-        headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
+                    "nonce": secrets.token_hex(16), "submitted_token": "", "address": address}
+        secure = "; Secure" if getattr(self, "tls", None) else ""
+        headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax{secure}")] if new else []
         try:
             fields = None
             if getattr(self, "uploads", False):
@@ -1615,7 +1665,7 @@ class Interpreter:
             return 500, headers + [("Content-Type", "text/plain; charset=utf-8")], \
                 f"Something went wrong: {err.message}"
         if self.ctx.get("cookie"):
-            headers = [("Set-Cookie", f"plain_id={self.ctx['cookie']}; Path=/; HttpOnly; SameSite=Lax")]
+            headers = [("Set-Cookie", f"plain_id={self.ctx['cookie']}; Path=/; HttpOnly; SameSite=Lax{secure}")]
         if self.ctx["redirect"] is not None:
             return 303, headers + [("Location", self.ctx["redirect"])], ""
         text = "\n".join(self.ctx["reply"])
@@ -1626,6 +1676,32 @@ class Interpreter:
 
     def csrf(self):
         return hmac.digest(self.csrf_key, str(self.ctx["chat"]).encode("ascii"), "sha256").hex()
+
+    def signin_allowed(self, name):
+        name = lower(name.strip())
+        now = time.monotonic()
+        attempts = self.signin_attempts
+        if name not in attempts and len(attempts) >= 1024:
+            expired = [key for key, (_, started) in attempts.items() if now - started >= 300]
+            if not expired:
+                self.signin_log(name, "locked")
+                return False
+            for key in expired:
+                del attempts[key]
+        times, started = attempts.get(name, (0, now))
+        if now - started >= 300:
+            times, started = 0, now
+        if times >= 5:
+            self.signin_log(name, "locked")
+            return False
+        attempts[name] = (times + 1, started)
+        return True
+
+    def signin_log(self, account, result):
+        account = lower(account.strip()).encode("utf-8")[:254].decode("utf-8", errors="ignore")
+        record = {"event": "signin", "time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                  "account": account, "address": self.ctx["address"], "result": result}
+        print(json.dumps(record, ensure_ascii=False, separators=(",", ":")), file=sys.stderr, flush=True)
 
     def verified_post(self, ok):
         if ok and self.ctx.get("shared_post"):

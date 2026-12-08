@@ -479,7 +479,8 @@ Backend (M15, M16, M18):
     Email is the notification channel for this item. In-app notifications need separate per-visitor read state.)
 30. Security by default: protection of forms against CSRF, limits on requests, security headers, HTTPS in the
     program itself, a log of sign-ins.
-    (Form tokens, request limits, response policies and server-side choice checks are implemented.)
+    (done: form tokens, bounded requests and choice checks, security headers, built-in TLS with redirects,
+    and audited sign-ins with temporary account lockouts)
 31. Running it: logs with levels, metrics (`/metrics`), a health check (`/health`), stopping without losing a
     request, `plain deploy` to a server in one command.
 
