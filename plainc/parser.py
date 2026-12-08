@@ -32,7 +32,7 @@ PREFIX_BUILTINS = {"LENGTH": "length", "SUM": "sum", "AVERAGE": "average", "LARG
                    "LETTERSOF": "letters", "CONTENTS": None, "SIN": "sin", "COS": "cos", "TAN": "tan",
                    "LOG": "log", "CODE_OF": "code", "CHAR_OF_CODE": "char", "ENV": "env", "FORM_VALUE": "form_value"}
 NULLARY_BUILTINS = {"CURRENT_MOMENT": "moment_now", "CURRENT_TIME": "now", "TIMESTAMP": "timestamp", "MILLIS": "millis", "EXIT_CODE": "exit_code",
-                    "REQUEST_PATH": "request_path"}
+                    "REQUEST_PATH": "request_path", "REQUEST_BODY": "request_body"}
 DATE_POSTFIX = {"IN_ZONE": "in_zone", "DATE_FORMAT": "date_format", "DATE_READ": "date_read"}
 SPEC_WORDS = {"number": ("int",), "numbers": ("int",), "decimal": ("float",), "decimals": ("float",),
               "text": ("text",), "texts": ("text",), "word": ("text",), "words": ("text",)}
@@ -812,6 +812,8 @@ class Parser:
     def word_atoms(self, toks, i):
         t = toks[i]
         k = t.kind
+        if is_word(t, "header") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
+            return [(Builtin("request_header", [Text(toks[i + 1].value)]), i + 2)]
         if k == "NUM":
             return [(Num(t.value), i + 1)]
         if k == "DEC":
@@ -1735,13 +1737,22 @@ class Parser:
                 and len(toks) > 2 and is_word(toks[2], "every"))):
             return self.schedule(toks)
         if k in ("ON_OPEN", "ON_POST"):           # when someone opens "/notes"
-            if len(toks) < 2 or toks[1].kind != "STR" or not toks[1].value.startswith("/") or \
-                    (len(toks) > 2 and toks[2].kind != "COMMA"):
+            commas = top_positions(toks, ("COMMA",))
+            end = commas[0] if commas else len(toks)
+            if end < 2 or toks[1].kind != "STR" or not toks[1].value.startswith("/") or \
+                    (end > 2 and (k != "ON_POST" or not is_word(toks[2], "verifying"))):
                 self.err('Write it like: when someone opens "/notes", or: when someone posts to "/notes/add".')
             cond = Builtin("web_is", [Text("GET" if k == "ON_OPEN" else "POST"), Text(toks[1].value)])
-            if len(toks) == 2:
+            if end > 2:
+                if end < 8 or \
+                        not is_word(toks[3], "signature") or not is_word(toks[4], "in") or \
+                        toks[5].kind != "STR" or not re.fullmatch(r"[A-Za-z0-9-]+", toks[5].value) or \
+                        not is_word(toks[6], "with"):
+                    self.err('Write a signed POST like: when someone posts to "/hooks" verifying the signature in "X-Signature" with key.')
+                cond.args.extend([Text(toks[5].value), self.one_expr(toks[7:end], "the signature key")])
+            if not commas:
                 return self.at(Handler(cond))
-            return self.at(Handler(cond, [self.sentence(strip_commas(toks[3:]))]))
+            return self.at(Handler(cond, [self.sentence(strip_commas(toks[end + 1:]))]))
         if k == "ON_MESSAGE":
             cut = next((i for i, t in enumerate(toks)
                         if t.kind == "COMMA" and not (i + 1 < len(toks) and toks[i + 1].kind == "STR")), None)
@@ -1854,12 +1865,36 @@ class Parser:
             node.body = [self.sentence(strip_commas(toks[cut + 1:]))]
         return node
 
+    def http_options(self, toks):
+        commas = top_positions(toks, ("COMMA",))
+        cut = next((i for i in commas if i + 1 < len(toks) and is_word(toks[i + 1], "waiting", "trying")), None)
+        if cut is None:
+            return toks, []
+        timeout, attempts = None, None
+        for clause in split_top(toks[cut + 1:], ("COMMA",)):
+            if (len(clause) == 5 and all(is_word(clause[i], word) for i, word in enumerate(("waiting", "at", "most")))
+                    and clause[3].kind == "NUM" and is_word(clause[4], "second", "seconds")):
+                if timeout is not None or not 1 <= clause[3].value <= 60:
+                    self.err("Write one request time limit from 1 to 60 seconds, like waiting at most 5 seconds.")
+                timeout = clause[3].value
+            elif len(clause) == 3 and is_word(clause[0], "trying") and clause[1].kind == "NUM" and clause[2].kind == "TIMES":
+                if attempts is not None or not 1 <= clause[1].value <= 5:
+                    self.err("Write one number of attempts from 1 to 5, like trying 3 times.")
+                attempts = clause[1].value
+            else:
+                self.err("Write request options like: waiting at most 5 seconds, trying 3 times.")
+        return toks[:cut], [Num(timeout or 60), Num(attempts or 1)]
+
     def simple(self, toks):
         k = toks[0].kind
         n = len(toks)
         if k == "PRINT":
             return self.print_stmt(toks)
         if k == "REPLY":
+            if n == 3 and is_word(toks[1], "status") and toks[2].kind == "NUM":
+                if not 200 <= toks[2].value <= 599 or toks[2].value == 303:
+                    self.err('Write it like: reply with status 202. Use a status from 200 to 599, and use go to for 303.')
+                return self.at(Eval(Builtin("web_status", [Num(toks[2].value)])))
             return self.reply_stmt(toks)
         if k == "SET":
             return self.set_stmt(toks[1:], "TO")
@@ -1908,11 +1943,14 @@ class Parser:
             prompt = self.choose([p[0] if len(p) == 1 else Concat(p) for p, j in self.print_args(toks, 1)
                                   if j == pos[-1]], "the question", toks[1:pos[-1]])
             return self.at(Ask(prompt, self.define(toks[-1])))
+        if k in ("FETCH", "SEND"):
+            toks, options = self.http_options(toks)
+            n = len(toks)
         if k == "FETCH":
             if n < 4 or not is_word(toks[-2], "into", "as") or toks[-1].kind != "WORD":
                 self.err('Write it like: fetch "https://example.com/data.json" into page.')
             url = self.one_expr(toks[1:-2], "the address")
-            return self.at(Assign(self.define(toks[-1]), Builtin("fetch", [url])))
+            return self.at(Assign(self.define(toks[-1]), Builtin("fetch_with" if options else "fetch", [url] + options)))
         if k == "SEND":
             ask = top_positions(toks, ("ANSWER_AS",))
             end = ask[-1] if ask else n
@@ -1921,7 +1959,7 @@ class Parser:
                 self.err('Write it like: send the order to "https://example.com/orders" and remember the reply as r.')
             body = self.one_expr(toks[1:to[-1]], "what to send")
             url = self.one_expr(toks[to[-1] + 1:end], "the address")
-            post = Builtin("post", [body, url])
+            post = Builtin("post_with" if options else "post", [body, url] + options)
             if ask:
                 if ask[-1] != n - 2 or toks[-1].kind != "WORD":
                     self.err('Write it like: send data to "https://..." and remember the reply as reply.')
@@ -2407,6 +2445,15 @@ def parse_program(src, file="", lx=None, as_written=False):
         if as_written:
             return root, p.funcs
         root = lower_app(root, p)
+    for rule in root:
+        if not as_written and isinstance(rule, Handler) and is_web_rule(rule) and len(rule.cond.args) == 4:
+            header, key = rule.cond.args[2:]
+            rule.cond.args = rule.cond.args[:2]
+            denied = [Eval(Builtin("web_status", [Num(403)])), Reply([Text("Invalid request signature.")])]
+            guard = If(Builtin("web_signature", [header, key]), rule.body, denied)
+            for st in [guard] + denied:
+                st.line, st.file = rule.line, rule.file
+            rule.body = [guard]
     jobs = [s for s in root if is_job(s)]
     inside = [s for s in walk_stmts(root) if is_job(s) and not any(s is t for t in root)]
     if inside:

@@ -352,6 +352,7 @@ class Checker:
         self.line, self.file = 0, ""
         self.func = None
         self.in_handler = False
+        self.site = True
         self.in_job = False       # every 5 minutes, …: no visitor, no request
         self.loops = 0
         self.direct_bot = set()   # functions that use bot words themselves
@@ -1156,7 +1157,7 @@ class Checker:
             for t in ts:
                 self.numeric(t, "A random decimal needs numbers on both ends.")
             return FLOAT
-        if n in ("code", "env", "fetch", "run_output", "run"):
+        if n in ("code", "env", "fetch", "fetch_with", "run_output", "run"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
             return INT if n in ("code", "run") else TEXT
         if n == "char":
@@ -1166,7 +1167,7 @@ class Checker:
             for t in ts:
                 self.eq(t, TEXT, lambda: f'"{english(e)}" works with texts only.')
             return INT
-        if n == "post":
+        if n in ("post", "post_with"):
             self.eq(ts[1], TEXT, "An address must be text in quotes.")
             return TEXT
         if n in ("pad", "pad_left", "repeat_text", "decimals"):
@@ -1199,6 +1200,16 @@ class Checker:
         if n == "new_visit":
             self.bot_word("start a new visit")
             return INT
+        if n in ("request_body", "request_header", "web_status", "web_signature"):
+            what = {"request_body": "the body of the request", "request_header": "the header",
+                    "web_status": "reply with status", "web_signature": "verifying the signature"}[n]
+            if not self.site:
+                self.fail(f'"{what}" works inside a site or app request.')
+            self.bot_word(what)
+            if n == "web_signature":
+                self.eq(ts[1], TEXT, "The signature key must be text.")
+                return BOOL
+            return INT if n == "web_status" else TEXT
         if n in ("form_value", "request_path", "redirect"):
             self.bot_word({"form_value": "the form field", "request_path": "the request path",
                            "redirect": "go to"}[n])
@@ -1700,6 +1711,7 @@ def check(prog, funcs):
         PARENT.update({k.name: k.parent for k in kinds.by_name.values() if k.parent or k.name in children})
     generic = find_generic(funcs)
     c = Checker(funcs, generic)
+    c.site = any(isinstance(s, Handler) and isinstance(s.cond, Builtin) and s.cond.name == "web_is" for s in prog)
     setup = [s for s in prog if not isinstance(s, (Handler, FuncDef))]
     c.block(setup)
     c.block([s for s in prog if isinstance(s, FuncDef)])

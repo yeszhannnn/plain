@@ -70,6 +70,8 @@ typedef struct {
     int live;                    /* the rule changed what every visitor shares: tell the pages that are open */
     Buf req, page;
     char *method, *path, *location, *cookie, *file_body;
+    const char *headers_end, *raw_body;
+    size_t raw_len;
     char **keys, **vals;         /* form fields, from the query, the body and the path */
     size_t file_len;
     const char *forced_type;
@@ -309,6 +311,7 @@ static void *read_request(void *arg) {
     }
     if (!end) {
         close(a->fd);
+        GC_FREE(a);
         return NULL;
     }
     size_t head = (size_t)(end - a->data.p) + 4, want = 0;
@@ -316,10 +319,15 @@ static void *read_request(void *arg) {
         if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
         if (!strstr(p, "\r\n")) break;
     }
-    while (a->data.n < head + want) {
+    while (a->data.n - head < want) {
         ssize_t got = receive(a->fd, chunk, sizeof chunk);
         if (got <= 0) break;
         buf_put(&a->data, chunk, (size_t)got);
+    }
+    if (a->data.n - head < want) {
+        close(a->fd);
+        GC_FREE(a);
+        return NULL;
     }
     pthread_mutex_lock(&mu);
     if (last_arrived) last_arrived->next = a;
@@ -376,7 +384,9 @@ static const char api_json_type[] = "application/json; charset=utf-8";
 static void respond(void) {
     if (client < 0) return;
     const char *body = page.p ? page.p : "";
-    const char *reason = status == 200 ? "OK" : status == 303 ? "See Other" : status == 404 ? "Not Found" : status == 403 ? "Forbidden" : "Internal Server Error";
+    const char *reason = status == 200 ? "OK" : status == 202 ? "Accepted" : status == 204 ? "No Content" :
+                         status == 303 ? "See Other" : status == 304 ? "Not Modified" : status == 404 ? "Not Found" :
+                         status == 403 ? "Forbidden" : status == 500 ? "Internal Server Error" : "Response";
     Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
     w->fd = client;
     Buf h = {0};
@@ -398,11 +408,12 @@ static void respond(void) {
         buf_puts(&h, "\r\n");
         if (forced_type == api_json_type) buf_puts(&h, "Cache-Control: no-store\r\n");
     }
-    size_t n = status == 303 ? 0 : file_body ? file_len : strlen(body);
+    int no_body = status == 204 || status == 303 || status == 304;
+    size_t n = no_body ? 0 : file_body ? file_len : strlen(body);
     snprintf(line, sizeof line, "Content-Length: %zu\r\nConnection: close\r\n\r\n", n);
     buf_puts(&h, line);
     w->head = h;
-    w->body = status == 303 ? pl_strdup("") : file_body ? file_body : pl_strdup(body);
+    w->body = no_body ? pl_strdup("") : file_body ? file_body : pl_strdup(body);
     w->n = n;
     pthread_mutex_lock(&mu);
     sending++;
@@ -494,6 +505,9 @@ static void take_request(void) {
             if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
             if (!strstr(p, "\r\n")) break;
         }
+        rq->headers_end = end;
+        rq->raw_body = req.p + head;
+        rq->raw_len = want;
         /* request line */
         char *sp = strchr(req.p, ' '), *sp2 = sp ? strchr(sp + 1, ' ') : NULL;
         if (!sp || !sp2) {
@@ -738,6 +752,46 @@ char *pl_form_value(const char *name) {
 }
 
 char *pl_request_path(void) { return pl_strdup(path); }
+
+char *pl_request_body(void) {
+    char *body = pl_alloc_text(rq->raw_len + 1);
+    memcpy(body, rq->raw_body, rq->raw_len);
+    body[rq->raw_len] = 0;
+    return body;
+}
+
+char *pl_request_header(const char *name) {
+    size_t n = strlen(name);
+    const char *value = NULL;
+    size_t length = 0;
+    if (!n) return pl_strdup("");
+    const char *line = strstr(req.p, "\r\n");
+    while (line && line < rq->headers_end) {
+        line += 2;
+        const char *end = strstr(line, "\r\n");
+        if (!end) break;
+        if ((size_t)(end - line) > n && line[n] == ':' && !strncasecmp(line, name, n)) {
+            if (value) return pl_strdup("");
+            value = line + n + 1;
+            while (value < end && (*value == ' ' || *value == '\t')) value++;
+            const char *last = end;
+            while (last > value && (last[-1] == ' ' || last[-1] == '\t')) last--;
+            length = (size_t)(last - value);
+        }
+        line = end;
+    }
+    if (!value) return pl_strdup("");
+    char *out = pl_alloc_text(length + 1);
+    memcpy(out, value, length);
+    out[length] = 0;
+    return out;
+}
+
+int32_t pl_web_signature(const char *name, const char *key) {
+    return pl_hmac_sha256_matches(key, rq->raw_body, rq->raw_len, pl_request_header(name));
+}
+
+void pl_web_status(int64_t code) { status = (int)code; location = NULL; }
 
 void pl_redirect(const char *where) { location = pl_strdup(where); status = 303; }
 

@@ -45,6 +45,7 @@ char *pl_strdup(const char *s);
 const char *nz(const char *s);
 void pl_fail(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
 void pl_fail_kind(const char *kind, const char *fmt, ...) __attribute__((noreturn, format(printf, 2, 3)));
+int pl_hmac_sha256_matches(const char *key, const void *payload, size_t n, const char *signature);
 
 void buf_put(Buf *b, const char *s, size_t n);
 void buf_putc(Buf *b, char c);

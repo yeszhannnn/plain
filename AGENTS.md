@@ -371,6 +371,7 @@ say the title of copy.
 ```
 
 `fetch "https://…" into page.` reads a page; `send x to "https://…"` posts JSON.
+Either can end with `, waiting at most 5 seconds, trying 3 times`.
 
 JSON of an unknown shape is read by paths, without declaring a kind (items count from 1):
 
@@ -529,6 +530,10 @@ Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), che
 
 Values reach SQL only through `?` and `with …`. `rows as a list of notes` reads the result into
 your kind. `x as html` escapes text; `the file "page.html" filled with values` fills `{{name}}`.
+
+Read a webhook with `the body of the request` and `the header "X-Request-Id"`. A signed rule starts with
+`when someone posts to "/hooks" verifying the signature in "X-Signature" with webhook key`. The rule checks
+the HMAC-SHA256 of the request bytes before running. `reply with status 202.` sets its response status.
 
 ## C and Python
 

@@ -706,6 +706,22 @@ class Interpreter:
             return self.ctx["form"].get(a, "")
         if n == "request_path":
             return self.ctx["path"]
+        if n == "request_body":
+            return self.ctx["body"].split(b"\0", 1)[0].decode("utf-8", "replace")
+        if n in ("request_header", "web_signature"):
+            found = self.ctx["headers"].get_all(a, [])
+            value = found[0].strip(" \t") if len(found) == 1 else ""
+            if n == "request_header":
+                return value
+            import hmac
+            if not args[1]:
+                return False
+            digest = hmac.digest(args[1].encode("utf-8"), self.ctx["body"], "sha256").hex()
+            return hmac.compare_digest(value.encode("utf-8"), b"sha256=" + digest.encode("ascii"))
+        if n == "web_status":
+            self.ctx["status"] = a
+            self.ctx["redirect"] = None
+            return 0
         if n == "app_piece":
             if a == "api json":
                 self.ctx["json_reply"] = True
@@ -792,7 +808,7 @@ class Interpreter:
             return json_text(a, self.T(e.args[0]))
         if n == "api_schema":
             return self.types.api_schema
-        if n in ("fetch", "post"):
+        if n in ("fetch", "post", "fetch_with", "post_with"):
             return self.http(e, args)
         if n == "wait":
             time.sleep(max(a * args[1] / 1000, 0))
@@ -808,22 +824,50 @@ class Interpreter:
         self.fail(f"internal: unknown builtin {n}")
 
     def http(self, e, args):
-        if e.name == "fetch":
+        from http.client import HTTPResponse, IncompleteRead
+        import ssl
+
+        timeout, attempts = args[-2:] if e.name.endswith("_with") else (60, 1)
+        if e.name.startswith("fetch"):
             url, data, kind = args[0], None, None
         else:
-            body, url = args
+            body, url = args[:2]
             bt = self.T(e.args[0])
             text = body if bt.name == "Text" else json_text(body, bt)
             json_like = bt.name != "Text" or text.strip().startswith(("{", "["))
             data, kind = text.encode("utf-8"), ("application/json" if json_like else "text/plain; charset=utf-8")
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": kind} if kind else {})
-        try:
-            with urllib.request.urlopen(req, timeout=60) as r:
-                return r.read().decode("utf-8", "replace")
-        except urllib.error.HTTPError as err:
-            self.fail_as("network", f"The request to {url} failed with status {err.code}.")
-        except (urllib.error.URLError, OSError, ValueError):
-            self.fail_as("network", f"I couldn't reach {url}.")
+        for attempt in range(attempts):
+            try:
+                req = urllib.request.Request(url, data=data, headers={"Content-Type": kind} if kind else {})
+                deadline = time.monotonic() + timeout
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    if not e.name.endswith("_with") or not isinstance(r, HTTPResponse):
+                        return r.read().decode("utf-8", "replace")
+                    data_parts = bytearray()
+                    while r.fp is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise TimeoutError()
+                        r.fp.raw._sock.settimeout(remaining)
+                        chunk = r.read1(65536)
+                        if not chunk:
+                            break
+                        data_parts.extend(chunk)
+                    if r.length:
+                        raise IncompleteRead(b"", r.length)
+                    return data_parts.decode("utf-8", "replace")
+            except urllib.error.HTTPError as err:
+                status = err.code
+                err.close()
+                message = f"The request to {url} failed with status {status}."
+                retry = status == 429 or 500 <= status <= 599
+            except (urllib.error.URLError, OSError, ValueError, IncompleteRead) as err:
+                reason = getattr(err, "reason", err)
+                retry = isinstance(reason, (OSError, IncompleteRead)) and not isinstance(reason, ssl.SSLError)
+                message = f"I couldn't reach {url}."
+            if not retry or attempt + 1 == attempts:
+                self.fail_as("network", message)
+            time.sleep((0.05 + secrets.randbelow(51) / 1000) * 2 ** attempt)
 
     def call(self, e):
         sig = e.func
@@ -1318,18 +1362,20 @@ class Interpreter:
 
             def answer(self, method):
                 n = int(self.headers.get("Content-Length") or 0)
-                body = self.rfile.read(n).decode("utf-8", "replace") if n else ""
+                body = self.rfile.read(n) if n else b""
+                if len(body) != n:
+                    return
                 if method == "GET" and self.path == "/events" and getattr(interp, "is_app", False):
                     return self.watch()
                 with rules:
-                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""))
+                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""), self.headers)
                     if path:
                         interp.save(path)
                     live = interp.ctx.get("live")
                 if live:
                     with changed:
                         changed.notify_all()
-                data = text if isinstance(text, bytes) else text.encode("utf-8")
+                data = b"" if status in (204, 304) else text if isinstance(text, bytes) else text.encode("utf-8")
                 self.send_response(status)
                 for k, v in headers:
                     self.send_header(k, v)
@@ -1415,7 +1461,7 @@ class Interpreter:
             while due <= now:          # a run that took too long skips the times it missed
                 due += timing[0]
 
-    def web_request(self, method, target, body, cookie):
+    def web_request(self, method, target, body, cookie, request_headers):
         path, _, query = target.partition("?")
         sid, new = None, False
         for part in cookie.split(";"):
@@ -1425,9 +1471,9 @@ class Interpreter:
         if sid is None:
             sid, new = secrets.randbits(62) + 1, True
         form = form_fields(query)
-        form.update(form_fields(body))
+        form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
         self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,
-                    "text": "", "name": ""}
+                    "body": body, "headers": request_headers, "text": "", "name": ""}
         headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
         try:
             for h, kind in zip(self.handlers_, self.kinds_):

@@ -470,6 +470,7 @@ Backend (M15, M16, M18):
 25. An API from the same description: `the app answers "/api/shards" with their shards as json`, and its
     documentation made from it. (done: JSON GET routes, visitor data, and generated OpenAPI 3.1 docs)
 26. Webhooks and other services: receiving their calls; calling them with retries and time limits.
+    (done: HMAC-checked POST rules, body and headers, reply statuses, and bounded request retries)
 27. Secrets and settings: `the setting "STRIPE_KEY"` from the environment, never printed or logged.
 28. Files sent by visitors, kept with limits on size and kind.
 29. Email and notifications: `send an email to … saying …`.

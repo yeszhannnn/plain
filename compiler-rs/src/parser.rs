@@ -78,6 +78,7 @@ fn nullary_builtin(kind: &str) -> Option<&'static str> {
         "MILLIS" => "millis",
         "EXIT_CODE" => "exit_code",
         "REQUEST_PATH" => "request_path",
+        "REQUEST_BODY" => "request_body",
         _ => return None,
     })
 }
@@ -1341,6 +1342,11 @@ impl<'a> Parser<'a> {
         let t = &toks[i];
         let k = t.kind.as_str();
         let one = |e: E| Ok(vec![(e, i + 1)]);
+        if t.is_word(&["header"]) {
+            if let Some(name) = toks.get(i + 1).filter(|t| t.kind == "STR") {
+                return Ok(vec![(builtin("request_header", vec![text(&name.value)]), i + 2)]);
+            }
+        }
         match k {
             "NUM" => return one(num(t.num)),
             "DEC" => return one(ex(Ex::Dec(t.dec))),
@@ -2893,11 +2899,27 @@ impl<'a> Parser<'a> {
         }
         if k == "ON_OPEN" || k == "ON_POST" {
             // when someone opens "/notes"
-            if n < 2 || toks[1].kind != "STR" || !toks[1].value.starts_with('/') || (n > 2 && toks[2].kind != "COMMA") {
+            let commas = top_positions(toks, &["COMMA"]);
+            let end = commas.first().copied().unwrap_or(n);
+            if end < 2 || toks[1].kind != "STR" || !toks[1].value.starts_with('/')
+                || (end > 2 && (k != "ON_POST" || !toks[2].is_word(&["verifying"])))
+            {
                 return self.err("Write it like: when someone opens \"/notes\", or: when someone posts to \"/notes/add\".");
             }
-            let cond = builtin("web_is", vec![text(if k == "ON_OPEN" { "GET" } else { "POST" }), text(&toks[1].value)]);
-            let body = if n == 2 { vec![] } else { vec![self.inline(strip_commas(&toks[3..]))?] };
+            let mut args = vec![text(if k == "ON_OPEN" { "GET" } else { "POST" }), text(&toks[1].value)];
+            if end > 2 {
+                if end < 8 || !toks[3].is_word(&["signature"]) || !toks[4].is_word(&["in"])
+                    || toks[5].kind != "STR" || toks[5].value.is_empty()
+                    || !toks[5].value.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    || !toks[6].is_word(&["with"])
+                {
+                    return self.err("Write a signed POST like: when someone posts to \"/hooks\" verifying the signature in \"X-Signature\" with key.");
+                }
+                args.push(text(&toks[5].value));
+                args.push(self.one_expr(&toks[7..end], "the signature key")?);
+            }
+            let cond = builtin("web_is", args);
+            let body = if commas.is_empty() { vec![] } else { vec![self.inline(strip_commas(&toks[end + 1..]))?] };
             return Ok(Node::Stmt(self.at(St::Handler { cond, body: RefCell::new(body) })));
         }
         if k == "ON_MESSAGE" {
@@ -3109,13 +3131,47 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn http_options<'t>(&self, toks: &'t [Tok]) -> Res<(&'t [Tok], Vec<E>)> {
+        let cut = top_positions(toks, &["COMMA"]).into_iter().find(|&i| is_word(toks.get(i + 1), &["waiting", "trying"]));
+        let Some(cut) = cut else { return Ok((toks, vec![])); };
+        let mut timeout = None;
+        let mut attempts = None;
+        for clause in split_top(&toks[cut + 1..], &["COMMA"]) {
+            if clause.len() == 5 && ["waiting", "at", "most"].iter().enumerate().all(|(i, word)| clause[i].is_word(&[word]))
+                && clause[3].kind == "NUM" && clause[4].is_word(&["second", "seconds"])
+            {
+                if timeout.is_some() || !(1..=60).contains(&clause[3].num) {
+                    return self.err("Write one request time limit from 1 to 60 seconds, like waiting at most 5 seconds.");
+                }
+                timeout = Some(clause[3].num);
+            } else if clause.len() == 3 && clause[0].is_word(&["trying"]) && clause[1].kind == "NUM" && clause[2].kind == "TIMES" {
+                if attempts.is_some() || !(1..=5).contains(&clause[1].num) {
+                    return self.err("Write one number of attempts from 1 to 5, like trying 3 times.");
+                }
+                attempts = Some(clause[1].num);
+            } else {
+                return self.err("Write request options like: waiting at most 5 seconds, trying 3 times.");
+            }
+        }
+        Ok((&toks[..cut], vec![num(timeout.unwrap_or(60)), num(attempts.unwrap_or(1))]))
+    }
+
     fn simple(&mut self, toks: &[Tok]) -> Res<S> {
         let k = toks[0].kind.clone();
         let k = k.as_str();
         let n = toks.len();
         match k {
             "PRINT" => return self.print_stmt(toks),
-            "REPLY" => return self.reply_stmt(toks),
+            "REPLY" => {
+                if n == 3 && toks[1].is_word(&["status"]) && toks[2].kind == "NUM" {
+                    let code = toks[2].num;
+                    if !(200..=599).contains(&code) || code == 303 {
+                        return self.err("Write it like: reply with status 202. Use a status from 200 to 599, and use go to for 303.");
+                    }
+                    return Ok(self.at(St::Eval(builtin("web_status", vec![num(code)]))));
+                }
+                return self.reply_stmt(toks);
+            }
             "SET" => return Ok(self.set_stmt(&toks[1..], "TO")?.unwrap()),
             "ADD" => return self.add_stmt(toks),
             _ => {}
@@ -3199,14 +3255,21 @@ impl<'a> Parser<'a> {
             return Ok(self.at(St::Ask { prompt, target }));
         }
         if k == "FETCH" {
+            let (toks, options) = self.http_options(toks)?;
+            let n = toks.len();
             if n < 4 || !toks[n - 2].is_word(&["into", "as"]) || toks[n - 1].kind != "WORD" {
                 return self.err("Write it like: fetch \"https://example.com/data.json\" into page.");
             }
             let url = self.one_expr(&toks[1..n - 2], "the address")?;
             let target = self.define(&toks[n - 1]);
-            return Ok(self.at(St::Assign { target, expr: builtin("fetch", vec![url]) }));
+            let name = if options.is_empty() { "fetch" } else { "fetch_with" };
+            let mut args = vec![url];
+            args.extend(options);
+            return Ok(self.at(St::Assign { target, expr: builtin(name, args) }));
         }
         if k == "SEND" {
+            let (toks, options) = self.http_options(toks)?;
+            let n = toks.len();
             let ask = top_positions(toks, &["ANSWER_AS"]);
             let end = ask.last().copied().unwrap_or(n);
             let to = top_positions(&toks[..end], &["TO"]);
@@ -3216,7 +3279,10 @@ impl<'a> Parser<'a> {
             let t = *to.last().unwrap();
             let b = self.one_expr(sl(toks, 1, t), "what to send")?;
             let url = self.one_expr(sl(toks, t + 1, end), "the address")?;
-            let post = builtin("post", vec![b, url]);
+            let name = if options.is_empty() { "post" } else { "post_with" };
+            let mut args = vec![b, url];
+            args.extend(options);
+            let post = builtin(name, args);
             if !ask.is_empty() {
                 if *ask.last().unwrap() != n - 2 || toks[n - 1].kind != "WORD" {
                     return self.err("Write it like: send data to \"https://...\" and remember the reply as reply.");
@@ -4239,6 +4305,19 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
     let mut root = root.into_inner();
     if kept_as_written {
         return Ok((root, funcs));
+    }
+    for rule in &mut root {
+        let St::Handler { cond, body: action } = &rule.k else { continue };
+        let Ex::Builtin(name, args) = &cond.k else { continue };
+        if as_written || name != "web_is" || args.len() != 4 {
+            continue;
+        }
+        let at = |k| Rc::new(Stmt { line: rule.line, file: rule.file.clone(), k });
+        let denied = vec![at(St::Eval(builtin("web_status", vec![num(403)]))),
+                          at(St::Reply { parts: vec![text("Invalid request signature.")], buttons: vec![] })];
+        let guard = at(St::If { cond: builtin("web_signature", args[2..].to_vec()),
+                                then: action.clone(), else_: RefCell::new(Some(denied)) });
+        *rule = at(St::Handler { cond: builtin("web_is", args[..2].to_vec()), body: body(vec![guard]) });
     }
     let jobs: Vec<S> = root.iter().filter(|s| is_job(s)).cloned().collect();
     let inside = walk(&root).into_iter().find(|s| is_job(s) && !root.iter().any(|t| Rc::ptr_eq(s, t)));

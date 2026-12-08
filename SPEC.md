@@ -804,7 +804,12 @@ that's all.
 - Rules are checked from the top; the first whose method and path fit runs. A part of the path in braces (`{id}`) fits any word and is a form field. If no rule fits, the answer is 404 `Not found`.
 - `reply …` adds text to the answer; several `reply` are joined with line breaks. The type of the answer comes from its first character: `<` is HTML, `{` or `[` is JSON, anything else plain text.
 - `go to "/path"` (also `redirect to`) answers with a 303 redirect.
+- `reply with status 202.` sets the response status independently of its body. Statuses are literal whole
+  numbers from 200 to 599. Use `go to` for 303. Responses with 204 or 304 carry an empty body.
 - `the form field "name"` is the value from the query string, the form that was sent or the path; empty text if there is none. `the request path` is the path of the request.
+- `the body of the request` reads the original body as text. Read its JSON with the JSON path operations
+  in section 11.2. `the header "X-Request-Id"` reads a request header without regard to the name's case.
+  It returns empty text for an absent or repeated header.
 - `their …` is memory of each visitor: on the first visit they get the cookie `plain_id`. `remember everything in "site.json"` saves the memory to disk, as above.
 - A runtime error in a rule does not stop the site: the visitor gets 500 `Something went wrong: …`, and the message with its line goes to stderr.
 - `x as html` (also `escaped for html`) replaces `& < > " '` with HTML entities. `text filled with values` puts the value of `name` from a table, already escaped for HTML, in place of `{{name}}`; unknown names stay as they are.
@@ -812,6 +817,22 @@ that's all.
 - In a built program the rules run at the same time too, on as many threads as the computer has cores (2 to 64; the `PLAIN_WEB_THREADS` setting gives another number). Nothing is written for it: the compiler reads what each rule may change and the rule waits for what it needs. A rule that changes what visitors share (a name set outside the rules, a list or table it changes in place, a file) runs alone. A rule that only reads what they share, or changes only the visitor's own values (`their …`), runs beside the others. One visitor's requests are worked on one at a time. So a rule never sees another rule's half-done change, and what the site does is what it would do one rule after another. A name that each rule sets before it reads it is the request's own, so rules never share it. Queries to a database wait for each other's writes (up to 10 seconds). The reference interpreter (`engc.py run`) runs them one after another.
 - Slow work inside a rule can use `at the same time` (5.5.1) and `in the background` (5.5.2).
 - The port comes from the environment variable `PORT`, by default 8080. A program can't have both site rules and message rules.
+
+A signed webhook declares how to check its request before running its rule.
+
+```text
+set webhook key to the environment variable "WEBHOOK_KEY".
+when someone posts to "/hooks/orders" verifying the signature in "X-Signature" with webhook key
+  set payload to the body of the request.
+  reply with status 202.
+  reply the text at the path "event" in payload.
+that's all.
+```
+
+The header is `sha256=` followed by 64 lowercase hexadecimal digits of the HMAC-SHA256 of the exact request
+bytes. The key is text. An empty key, malformed, absent or repeated header, or mismatch returns HTTP 403
+`Invalid request signature.` without running the rule. The digest comparison takes constant time for
+well-formed signatures. Providers that sign a timestamp or another payload format need a separate integration.
 
 ### 9.7.1 Accounts and passwords
 
@@ -1302,6 +1323,11 @@ send "plain text" to "https://example.com/notes".
 - `fetch URL into name` makes a GET request and puts the body of the answer into text. An answer with status 400 or above is the runtime error `The request to URL failed with status 404.`; an address that can't be reached is `I couldn't reach URL.`
 - `send X to URL` makes a POST request. A thing, list or table is sent as JSON (`Content-Type: application/json`); text is sent as it is, and as JSON when it looks like JSON.
 - Network errors are caught with `try`.
+- Append `, waiting at most 5 seconds, trying 3 times` to either request, after any
+  `and remember the reply as …` clause. Use 1 to 60 whole seconds per attempt and 1 to 5 attempts, counting
+  the first request. Omitted values are 60 seconds and one attempt. Retries back off exponentially with
+  jitter after transient connection failures, HTTP 429 or HTTP 5xx. Use retries for POST only when the
+  receiving service can safely handle repeats.
 
 ### 11.2 JSON
 

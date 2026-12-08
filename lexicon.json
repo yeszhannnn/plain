@@ -921,6 +921,9 @@
       "request path",
       "path they opened"
     ],
+    "REQUEST_BODY": [
+      "body of request"
+    ],
     "REDIRECT": [
       "go to",
       "redirect to",

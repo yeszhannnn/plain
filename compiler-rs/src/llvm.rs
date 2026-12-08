@@ -1168,6 +1168,13 @@ impl<'a> Gen<'a> {
             "web_is" => self.truthy("pl_web_is", &format!("ptr {}, ptr {}", vs[0], vs[1])),
             "form_value" => self.call("ptr", "pl_form_value", &format!("ptr {}", a)),
             "request_path" => self.call("ptr", "pl_request_path", ""),
+            "request_body" => self.call("ptr", "pl_request_body", ""),
+            "request_header" => self.call("ptr", "pl_request_header", &format!("ptr {}", a)),
+            "web_signature" => self.truthy("pl_web_signature", &format!("ptr {}, ptr {}", a, vs[1])),
+            "web_status" => {
+                self.call("void", "pl_web_status", &format!("i64 {}", a));
+                "0".into()
+            }
             "redirect" => {
                 self.call("void", "pl_redirect", &format!("ptr {}", a));
                 "0".into()
@@ -1273,7 +1280,8 @@ impl<'a> Gen<'a> {
                 self.call("ptr", "pl_to_json", &format!("i64 {}, ptr {}", s, d))
             }
             "api_schema" => self.string(&self.types.api_schema.clone()),
-            "post" => {
+            "fetch_with" => self.call("ptr", "pl_fetch_with", &format!("ptr {}, i64 {}, i64 {}", a, vs[1], vs[2])),
+            "post" | "post_with" => {
                 let at = at.unwrap();
                 let body = if atn == "Text" {
                     a
@@ -1282,7 +1290,8 @@ impl<'a> Gen<'a> {
                     let d = self.desc(&at);
                     self.call("ptr", "pl_to_json", &format!("i64 {}, ptr {}", s, d))
                 };
-                self.call("ptr", "pl_post", &format!("ptr {}, ptr {}, i32 {}", body, vs[1], if atn == "Text" { 2 } else { 1 }))
+                let opts = if n == "post_with" { format!(", i64 {}, i64 {}", vs[2], vs[3]) } else { String::new() };
+                self.call("ptr", &format!("pl_{}", n), &format!("ptr {}, ptr {}, i32 {}{}", body, vs[1], if atn == "Text" { 2 } else { 1 }, opts))
             }
             "wait" => {
                 let amount = self.conv(a, at.as_ref().unwrap(), &fl);
@@ -2549,8 +2558,8 @@ pub fn temp_dir(tag: &str) -> PathBuf {
 
 /// What a program can't do on other platforms: (a call that shows it, what it does).
 const PLATFORM_LIMITS: [(&str, &str); 10] = [
-    ("call ptr @pl_fetch(", "fetch pages from the network"),
-    ("call ptr @pl_post(", "send to the network"),
+    ("call ptr @pl_fetch", "fetch pages from the network"),
+    ("call ptr @pl_post", "send to the network"),
     ("call void @pl_web_serve(", "serve a site"),
     ("call i32 @pl_bot_next(", "answer messages"),
     ("call ptr @pl_db_query(", "use a database"),
@@ -2719,7 +2728,7 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let dir = temp_dir("build");
     let ll = dir.join("out.ll");
     std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
-    let net = ir.contains("call ptr @pl_fetch(") || ir.contains("call ptr @pl_post(");
+    let net = ir.contains("call ptr @pl_fetch") || ir.contains("call ptr @pl_post");
     let web = is_web(prog);
     let db = ir.contains("call ptr @pl_db_query(") || ir.contains("call ptr @pl_db_rows(");
     let py = ir.contains("call i64 @pl_py_call(");

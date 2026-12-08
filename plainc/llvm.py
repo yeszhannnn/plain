@@ -784,6 +784,15 @@ class Gen:
             return self.call("ptr", "pl_form_value", f"ptr {a}")
         if n == "request_path":
             return self.call("ptr", "pl_request_path")
+        if n == "request_body":
+            return self.call("ptr", "pl_request_body")
+        if n == "request_header":
+            return self.call("ptr", "pl_request_header", f"ptr {a}")
+        if n == "web_signature":
+            return self.truthy("pl_web_signature", f"ptr {a}, ptr {vs[1]}")
+        if n == "web_status":
+            self.call("void", "pl_web_status", f"i64 {a}")
+            return "0"
         if n == "redirect":
             self.call("void", "pl_redirect", f"ptr {a}")
             return "0"
@@ -849,10 +858,13 @@ class Gen:
             return self.call("ptr", "pl_to_json", f"i64 {self.to_slot(a, at)}, ptr {self.desc(at)}")
         if n == "api_schema":
             return self.string(self.types.api_schema)
-        if n == "post":
+        if n == "fetch_with":
+            return self.call("ptr", "pl_fetch_with", f"ptr {a}, i64 {vs[1]}, i64 {vs[2]}")
+        if n in ("post", "post_with"):
             body = a if at.name == "Text" else self.call("ptr", "pl_to_json", f"i64 {self.to_slot(a, at)}, "
                                                                               f"ptr {self.desc(at)}")
-            return self.call("ptr", "pl_post", f"ptr {body}, ptr {vs[1]}, i32 {2 if at.name == 'Text' else 1}")
+            opts = f", i64 {vs[2]}, i64 {vs[3]}" if n == "post_with" else ""
+            return self.call("ptr", "pl_" + n, f"ptr {body}, ptr {vs[1]}, i32 {2 if at.name == 'Text' else 1}{opts}")
         if n == "wait":
             amount = self.conv(a, at, FLOAT)
             ms = f.t()
@@ -1605,7 +1617,7 @@ def runtime_objects(bot, net=False, web=False, db=False, py=False):
 
 
 # What a program can't do on other platforms: (a call that shows it, what it does)
-PLATFORM_LIMITS = [("call ptr @pl_fetch(", "fetch pages from the network"), ("call ptr @pl_post(", "send to the network"),
+PLATFORM_LIMITS = [("call ptr @pl_fetch", "fetch pages from the network"), ("call ptr @pl_post", "send to the network"),
                    ("call void @pl_web_serve(", "serve a site"), ("call i32 @pl_bot_next(", "answer messages"),
                    ("call ptr @pl_db_query(", "use a database"), ("call ptr @pl_db_rows(", "use a database"),
                    ("call i64 @pl_py_call(", "call Python"),
@@ -1708,7 +1720,7 @@ def build(prog, funcs, types, file, output, target=None):
         ll = os.path.join(d, "out.ll")
         with open(ll, "w", encoding="utf-8") as f:
             f.write(ir)
-        net = "call ptr @pl_fetch(" in ir or "call ptr @pl_post(" in ir
+        net = "call ptr @pl_fetch" in ir or "call ptr @pl_post" in ir
         web = is_web(prog)
         db = "call ptr @pl_db_query(" in ir or "call ptr @pl_db_rows(" in ir
         py = "call i64 @pl_py_call(" in ir

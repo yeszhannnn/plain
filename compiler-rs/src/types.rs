@@ -218,6 +218,7 @@ pub struct Checker {
     file: String,
     func: Option<Sig>,
     in_handler: bool,
+    site: bool,
     in_job: bool, // every 5 minutes, …: no visitor, no request
     loops: u32,
     direct_bot: HashSet<String>,
@@ -276,6 +277,7 @@ impl Checker {
             file: String::new(),
             func: None,
             in_handler: false,
+            site: true,
             in_job: false,
             loops: 0,
             direct_bot: HashSet::new(),
@@ -2143,7 +2145,7 @@ impl Checker {
                 }
                 Ok(float())
             }
-            "code" | "env" | "fetch" | "run_output" | "run" => {
+            "code" | "env" | "fetch" | "fetch_with" | "run_output" | "run" => {
                 self.eq(&a0, &text_t(), needs_text())?;
                 Ok(if n == "code" || n == "run" { int() } else { text_t() })
             }
@@ -2151,7 +2153,7 @@ impl Checker {
                 self.eq(&a0, &int(), m("A letter code must be a whole number."))?;
                 Ok(text_t())
             }
-            "post" => {
+            "post" | "post_with" => {
                 self.eq(&ts[1], &text_t(), m("An address must be text in quotes."))?;
                 Ok(text_t())
             }
@@ -2193,6 +2195,23 @@ impl Checker {
             "new_visit" => {
                 self.bot_word("start a new visit")?;
                 Ok(int())
+            }
+            "request_body" | "request_header" | "web_status" | "web_signature" => {
+                let what = match n {
+                    "request_body" => "the body of the request",
+                    "request_header" => "the header",
+                    "web_status" => "reply with status",
+                    _ => "verifying the signature",
+                };
+                if !self.site {
+                    return self.fail(format!("\"{}\" works inside a site or app request.", what));
+                }
+                self.bot_word(what)?;
+                if n == "web_signature" {
+                    self.eq(&ts[1], &text_t(), m("The signature key must be text."))?;
+                    return Ok(boolean());
+                }
+                Ok(if n == "web_status" { int() } else { text_t() })
             }
             "form_value" | "request_path" | "redirect" => {
                 self.bot_word(match n {
@@ -3114,6 +3133,7 @@ fn find_generic(funcs: &Funcs) -> HashSet<String> {
 pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
     let generic = find_generic(funcs);
     let mut c = Checker::create(funcs, generic.clone());
+    c.site = prog.iter().any(|s| crate::parser::is_web_rule(s));
     let setup: Vec<S> = prog.iter().filter(|s| !matches!(s.k, St::Handler { .. } | St::FuncDef(_))).cloned().collect();
     c.block(&setup)?;
     let defs: Vec<S> = prog.iter().filter(|s| matches!(s.k, St::FuncDef(_))).cloned().collect();

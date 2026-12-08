@@ -1265,6 +1265,52 @@ class Apps(unittest.TestCase):
 
 
 class Sites(unittest.TestCase):
+    def test_signed_webhook_in_every_mode(self):
+        import hmac
+        from urllib.error import HTTPError
+        from urllib.request import ProxyHandler, Request, build_opener
+
+        source = os.path.join(BUILD, "webhook.eng")
+        with open(source, "w") as f:
+            f.write('set key to "test signing key".\n'
+                    'when someone posts to "/hooks" verifying the signature in "X-Signature" with key\n'
+                    '  set data to the body of the request.\n'
+                    '  reply with status 202.\n'
+                    '  reply (the text at the path "event" in data) and then (the header "X-Source").\n'
+                    'that\'s all.\n')
+        python = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*python, "run", source]]
+        for i, compiler in enumerate((python, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"webhook-{i}")
+            subprocess.run([*compiler, "build", source, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+        for cmd in ("core", "ir", "explain", "check"):
+            self.assertEqual(subprocess.check_output([*python, cmd, source]),
+                             subprocess.check_output([PLAIN_RS, cmd, source]), cmd)
+        for compiler in (python, [PLAIN_RS]):
+            subprocess.run([*compiler, "fmt", source, "--check"], check=True, capture_output=True)
+        payload = '{ "event" : "Café" }\n'.encode()
+        signature = "sha256=" + hmac.digest(b"test signing key", payload, "sha256").hex()
+        open_request = build_opener(ProxyHandler({})).open
+        for cmd in commands:
+            with self.subTest(command=cmd), subprocess.Popen(
+                    cmd, cwd=BUILD, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="3"),
+                    stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+                try:
+                    port = process.stderr.readline().strip().rsplit(":", 1)[-1]
+                    url = f"http://127.0.0.1:{port}/hooks"
+                    with open_request(Request(url, payload, {"x-signature": signature, "X-Source": "Orders"}), timeout=5) as response:
+                        self.assertEqual((response.status, response.read().decode()), (202, "Café Orders"))
+                    for data, headers in ((payload, {}), (payload + b" ", {"X-Signature": signature})):
+                        with self.assertRaises(HTTPError) as error:
+                            open_request(Request(url, data, headers), timeout=5)
+                        with error.exception as response:
+                            self.assertEqual((response.code, response.read()), (403, b"Invalid request signature."))
+                    self.assertEqual(process.wait(timeout=5), 0)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
     STEPS = [("GET", "/", {}), ("POST", "/add", {"text": "<b>milk</b>"}), ("POST", "/add", {"text": "tea"}),
              ("GET", "/", {}), ("GET", "/notes/2", {}), ("GET", "/notes/9", {}), ("GET", "/nowhere", {})]
 
@@ -1688,7 +1734,19 @@ class Web(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                if self.path.startswith("/slow/"):
+                if self.path.startswith("/retry/"):
+                    with self.server.retry_lock:
+                        count = self.server.retry_counts.get(self.path, 0) + 1
+                        self.server.retry_counts[self.path] = count
+                    code = int(self.path.split("/")[2])
+                    self.reply(code if count < 3 or code == 404 else 200, str(count).encode())
+                elif self.path == "/wait":
+                    self.server.release.wait(8)
+                    try:
+                        self.reply(200, b"late")
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                elif self.path.startswith("/slow/"):
                     import time
                     time.sleep(0.3)
                     self.reply(200, self.path[6:].encode())
@@ -1700,9 +1758,15 @@ class Web(unittest.TestCase):
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-                self.reply(200, f"{self.headers['Content-Type']} | {body}".encode())
+                if self.path.startswith("/retry/"):
+                    self.do_GET()
+                else:
+                    self.reply(200, f"{self.headers['Content-Type']} | {body}".encode())
 
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        cls.server.retry_lock = threading.Lock()
+        cls.server.retry_counts = {}
+        cls.server.release = threading.Event()
         cls.url = f"http://127.0.0.1:{cls.server.server_address[1]}"
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.no_proxy = os.environ.get("NO_PROXY")
@@ -1710,6 +1774,7 @@ class Web(unittest.TestCase):
 
     @classmethod
     def tearDownClass(cls):
+        cls.server.release.set()
         cls.server.shutdown()
         if cls.no_proxy is None:
             os.environ.pop("NO_PROXY", None)
@@ -1753,6 +1818,47 @@ class Web(unittest.TestCase):
                     "I couldn't reach http://127.0.0.1:1/.\n")
         self.assertEqual(interpreted(text), (expected, "", 0))
         self.assertEqual(native(text), (expected, "", 0))
+
+    def test_retries_on_transient_statuses_only(self):
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        for index, compiler in enumerate((None, py, [PLAIN_RS])):
+            with self.subTest(compiler=compiler):
+                fetch, post, missing = [f"{self.url}/retry/{code}/{index}" for code in (503, 429, 404)]
+                program = os.path.join(BUILD, f"retry-{index}.eng")
+                with open(program, "w") as f:
+                    f.write(f'fetch "{fetch}" into data, waiting at most 1 second, trying 3 times.\nsay data.\n'
+                            f'send "test" to "{post}" and remember the reply as data, trying 3 times.\nsay data.\n'
+                            f'try to fetch "{missing}" into data, trying 3 times, and if that fails, say the error kind.\n')
+                if compiler is None:
+                    cmd = [*py, "run", program]
+                else:
+                    exe = os.path.join(BUILD, f"retry-{index}")
+                    subprocess.run([*compiler, "build", program, "-o", exe], check=True, capture_output=True)
+                    cmd = [exe]
+                done = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+                self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "3\n3\nnetwork\n", ""))
+                with self.server.retry_lock:
+                    actual = [self.server.retry_counts[url.removeprefix(self.url)] for url in (fetch, post, missing)]
+                self.assertEqual(actual, [3, 3, 1])
+
+    def test_request_timeout(self):
+        source = os.path.join(BUILD, "deadline.eng")
+        with open(source, "w") as f:
+            f.write(f'try to fetch "{self.url}/wait" into data, waiting at most 1 second, '
+                    'and if that fails, say the error kind.\n')
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*py, "run", source]]
+        for i, compiler in enumerate((py, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"deadline-{i}")
+            subprocess.run([*compiler, "build", source, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+        try:
+            for cmd in commands:
+                with self.subTest(command=cmd):
+                    done = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+                    self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "network\n", ""))
+        finally:
+            self.server.release.set()
 
 
 TEXT_GROWTH = """set first to "x".
@@ -3038,6 +3144,14 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'say the body of the request.\n',
+    'say the header "X-Source".\n',
+    'when someone opens "/", reply with status 303.\n',
+    'when someone posts to "/hooks" verifying the signature in "bad header" with "key", reply "ok".\n',
+    'when someone posts to "/hooks" verifying the signature in "X-Signature" with 2, reply "ok".\n',
+    'fetch "http://localhost" into page, waiting at most 0 seconds.\n',
+    'fetch "http://localhost" into page, trying 6 times.\n',
+    'fetch "http://localhost" into page, trying soon.\n',
     'every 5 minutes, say 1.\n',
     'every 5 minutes, add 1 to their count.\nwhen someone opens "/", reply 1.\n',
     'every 5 minutes, reply 1.\nwhen someone opens "/", reply 1.\n',
