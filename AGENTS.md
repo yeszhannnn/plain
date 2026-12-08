@@ -454,6 +454,9 @@ that's all.
 - Boxes check themselves: `show a text box "Code" as their code, required, like "SHD-[0-9]{2}", or say "Like SHD-12.".`
   (also `from 1 to 100` for numbers, `from 3 to 40 letters` for text). A tap checks only the boxes it uses, in the
   browser and again in the program; a wrong box keeps what was typed and shows its message under it.
+- `show a file box "Photo" as their photo, at most 5 MB, of the kinds "png" and "jpg".` keeps an optional
+  upload for the current visitor. Read its name, size, kind and address. Use
+  `show a picture the address of their photo described as "Uploaded photo".` after checking `their photo is something`.
 - Tabs: `in the "List" tab … that's all.` written one after another; `in a section "Advanced" that opens and closes …
   that's all.`; `in a dialog "New shard" … that's all.` (a button that opens it). `ask "Delete every shard?" first.`
   at the start of a tap asks before the tap is sent.

@@ -597,6 +597,66 @@ class Apps(unittest.TestCase):
         import re
         return [(a, b, re.sub(r"\d\d:\d\d", "hh:mm", c)) for a, b, c in got]
 
+    def test_upload_limits_and_visitor_access(self):
+        import http.cookiejar
+        import re
+        from urllib.error import HTTPError
+        from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+
+        path = os.path.join(self.FOLDER, "uploads.eng")
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*py, "run", path]]
+        for i, compiler in enumerate((py, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"uploads-{i}")
+            subprocess.run([*compiler, "build", path, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+        self.assertEqual(subprocess.check_output([*py, "ir", path]), subprocess.check_output([PLAIN_RS, "ir", path]))
+        chosen = b"\x89PNG\r\n\x1a\n\0test"
+        boundary = "plain-test"
+        media = {"Content-Type": f"multipart/form-data; boundary={boundary}"}
+        for cmd in commands:
+            with self.subTest(command=cmd), tempfile.TemporaryDirectory(dir=BUILD) as folder, subprocess.Popen(
+                    cmd, cwd=folder, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="7"),
+                    stderr=subprocess.PIPE, stdout=subprocess.DEVNULL, text=True) as process:
+                try:
+                    port = process.stderr.readline().strip().rsplit(":", 1)[-1]
+                    url = f"http://127.0.0.1:{port}"
+                    guest = build_opener(ProxyHandler({}), HTTPCookieProcessor(http.cookiejar.CookieJar()))
+                    other = build_opener(ProxyHandler({}))
+
+                    def post(data):
+                        payload = (f'--{boundary}\r\nContent-Disposition: form-data; name="_back"\r\n\r\n/home\r\n'
+                                   f'--{boundary}\r\nContent-Disposition: form-data; name="f-photo"; filename="../chosen.png"\r\n'
+                                   'Content-Type: image/png\r\n\r\n').encode() + data + f"\r\n--{boundary}--\r\n".encode()
+                        return guest.open(Request(url + "/tap/save", payload, media), timeout=5)
+
+                    with guest.open(url + "/home", timeout=5) as page:
+                        self.assertIn(b'enctype="multipart/form-data"', page.read())
+                    with post(chosen) as page:
+                        html = page.read().decode()
+                        address = re.search(r'src="(/__plain_upload/[A-Z0-9]{16}\.png)"', html).group(1)
+                        self.assertIn("chosen.png", html)
+                        self.assertNotIn("../chosen.png", html)
+                    with guest.open(url + address, timeout=5) as saved:
+                        self.assertEqual(saved.headers["Content-Type"], "image/png")
+                        self.assertEqual(saved.read(), chosen)
+                    with self.assertRaises(HTTPError) as error:
+                        other.open(url + address, timeout=5)
+                    with error.exception as response:
+                        self.assertEqual(response.code, 404)
+                    for payload, message in ((b"<html>wrong", b"not one of the allowed kinds"),
+                                             (chosen + b"x" * 1_000_000, b"too large")):
+                        with self.assertRaises(HTTPError) as error:
+                            post(payload)
+                        with error.exception as response:
+                            self.assertEqual(response.code, 400)
+                            self.assertIn(message, response.read())
+                    self.assertEqual(process.wait(timeout=5), 0)
+                    self.assertEqual(len(glob.glob(os.path.join(folder, ".plain-uploads", "*", "*"))), 1)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+
     def test_json_api_in_every_mode(self):
         program = os.path.join(self.FOLDER, "api.eng")
         steps = [("GET", "/api/label", {}), ("POST", "/tap/mark", {"_back": "/home"}),
@@ -2733,6 +2793,30 @@ const { chromium } = require("playwright");
         seen, why = self.drive("board", LiveUpdates.APP, self.LIVE_SCRIPT)
         self.assertEqual(seen, ["other sees hello", "kept yes", "while typing 0 typing", "after its own tap 1"], why)
 
+    def test_upload_from_browser(self):
+        script = r"""
+const { chromium } = require("playwright");
+(async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage(), base = process.argv[2];
+    await page.goto(base + "/home");
+    const buffer = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jXxkAAAAASUVORK5CYII=", "base64");
+    await page.locator("input[type=file]").setInputFiles({name:"photo.png", mimeType:"image/png", buffer});
+    await page.getByRole("button", {name:"Save"}).click();
+    const photo = page.getByRole("img", {name:"Uploaded photo"});
+    await photo.waitFor({timeout:5000});
+    const address = await photo.getAttribute("src");
+    const stored = await page.request.get(base + address);
+    process.stdout.write(JSON.stringify([stored.status(), (await stored.body()).equals(buffer)]));
+  } finally {
+    await browser.close();
+  }
+})();
+"""
+        seen, why = self.drive("upload-browser", src("apps/uploads.eng"), script)
+        self.assertEqual(seen, [200, True], why)
+
     def test_screens_without_loading(self):
         seen, why = self.drive("shop", self.APP, self.SCRIPT)
         self.assertEqual(seen, [
@@ -3040,6 +3124,12 @@ CHART_SHARDS = ('a shard has a zone and iops (number).\n'
 RECORD = ('a shard has a code and a name.\non the "Shards" screen\n  show a heading "Shards".\nthat\'s all.\n'
           'on the "Shard" screen for a shard in their shards by its code\n  show a heading the name of the shard.\n')
 APP_ERRORS = [
+    ('on the "Home" screen, show a file box "Photo" as their photo, at most 7 MB, of the kinds "png".\n',
+     "A file box allows 1 to 5 MB"),
+    ('on the "Home" screen, show a file box "Photo" as their photo, at most 5 MB, of the kinds "svg".\n',
+     "A file box allows 1 to 5 MB"),
+    ('on the "Home" screen, show a file box "Photo" as their photo.\n',
+     "Write it like: show a file box"),
     ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/data" with n as json.\n',
      "An app API address starts with /api/"),
     ('set n to 1.\non the "Home" screen, say "Home".\nthe app answers "/api/data" with n.\n',

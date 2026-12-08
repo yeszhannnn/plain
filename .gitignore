@@ -6,3 +6,4 @@ build/
 *.tmp
 todo.txt
 *.db
+.plain-uploads/

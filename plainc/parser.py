@@ -2309,6 +2309,11 @@ def parse_program(src, file="", lx=None, as_written=False):
                 kinds.add(k)
     if "moment" not in kinds.by_name:   # what "the current time" gives
         kinds.add(KindInfo("moment", "moment", list(MOMENT_FIELDS), {f: f for f in MOMENT_FIELDS}))
+    if any(any(a.kind == "PRINT" and a.value == "show" and is_word(b, "file") and is_word(c, "box")
+               for a, b, c in zip(toks, toks[1:], toks[2:]))
+           for toks in (canonical(s.text, s.line, s.file, lx) for s in sentences if "file" in s.text.lower())):
+        fields = {"name": ("text",), "size": ("int",), "kind": ("text",), "address": ("text",)}
+        kinds.add(KindInfo("__plain_upload", "uploaded file", list(fields), {f: f for f in fields}, field_specs=fields))
     resolve_inheritance(kinds)
     resolve_field_specs(kinds)
     lx.protected = {w for words in kinds.fields.values() for w in words}

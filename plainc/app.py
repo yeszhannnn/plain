@@ -129,7 +129,7 @@ def is_app_marker(e, name):
 def app_sentence(p, toks):
     """A sentence about the app as a whole, a screen, a tap or a part; None if it is not one. The settings return
     the string "done" (they make no statement)."""
-    from .parser import is_word, strip_commas
+    from .parser import is_word, strip_commas, split_top
     app = p.app
     k = [t.kind for t in toks]
     if len(toks) >= 2 and is_word(toks[0], "app") and is_word(toks[1], "answers"):
@@ -149,7 +149,7 @@ def app_sentence(p, toks):
         return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
     accounts = len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "has") and is_word(toks[2], "accounts")
     if (len(toks) >= 2 and is_word(toks[0], "app") and k[1] == "KEEP") or accounts:     # the app keeps shards
-        from .parser import USER, Tok, split_top
+        from .parser import USER, Tok
         kept, rest, file = [], toks[2:], None
         at = next((i for i in range(len(rest) - 1, 0, -1) if is_word(rest[i], "in")), None)
         if at is not None and is_word(rest[at + 1], "database"):      # the app keeps shards in the database "ops.db"
@@ -332,6 +332,22 @@ def app_sentence(p, toks):
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal", "password") and \
             is_word(toks[2], "box"):              # "text" and "number" are dropped before reading
         return app_piece(p, toks[2:])
+    if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "file") and is_word(toks[2], "box"):
+        rest = toks[3:]
+        bad = 'Write it like: show a file box "Photo" as their photo, at most 5 MB, of the kinds "png" and "jpg".'
+        if len(rest) < 12 or rest[0].kind != "STR" or not is_word(rest[1], "as") or rest[3].kind != "COMMA" or \
+                not is_word(rest[4], "at") or not is_word(rest[5], "most") or rest[6].kind != "NUM" or \
+                not is_word(rest[7], "mb") or rest[8].kind != "COMMA" or not is_word(rest[9], "of") or \
+                not is_word(rest[10], "kinds"):
+            p.err(bad)
+        kinds = split_top(rest[11:], ("COMMA", "AND"))
+        if not 1 <= rest[6].value <= 5 or any(len(k) != 1 or k[0].kind != "STR" or k[0].value not in ("png", "jpg")
+                                             for k in kinds):
+            p.err("A file box allows 1 to 5 MB and the kinds png and jpg.")
+        value = their_var(p, rest[2], "file box")
+        return p.at(Eval(Builtin("app_show", [Text("file box"), Text(rest[0].value), value,
+                                                Text(str(rest[6].value * 1000000)),
+                                                Text(",".join(k[0].value for k in kinds))])))
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "bar", "line", "pie") and \
             is_word(toks[2], "chart"):
         return chart_piece(p, toks[1].value, toks[3:])
@@ -822,6 +838,10 @@ def app_piece(p, toks):
             p.err('Write it like: show a stat "Total time" with the sum of minutes.')
         return show("stat", text_of(p, rest[:cut], "the name of the stat"), text_of(p, rest[cut + 1:], "the stat"))
     if w == "picture":
+        cut = next((i for i, t in enumerate(rest) if is_word(t, "described")), None)
+        if rest and rest[0].kind != "STR" and cut is not None and cut + 2 < len(rest) and is_word(rest[cut + 1], "as"):
+            return show("picture", text_of(p, rest[:cut], "the picture address"),
+                        text_of(p, rest[cut + 2:], "what the picture shows"))
         if not rest or rest[0].kind != "STR":
             p.err('Write it like: show a picture "logo.png" described as "The Tip logo" (a file in the served folder, '
                   'or an address).')
@@ -888,7 +908,7 @@ def app_piece(p, toks):
 
 # ── turning an app into the rules of a site ──
 
-WORDED = ("heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "choice",
+WORDED = ("heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "file box", "choice",
           "popup")
 VAGUE_LINKS = {"here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go",
                "details", "more details", "see more"}
@@ -1150,7 +1170,7 @@ def lower(root, p):
         for body in [s.body] + [b for sig in screen_parts[name].values() for b in [sig.body]]:
             for st in walk_stmts(body):
                 if isinstance(st, Eval) and is_app_marker(st.expr, "app_show") and \
-                        st.expr.args[0].value.endswith(" box") and len(st.expr.args) > 3:
+                        st.expr.args[0].value.endswith(" box") and st.expr.args[0].value != "file box" and len(st.expr.args) > 3:
                     v = st.expr.args[2]
                     if isinstance(v, Field):
                         v = edit_of(name, v)
@@ -1255,6 +1275,11 @@ def lower(root, p):
                     if rules:
                         out.append(at(Assign(problem, Text("")), s))
                     continue
+                elif kind == "file box":
+                    v, field = args[1], field_of(args[1])
+                    for sc in screens_of(screen):
+                        inputs.setdefault(sc, []).append((kind, v, field, [a.value for a in args[2:]], None))
+                    parts = [args[0], Text(field)] + list(args[2:])
                 elif kind.endswith(" box") and len(args) > 2:          # a box that checks what is typed
                     v = args[1]
                     field = field_of(v)
@@ -1363,9 +1388,10 @@ def lower(root, p):
         if starts:
             first.append(at(If(Cmp("==", started(), Num(0)), [at(Assign(started(), Num(1)), starts[0])] + start_body),
                             starts[0]))
+        encoding = [Text("multipart")] if any(b[0] == "file box" for b in inputs.get(name, [])) else []
         top = lambda here: [at(Reply([piece("page start", [Text(app["name"] or name), Text(name),
                                                           Text(look_classes(app)), Text(app["accent"]), Text(app["ink"]),
-                                                          here, popup(), Text(app["style"]), Text(look_css(app))])]), s),
+                                                          here, popup(), Text(app["style"]), Text(look_css(app))] + encoding)]), s),
                             at(Assign(popup(), Text("")), s)]
         end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
         if ("screen", name) in guards:        # the page for a role that may not open the screen
@@ -1451,7 +1477,11 @@ def lower(root, p):
         h.body = refresh(s) + body
         return h
 
-    def fill(kind, v, field, s):          # what was typed in a box, into the value it is kept in
+    def fill(kind, v, field, rules, s):          # what was typed in a box, into the value it is kept in
+        if kind == "file box":
+            data = Builtin("keep_upload", [Text(field), Num(int(rules[0])), Text(rules[1])])
+            spec = ("kind", p.kinds.by_name["__plain_upload"])
+            return at(If(Builtin("has_upload", [Text(field)]), [at(Assign(v, FromJson(data, spec)), s)]), s)
         got = Builtin("form_value", [Text(field)])
         if kind == "number box" or kind == "decimal box":
             conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
@@ -1465,9 +1495,9 @@ def lower(root, p):
         rec, items, key = records[sc]
         gone = label in removing
         boxes = [b for b in inputs.get(sc, []) if b[4] is None or not gone]
-        fills = [fill(kind, v, field, s) for kind, v, field, _, _ in boxes]
+        fills = [fill(kind, v, field, rules, s) for kind, v, field, rules, _ in boxes]
         tests = [box_check(kind, v, field, rules, problem_of(field), wrong()) for kind, v, field, rules, f in boxes
-                 if rules and (f is not None or v.name in used[label])]
+                 if rules and kind != "file box" and (f is not None or v.name in used[label])]
         for st in walk_stmts(tests):
             at(st, s)
         saves = [at(Assign(f, v), s) for _, v, _, _, f in boxes if f is not None]
@@ -1502,18 +1532,12 @@ def lower(root, p):
             fills = [at(Eval(Builtin("redirect", [Text(names[sc])])), s)]
             tests = []
             for kind, v, field, rules, _ in inputs.get(sc, []):
-                if rules and v.name in used[label]:
+                if rules and kind != "file box" and v.name in used[label]:
                     tests.append(box_check(kind, v, field, rules, problem_of(field), wrong()))
                     for st in walk_stmts(tests[-1:]):
                         at(st, s)
             for kind, v, field, rules, _ in inputs.get(sc, []):
-                got = Builtin("form_value", [Text(field)])
-                if kind == "number box" or kind == "decimal box":
-                    conv, zero = ("to_int", Num(0)) if kind == "number box" else ("to_float", Dec(0.0))
-                    fills.append(at(If(Builtin("is_number", [got]), [at(Assign(v, Builtin(conv, [got])), s)],
-                                       [at(Assign(v, zero), s)]), s))
-                else:
-                    fills.append(at(Assign(v, got), s))
+                fills.append(fill(kind, v, field, rules, s))
             fills += tests                        # what was typed is kept, so a wrong box shows it with the message
             checks = checks or bool(tests)
             if len(where) == 1:
@@ -1530,6 +1554,8 @@ def lower(root, p):
     start = Text(names[home_name])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
                       [at(Eval(Builtin("redirect", [start])), homes[0])]), homes[0])
+    if any(box[0] == "file box" for boxes in inputs.values() for box in boxes):
+        rest.append(at(Eval(Builtin("enable_uploads", [])), homes[0]))
     out = keep_stored(rest + made + [home])
     if not apis:
         return out

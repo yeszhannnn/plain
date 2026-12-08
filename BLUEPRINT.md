@@ -474,6 +474,7 @@ Backend (M15, M16, M18):
 27. Secrets and settings: `the setting "STRIPE_KEY"` from the environment, never printed or logged.
     (done: startup check, a secret type, and direct use in comparisons, request headers and webhook checks)
 28. Files sent by visitors, kept with limits on size and kind.
+    (done: file boxes, bounded multipart forms, PNG and JPEG checks, and private visitor addresses)
 29. Email and notifications: `send an email to … saying …`.
 30. Security by default: protection of forms against CSRF, limits on requests, security headers, HTTPS in the
     program itself, a log of sign-ins.

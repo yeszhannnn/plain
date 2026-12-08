@@ -4081,6 +4081,22 @@ fn read_program(src: &str, file: &str, lx: &mut Lexicon, as_written: bool) -> Re
             members: vec![],
         });
     }
+    let mut file_box = false;
+    for s in sentences.iter().filter(|s| s.text.to_ascii_lowercase().contains("file")) {
+        let tokens = canonical(&s.text, s.line, &s.file, lx)?;
+        file_box |= tokens.windows(3).any(|w| w[0].kind == "PRINT" && w[0].value == "show"
+            && w[1].is_word(&["file"]) && w[2].is_word(&["box"]));
+    }
+    if file_box {
+        let fields: Vec<String> = ["name", "size", "kind", "address"].iter().map(|f| f.to_string()).collect();
+        decls.push(KindInfo {
+            name: "__plain_upload".into(), display: "uploaded file".into(),
+            field_display: fields.iter().map(|name| (name.clone(), name.clone())).collect(),
+            field_specs: RefCell::new(fields.iter().map(|name| (name.clone(), if name == "size" { Spec::Int } else { Spec::Text })).collect()),
+            own: vec![], fields, id: Cell::new(0), line: 0, file: String::new(),
+            raw_specs: vec![], parent: String::new(), members: vec![],
+        });
+    }
     resolve_inheritance(&mut decls)?;
     let mut kinds = Kinds::default();
     for k in decls {
@@ -4816,7 +4832,7 @@ fn badge_css(a: &AppInfo) -> String {
     a.badges.iter().map(|(t, c)| format!(".badge[data-v=\"{}\"]{{--b:{};--bt:{}}}", quoted(t), c, words(c))).collect()
 }
 
-const WORDED: [&str; 11] = ["heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "choice", "popup"];
+const WORDED: &[&str] = &["heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "file box", "choice", "popup"];
 const VAGUE_LINKS: [&str; 13] = [
     "here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go", "details", "more details", "see more",
 ];
@@ -5252,6 +5268,26 @@ impl<'a> Parser<'a> {
         if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["decimal", "password"]) && w(2, &["box"]) {
             // "text" and "number" are dropped before reading, "decimal" is not
             return Ok(Some(Node::Stmt(self.app_piece(&toks[2..])?)));
+        }
+        if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["file"]) && w(2, &["box"]) {
+            let r = &toks[3..];
+            let bad = "Write it like: show a file box \"Photo\" as their photo, at most 5 MB, of the kinds \"png\" and \"jpg\".";
+            if r.len() < 12 || r[0].kind != "STR" || !r[1].is_word(&["as"]) || r[3].kind != "COMMA"
+                || !r[4].is_word(&["at"]) || !r[5].is_word(&["most"]) || r[6].kind != "NUM" || !r[7].is_word(&["mb"])
+                || r[8].kind != "COMMA" || !r[9].is_word(&["of"]) || !r[10].is_word(&["kinds"])
+            {
+                return self.err(bad);
+            }
+            let kinds = split_top(&r[11..], &["COMMA", "AND"]);
+            if !(1..=5).contains(&r[6].num) || kinds.iter().any(|p| p.len() != 1 || p[0].kind != "STR"
+                || !matches!(p[0].value.as_str(), "png" | "jpg"))
+            {
+                return self.err("A file box allows 1 to 5 MB and the kinds png and jpg.");
+            }
+            let v = self.their_var(r.get(2), "file box")?;
+            let kinds = kinds.iter().map(|p| p[0].value.as_str()).collect::<Vec<_>>().join(",");
+            let args = vec![text("file box"), text(&r[0].value), v, text(&(r[6].num * 1_000_000).to_string()), text(&kinds)];
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_show", args))))));
         }
         if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["bar", "line", "pie"]) && w(2, &["chart"]) {
             let kind = toks[1].value.clone();
@@ -5768,6 +5804,14 @@ impl<'a> Parser<'a> {
                 Ok(show(self, "stat", vec![name, value]))
             }
             "picture" => {
+                if rest.first().is_some_and(|t| t.kind != "STR") {
+                    if let Some(cut) = rest.iter().position(|t| t.is_word(&["described"]))
+                        .filter(|&cut| cut + 2 < rest.len() && rest[cut + 1].is_word(&["as"])) {
+                        let source = self.text_of(&rest[..cut], "the picture address")?;
+                        let alt = self.text_of(&rest[cut + 2..], "what the picture shows")?;
+                        return Ok(show(self, "picture", vec![source, alt]));
+                    }
+                }
                 if rest.is_empty() || rest[0].kind != "STR" {
                     return self.err("Write it like: show a picture \"logo.png\" described as \"The Tip logo\" (a file in the served folder, or an address).");
                 }
@@ -6363,6 +6407,16 @@ impl<'a> Parser<'a> {
                                 out.push(at(St::Assign { target: pr, expr: text("") }, &s));
                             }
                             continue;
+                        } else if kind == "file box" {
+                            let v = args[1].clone();
+                            let field = field_of(&v);
+                            let limits = args[2..].iter().map(text_value).collect::<Vec<_>>();
+                            for sc in screens_of(ctx, screen) {
+                                inputs.entry(sc).or_default().push((kind.clone(), v.clone(), field.clone(), limits.clone(), None));
+                            }
+                            let mut parts = vec![args[0].clone(), text(&field)];
+                            parts.extend(args[2..].iter().cloned());
+                            parts
                         } else if kind.ends_with(" box") && args.len() > 2 {
                             // a box that checks what is typed
                             let v = args[1].clone();
@@ -6606,7 +6660,7 @@ impl<'a> Parser<'a> {
                 for st in walk(b) {
                     if let St::Eval(e) = &st.k {
                         if let Some(args) = app_marker(e, "app_show") {
-                            if text_value(&args[0]).ends_with(" box") && args.len() > 3 {
+                            if text_value(&args[0]).ends_with(" box") && text_value(&args[0]) != "file box" && args.len() > 3 {
                                 let v = if matches!(args[2].k, Ex::Field { .. }) { edit_of(self, &name, &args[2]) } else { args[2].clone() };
                                 if let Ex::Var(r) = &v.k {
                                     checked.entry(name.clone()).or_default().insert(r.name.clone(), field_of(&v));
@@ -6681,15 +6735,20 @@ impl<'a> Parser<'a> {
                 first.push(at(St::If { cond: cmp("==", started, num(0)), then: body(then), else_: RefCell::new(None) }, st));
             }
             let shown = if app_name.is_empty() { name.clone() } else { app_name.clone() };
+            let multipart = inputs.get(&name).is_some_and(|boxes| boxes.iter().any(|b| b.0 == "file box"));
             let top = |p: &mut Parser, here: E| -> Vec<S> {
                 let popup = p.app_var("__popup", "their popup");
                 let popup2 = p.app_var("__popup", "their popup");
+                let mut parts = vec![text(&shown), text(&name), text(&theme), text(&accent), text(&ink), here, popup, text(&style), text(&more)];
+                if multipart {
+                    parts.push(text("multipart"));
+                }
                 vec![
                     at(
                         St::Reply {
                             parts: vec![piece(
                                 "page start",
-                                vec![text(&shown), text(&name), text(&theme), text(&accent), text(&ink), here, popup, text(&style), text(&more)],
+                                parts,
                             )],
                             buttons: vec![],
                         },
@@ -6797,7 +6856,15 @@ impl<'a> Parser<'a> {
             }
         }
         // what was typed in a box, into the value it is kept in
-        let fill = |kind: &str, v: &E, field: &str, s: &S| -> S {
+        let upload_kind = self.kinds.by_name.get("__plain_upload").cloned();
+        let fill = |kind: &str, v: &E, field: &str, rules: &[String], s: &S| -> S {
+            if kind == "file box" {
+                let data = builtin("keep_upload", vec![text(field), num(rules[0].parse().unwrap()), text(&rules[1])]);
+                let spec = Spec::Kind(upload_kind.as_ref().unwrap().clone());
+                let expr = ex(Ex::FromJson(data, spec, Cell::new(false)));
+                let save = at(St::Assign { target: v.clone(), expr }, s);
+                return at(St::If { cond: builtin("has_upload", vec![text(field)]), then: body(vec![save]), else_: RefCell::new(None) }, s);
+            }
             let got = || builtin("form_value", vec![text(field)]);
             if kind == "number box" || kind == "decimal box" {
                 let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
@@ -6837,10 +6904,10 @@ impl<'a> Parser<'a> {
                 let (rec, items, _) = records[sc].clone();
                 let gone = removing.contains(&label);
                 let boxes: Vec<Input> = inputs.get(sc).cloned().unwrap_or_default().into_iter().filter(|b| b.4.is_none() || !gone).collect();
-                let fills: Vec<S> = boxes.iter().map(|(kind, v, field, _, _)| fill(kind, v, field, s)).collect();
+                let fills: Vec<S> = boxes.iter().map(|(kind, v, field, rules, _)| fill(kind, v, field, rules, s)).collect();
                 let mut tests = Vec::new();
                 for (kind, v, field, rules, f) in &boxes {
-                    if !rules.is_empty() && (f.is_some() || used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default())) {
+                    if kind != "file box" && !rules.is_empty() && (f.is_some() || used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default())) {
                         let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                         let wrong = self.app_var("__wrong", "their wrong boxes");
                         tests.push(box_check(kind, v, field, rules, &problem, &wrong, s));
@@ -6901,27 +6968,14 @@ impl<'a> Parser<'a> {
                 let mut fills = vec![at(St::Eval(builtin("redirect", vec![text(&names[sc])])), s)];
                 let mut tests = Vec::new();
                 for (kind, v, field, rules, _) in inputs.get(sc).cloned().unwrap_or_default() {
-                    if !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
+                    if kind != "file box" && !rules.is_empty() && used[&label].contains(&v.var().map(|r| r.name.clone()).unwrap_or_default()) {
                         let problem = self.app_var(&format!("__problem {}", &field[2..]), &format!("their problem with {}", &field[2..]));
                         let wrong = self.app_var("__wrong", "their wrong boxes");
                         tests.push(box_check(&kind, &v, &field, &rules, &problem, &wrong, s));
                     }
                 }
-                for (kind, v, field, _, _) in inputs.get(sc).cloned().unwrap_or_default() {
-                    let got = || builtin("form_value", vec![text(&field)]);
-                    if kind == "number box" || kind == "decimal box" {
-                        let (conv, zero) = if kind == "number box" { ("to_int", num(0)) } else { ("to_float", ex(Ex::Dec(0.0))) };
-                        fills.push(at(
-                            St::If {
-                                cond: builtin("is_number", vec![got()]),
-                                then: body(vec![at(St::Assign { target: v.clone(), expr: builtin(conv, vec![got()]) }, s)]),
-                                else_: RefCell::new(Some(vec![at(St::Assign { target: v.clone(), expr: zero }, s)])),
-                            },
-                            s,
-                        ));
-                    } else {
-                        fills.push(at(St::Assign { target: v.clone(), expr: got() }, s));
-                    }
+                for (kind, v, field, rules, _) in inputs.get(sc).cloned().unwrap_or_default() {
+                    fills.push(fill(&kind, &v, &field, &rules, s));
                 }
                 checks = checks || !tests.is_empty();
                 fills.extend(tests); // what was typed is kept, so a wrong box shows it with the message
@@ -7020,6 +7074,9 @@ impl<'a> Parser<'a> {
             &homes[0],
         );
         let mut out = rest;
+        if inputs.values().flatten().any(|box_| box_.0 == "file box") {
+            out.push(at(St::Eval(builtin("enable_uploads", vec![])), &homes[0]));
+        }
         out.extend(made);
         out.push(home);
         let mut out = self.keep_stored(out, &stored);

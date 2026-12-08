@@ -1171,6 +1171,30 @@ What the compiler checks: `their shards` in an app that keeps shards, and what t
 How it runs: an app is turned into the rules of a site (9.7) before it is checked, so it runs the same in the interpreter and as a native program and is served the same way (port, threads, the manifest that lets a phone add it to the home screen). A screen is a page made on the server, its parts are HTML from one built-in design system (a small script only sorts and searches tables; every screen works without it): tokens for colors, type, spacing, corners,
 shadows and motion, in `runtime/app.css`, which your own style can change, and a tap sends the screen's form to `/tap/…` and is answered with a redirect. `plain explain` shows the rules an app became.
 
+#### Files from an app visitor
+
+```text
+on the "Home" screen
+  show a file box "Photo" as their photo, at most 5 MB, of the kinds "png" and "jpg".
+  show a button "Save".
+  if their photo is something, show a picture the address of their photo described as "Uploaded photo".
+that's all.
+when someone taps "Save", show a popup "Saved.".
+```
+
+A file box keeps an uploaded file in the visitor's named value. An empty selection leaves the previous
+value in place. The value starts as nothing and has the fields `name` (the visitor's file name without
+directory parts), `size` (bytes), `kind` (`png` or `jpg`), and `address` (a private URL).
+
+Declare a limit of 1 to 5 MB, where one MB is one million bytes, and one or both of the supported kinds.
+The browser checks the extension and size. The server verifies the file signature and limit, and refuses
+invalid files with HTTP 400. Multipart forms allow 64 parts, up to 8 KiB of headers per part and 16 MB
+across the whole HTTP body. Duplicate field names in a multipart form are refused.
+
+Files are kept in `.plain-uploads` in the program's working directory, under generated IDs. A file's
+address works with the visitor cookie that uploaded it. A different cookie gets 404. Image replies have
+the detected MIME type, forbid MIME sniffing and are kept out of caches.
+
 #### An app's JSON API
 
 ```text

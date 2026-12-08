@@ -800,6 +800,13 @@ class Gen:
         if n == "web_status":
             self.call("void", "pl_web_status", f"i64 {a}")
             return "0"
+        if n == "enable_uploads":
+            self.call("void", "pl_enable_uploads")
+            return "0"
+        if n == "has_upload":
+            return self.truthy("pl_has_upload", f"ptr {a}")
+        if n == "keep_upload":
+            return self.call("ptr", "pl_keep_upload", f"ptr {a}, i64 {vs[1]}, ptr {vs[2]}")
         if n == "redirect":
             self.call("void", "pl_redirect", f"ptr {a}")
             return "0"

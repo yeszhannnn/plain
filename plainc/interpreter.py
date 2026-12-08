@@ -723,6 +723,15 @@ class Interpreter:
             self.ctx["status"] = a
             self.ctx["redirect"] = None
             return 0
+        if n == "enable_uploads":
+            self.uploads = True
+            return 0
+        if n == "has_upload":
+            file = self.ctx.get("uploads", {}).get(a)
+            return bool(file and (file[0] or file[1]))
+        if n == "keep_upload":
+            from .uploads import keep
+            return keep(self.ctx["chat"], self.ctx["uploads"][a], args[1], args[2])
         if n == "app_piece":
             if a == "api json":
                 self.ctx["json_reply"] = True
@@ -1387,7 +1396,14 @@ class Interpreter:
                 self.answer("POST")
 
             def answer(self, method):
-                n = int(self.headers.get("Content-Length") or 0)
+                from .uploads import MAX_BODY
+                try:
+                    n = int(self.headers.get("Content-Length") or 0)
+                except ValueError:
+                    n = -1
+                if n < 0 or n > MAX_BODY:
+                    self.send_error(413 if n > MAX_BODY else 400)
+                    return
                 body = self.rfile.read(n) if n else b""
                 if len(body) != n:
                     return
@@ -1497,11 +1513,26 @@ class Interpreter:
         if sid is None:
             sid, new = secrets.randbits(62) + 1, True
         form = form_fields(query)
-        form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
         self.ctx = {"chat": sid, "method": method, "path": path, "form": form, "reply": [], "redirect": None,
                     "body": body, "headers": request_headers, "text": "", "name": ""}
         headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax")] if new else []
         try:
+            if getattr(self, "uploads", False):
+                from . import uploads
+                if method == "GET" and path.startswith(uploads.PREFIX):
+                    file = uploads.read(sid, path)
+                    if file:
+                        return 200, headers + [("Content-Type", file[0]), ("Cache-Control", "no-store"),
+                                               ("X-Content-Type-Options", "nosniff")], file[1]
+                    return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
+                media = request_headers.get("Content-Type", "")
+                if media.lower().startswith("multipart/form-data"):
+                    fields, self.ctx["uploads"] = uploads.parse(media, body)
+                    form.update(fields)
+                else:
+                    form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
+            else:
+                form.update(form_fields(body.split(b"\0", 1)[0].decode("utf-8", "replace")))
             for h, kind in zip(self.handlers_, self.kinds_):
                 self.line, self.file = h.line, h.file
                 if self.ev(h.cond):
@@ -1522,6 +1553,8 @@ class Interpreter:
                     return 200, headers + [("Content-Type", "image/svg+xml")], app_icon(app)
                 return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
         except EngError as err:
+            if err.kind == "upload":
+                return 400, headers + [("Content-Type", "text/plain; charset=utf-8")], err.message
             print(err.report(), file=sys.stderr, flush=True)
             return 500, headers + [("Content-Type", "text/plain; charset=utf-8")], \
                 f"Something went wrong: {err.message}"

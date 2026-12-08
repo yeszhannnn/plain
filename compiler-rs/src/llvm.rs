@@ -1184,6 +1184,12 @@ impl<'a> Gen<'a> {
                 self.call("void", "pl_web_status", &format!("i64 {}", a));
                 "0".into()
             }
+            "enable_uploads" => {
+                self.call("void", "pl_enable_uploads", "");
+                "0".into()
+            }
+            "has_upload" => self.truthy("pl_has_upload", &format!("ptr {}", a)),
+            "keep_upload" => self.call("ptr", "pl_keep_upload", &format!("ptr {}, i64 {}, ptr {}", a, vs[1], vs[2])),
             "redirect" => {
                 self.call("void", "pl_redirect", &format!("ptr {}", a));
                 "0".into()

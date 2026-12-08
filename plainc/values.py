@@ -1738,7 +1738,8 @@ LIVE = [0]      # how many times what every visitor shares was changed (a tap, w
 def app_piece(kind, parts):
     e = html_escape
     if kind == "page start":
-        name, screen, theme, accent, ink, here, popup, style, more = parts
+        name, screen, theme, accent, ink, here, popup, style, more = parts[:9]
+        encoding = ' enctype="multipart/form-data"' if len(parts) > 9 else ""
         return ('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">'
                 '<meta name="viewport" content="width=device-width, initial-scale=1">'
                 f"<title>{e(screen)} · {e(name)}</title>"
@@ -1747,7 +1748,12 @@ def app_piece(kind, parts):
                 + (f'<link rel="stylesheet" href="{e(style)}">' if style else "")
                 + f'</head><body class="{e(theme)}" data-live="{LIVE[0]}"><main>'
                 + (f'<div class="popup" role="status">{e(popup)}</div>' if popup else "")
-                + f'<form method="post" action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
+                + f'<form method="post"{encoding} action="{e(here)}"><input type="hidden" name="_back" value="{e(here)}">')
+    if kind == "file box":
+        label, name, limit, allowed = parts
+        accept = ",".join("." + ext for ext in allowed.split(","))
+        return (f'<label for="{e(name)}">{e(label)}</label><input type="file" id="{e(name)}" name="{e(name)}" '
+                f'accept="{e(accept)}" data-file-limit="{e(limit)}">')
     if kind == "page end":
         here, n = parts[0], int(parts[1])
         icons = parts[2 + 2 * n:2 + 3 * n] if len(parts) == 3 + 3 * n else [""] * n     # when a screen has an icon

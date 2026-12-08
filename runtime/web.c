@@ -12,6 +12,7 @@
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <stdio.h>
+#include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
@@ -40,6 +41,9 @@ void pl_move_user(long long id);
 void pl_memory_save(void);
 extern void (*pl_reply_hook)(const char *text);
 char *pl_error_text(void);
+char *pl_error_kind(void);
+char *pl_request_header(const char *name);
+char *pl_new_id(const char *prefix);
 
 static int server = -1, left, stopped;
 
@@ -64,6 +68,15 @@ static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER, sent_cv = PTHREAD_C
 
 /* the request a rule thread is working on, and its answer */
 typedef struct {
+    const char *name, *filename, *data;
+    size_t length;
+} Upload;
+
+#define UPLOAD_PREFIX "/__plain_upload/"
+#define MAX_BODY 16000000
+#define MAX_UPLOAD 5000000
+
+typedef struct {
     int client, handled, replies, status, nfields;
     int lock;                    /* what the rule may change (pl_rules_lock), or -1 before a rule matched */
     int stripe;                  /* the visitor's lock */
@@ -72,6 +85,9 @@ typedef struct {
     char *method, *path, *location, *cookie, *file_body;
     const char *headers_end, *raw_body;
     size_t raw_len;
+    long long visitor;
+    Upload uploads[64];
+    int upload_count, upload_response, bad_upload;
     char **keys, **vals;         /* form fields, from the query, the body and the path */
     size_t file_len;
     const char *forced_type;
@@ -102,9 +118,45 @@ char *pl_group_digits(const char *t);
 char *pl_format_number(double x, int64_t n, int32_t whole, int32_t mode);
 static const char *app = "site";
 static char *files_dir;                 /* serve the files in the folder "public" */
+static int uploads_enabled;
 static char *url_decode(const char *s, size_t n, int plus);
 
 void pl_serve_files(const char *dir) { files_dir = pl_strdup(nz(dir)); }
+void pl_enable_uploads(void) { uploads_enabled = 1; }
+
+static int serve_upload(void) {
+    const char *name = path + sizeof(UPLOAD_PREFIX) - 1;
+    handled = 1;
+    status = 404;
+    buf_puts(&page, "Not found");
+    if (strlen(name) != 20 || strspn(name, "0123456789ABCDEFGHJKMNPQRSTVWXYZ") != 16 ||
+        (strcmp(name + 16, ".png") && strcmp(name + 16, ".jpg"))) return 1;
+    char filename[96];
+    snprintf(filename, sizeof filename, ".plain-uploads/%lld/%s", rq->visitor, name);
+    int fd = open(filename, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) return 1;
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_size < 0 || st.st_size > MAX_UPLOAD) {
+        close(fd);
+        return 1;
+    }
+    char *data = GC_MALLOC_ATOMIC((size_t)st.st_size + 1);
+    size_t n = 0;
+    while (n < (size_t)st.st_size) {
+        ssize_t got = read(fd, data + n, (size_t)st.st_size - n);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        n += (size_t)got;
+    }
+    close(fd);
+    if (n != (size_t)st.st_size) return 1;
+    status = 200;
+    rq->upload_response = 1;
+    forced_type = name[17] == 'p' ? "image/png" : "image/jpeg";
+    file_body = data;
+    file_len = n;
+    return 1;
+}
 
 /* the same table and rules as values.py: served_file */
 static const char *file_type(const char *name) {
@@ -244,6 +296,155 @@ static void add_form(const char *s) {
     }
 }
 
+static const char *find_bytes(const char *p, const char *end, const char *needle, size_t n) {
+    while ((size_t)(end - p) >= n) {
+        const char *hit = memchr(p, *needle, (size_t)(end - p) - n + 1);
+        if (!hit || !memcmp(hit, needle, n)) return hit;
+        p = hit + 1;
+    }
+    return NULL;
+}
+
+static char *upload_copy(const char *p, size_t n) {
+    char *value = pl_alloc_text(n + 1);
+    memcpy(value, p, n);
+    value[n] = 0;
+    return value;
+}
+
+static int ascii_name(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+}
+
+static int parse_multipart(const char *media) {
+    const char *b = media + strlen("multipart/form-data");
+    if (*b++ != ';') return 0;
+    while (*b == ' ' || *b == '\t') b++;
+    if (strncasecmp(b, "boundary=", 9)) return 0;
+    b += 9;
+    size_t len = strlen(b);
+    if (len > 1 && *b == '"' && b[len - 1] == '"') b++, len -= 2;
+    if (!len || len > 70) return 0;
+    for (size_t i = 0; i < len; i++)
+        if (!ascii_name((unsigned char)b[i]) && b[i] != '+') return 0;
+    char divider[75] = "\r\n--";
+    memcpy(divider + 4, b, len);
+    size_t sep = len + 4;
+    const char *p = rq->raw_body, *end = p + rq->raw_len;
+    const char *seen[64];
+    for (int count = 0; count <= 64; count++) {
+        if ((size_t)(end - p) < len + 4 || memcmp(p, divider + 2, sep - 2)) return 0;
+        p += sep - 2;
+        if (!memcmp(p, "--", 2)) return end - p == 2 || (end - p == 4 && !memcmp(p + 2, "\r\n", 2));
+        if (count == 64 || memcmp(p, "\r\n", 2)) return 0;
+        p += 2;
+        const char *header_end = find_bytes(p, end - p > 8192 ? p + 8192 : end, "\r\n\r\n", 4);
+        if (!header_end) return 0;
+        const char *disposition = NULL, *disposition_end = NULL;
+        while (p < header_end) {
+            const char *line = find_bytes(p, header_end + 2, "\r\n", 2);
+            if (!line) return 0;
+            if (line - p >= 20 && !strncasecmp(p, "Content-Disposition:", 20)) {
+                if (disposition) return 0;
+                disposition = p + 20;
+                while (disposition < line && (*disposition == ' ' || *disposition == '\t')) disposition++;
+                disposition_end = line;
+                while (disposition_end > disposition && (disposition_end[-1] == ' ' || disposition_end[-1] == '\t'))
+                    disposition_end--;
+            }
+            p = line + 2;
+        }
+        const char prefix[] = "form-data; name=\"";
+        const char filename_prefix[] = "; filename=\"";
+        if (!disposition || disposition_end - disposition < (ptrdiff_t)(sizeof prefix - 1) ||
+            memcmp(disposition, prefix, sizeof prefix - 1)) return 0;
+        disposition += sizeof prefix - 1;
+        const char *quote = memchr(disposition, '"', (size_t)(disposition_end - disposition));
+        if (!quote || quote == disposition || quote - disposition > 128) return 0;
+        for (const char *q = disposition; q < quote; q++) if (!ascii_name((unsigned char)*q)) return 0;
+        char *name = upload_copy(disposition, (size_t)(quote - disposition));
+        for (int i = 0; i < count; i++) if (!strcmp(name, seen[i])) return 0;
+        seen[count] = name;
+        const char *filename = NULL;
+        disposition = quote + 1;
+        if (disposition != disposition_end) {
+            if (disposition_end - disposition < (ptrdiff_t)sizeof filename_prefix ||
+                memcmp(disposition, filename_prefix, sizeof filename_prefix - 1) ||
+                disposition_end[-1] != '"') return 0;
+            disposition += sizeof filename_prefix - 1;
+            size_t n = (size_t)(disposition_end - 1 - disposition);
+            if (n > 255) return 0;
+            for (size_t i = 0; i < n; i++)
+                if ((unsigned char)disposition[i] < 32 || disposition[i] == '"') return 0;
+            filename = upload_copy(disposition, n);
+        }
+        const char *start = header_end + 4;
+        const char *found = find_bytes(start, end, divider, sep);
+        while (found && end - found >= (ptrdiff_t)(sep + 2) &&
+               memcmp(found + sep, "\r\n", 2) && memcmp(found + sep, "--", 2))
+            found = find_bytes(found + 1, end, divider, sep);
+        if (!found) return 0;
+        size_t n = (size_t)(found - start);
+        if (filename) rq->uploads[rq->upload_count++] = (Upload){name, filename, start, n};
+        else add_field(name, upload_copy(start, n));
+        p = found + 2;
+    }
+    return 0;
+}
+
+static const Upload *upload_with(const char *name) {
+    for (int i = 0; i < rq->upload_count; i++) {
+        const Upload *f = &rq->uploads[i];
+        if (!strcmp(f->name, name) && (*f->filename || f->length)) return f;
+    }
+    return NULL;
+}
+
+int32_t pl_has_upload(const char *name) { return upload_with(name) != NULL; }
+
+char *pl_keep_upload(const char *name, int64_t max, const char *kinds) {
+    const Upload *f = upload_with(name);
+    if (!f) return pl_strdup("null");
+    if (f->length > (size_t)max) pl_fail_kind("upload", "The uploaded file is too large.");
+    const char *kind = f->length >= 8 && !memcmp(f->data, "\x89PNG\r\n\x1a\n", 8) ? "png" :
+                       f->length >= 3 && !memcmp(f->data, "\xff\xd8\xff", 3) ? "jpg" : "";
+    if (!*kind || !strstr(kinds, kind)) pl_fail_kind("upload", "The uploaded file is not one of the allowed kinds.");
+    char *id = pl_new_id("");
+    char folder[64], filename[96], address[64], size[32];
+    snprintf(folder, sizeof folder, ".plain-uploads/%lld", rq->visitor);
+    snprintf(filename, sizeof filename, "%s/%s.%s", folder, id, kind);
+    snprintf(address, sizeof address, UPLOAD_PREFIX "%s.%s", id, kind);
+    if ((mkdir(".plain-uploads", 0700) && errno != EEXIST) || (mkdir(folder, 0700) && errno != EEXIST))
+        pl_fail_kind("upload", "The program couldn't keep the uploaded file.");
+    int fd = open(filename, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0) pl_fail_kind("upload", "The program couldn't keep the uploaded file.");
+    size_t n = 0;
+    while (n < f->length) {
+        ssize_t sent = write(fd, f->data + n, f->length - n);
+        if (sent < 0 && errno == EINTR) continue;
+        if (sent <= 0) break;
+        n += (size_t)sent;
+    }
+    if (close(fd) || n != f->length) {
+        unlink(filename);
+        pl_fail_kind("upload", "The program couldn't keep the uploaded file.");
+    }
+    const char *display = f->filename;
+    for (const char *p = display; *p; p++) if (*p == '/' || *p == '\\') display = p + 1;
+    Buf result = {0};
+    snprintf(size, sizeof size, "%zu", n);
+    buf_puts(&result, "{\"name\":");
+    json_text(&result, display);
+    buf_puts(&result, ",\"size\":");
+    buf_puts(&result, size);
+    buf_puts(&result, ",\"kind\":");
+    json_text(&result, kind);
+    buf_puts(&result, ",\"address\":");
+    json_text(&result, address);
+    buf_putc(&result, '}');
+    return buf_take(&result);
+}
+
 static void *accept_loop(void *unused);
 
 static void on_reply(const char *text) {
@@ -303,7 +504,7 @@ static void *read_request(void *arg) {
     setsockopt(a->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
     char chunk[8192];
     char *end = NULL;
-    while (!end) {
+    while (!end && a->data.n < 65536) {
         ssize_t got = receive(a->fd, chunk, sizeof chunk);
         if (got <= 0) break;
         buf_put(&a->data, chunk, (size_t)got);
@@ -318,6 +519,13 @@ static void *read_request(void *arg) {
     for (char *p = a->data.p; p < end; p = strstr(p, "\r\n") + 2) {
         if (!strncasecmp(p, "Content-Length:", 15)) want = strtoul(p + 15, NULL, 10);
         if (!strstr(p, "\r\n")) break;
+    }
+    if (want > MAX_BODY) {
+        const char answer[] = "HTTP/1.1 413 Content Too Large\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+        send_all(a->fd, answer, sizeof answer - 1);
+        close(a->fd);
+        GC_FREE(a);
+        return NULL;
     }
     while (a->data.n - head < want) {
         ssize_t got = receive(a->fd, chunk, sizeof chunk);
@@ -386,7 +594,8 @@ static void respond(void) {
     const char *body = page.p ? page.p : "";
     const char *reason = status == 200 ? "OK" : status == 202 ? "Accepted" : status == 204 ? "No Content" :
                          status == 303 ? "See Other" : status == 304 ? "Not Modified" : status == 404 ? "Not Found" :
-                         status == 403 ? "Forbidden" : status == 500 ? "Internal Server Error" : "Response";
+                         status == 400 ? "Bad Request" : status == 403 ? "Forbidden" :
+                         status == 500 ? "Internal Server Error" : "Response";
     Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
     w->fd = client;
     Buf h = {0};
@@ -407,6 +616,7 @@ static void respond(void) {
         buf_puts(&h, forced_type ? forced_type : status != 500 ? content_type(body) : "text/plain; charset=utf-8");
         buf_puts(&h, "\r\n");
         if (forced_type == api_json_type) buf_puts(&h, "Cache-Control: no-store\r\n");
+        if (rq->upload_response) buf_puts(&h, "Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n");
     }
     int no_body = status == 204 || status == 303 || status == 304;
     size_t n = no_body ? 0 : file_body ? file_len : strlen(body);
@@ -527,10 +737,13 @@ static void take_request(void) {
         nfields = 0;
         keys = vals = NULL;
         if (q) add_form(q + 1);
-        char *body = pl_alloc_text(want + 1);
-        memcpy(body, req.p + head, req.n - head < want ? req.n - head : want);
-        body[req.n - head < want ? req.n - head : want] = 0;
-        add_form(body);
+        memset(rq->uploads, 0, sizeof rq->uploads);
+        rq->upload_count = 0;
+        rq->upload_response = 0;
+        rq->bad_upload = 0;
+        const char *media = uploads_enabled ? pl_request_header("Content-Type") : "";
+        if (!strncasecmp(media, "multipart/form-data", 19)) rq->bad_upload = !parse_multipart(media);
+        else add_form(upload_copy(rq->raw_body, want));
         /* the visitor */
         long long id = 0;
         cookie = NULL;
@@ -548,6 +761,7 @@ static void take_request(void) {
             cookie = pl_strdup(tmp);
         }
         pl_use_user(id);
+        rq->visitor = id;
         page.n = 0;
         if (page.p) page.p[0] = 0;
         replies = 0, status = 200, handled = 0, location = NULL, forced_type = NULL;
@@ -582,7 +796,13 @@ static void *rule_thread(void *file) {
         take_request();
         pthread_mutex_lock(&visitor_locks[rq->stripe]);
         rq->lock = -1;
-        if (is_app && !strcmp(method, "GET") && !strcmp(path, "/events")) live_watch();
+        if (rq->bad_upload) {
+            handled = 1;
+            status = 400;
+            buf_puts(&page, "The file form could not be read.");
+        } else if (uploads_enabled && !strcmp(method, "GET") && !strncmp(path, UPLOAD_PREFIX, sizeof(UPLOAD_PREFIX) - 1)) {
+            serve_upload();
+        } else if (is_app && !strcmp(method, "GET") && !strcmp(path, "/events")) live_watch();
         else {
             jmp_buf *jb = (jmp_buf *)pl_try_push();
             if (setjmp(*jb) == 0) {
@@ -804,6 +1024,7 @@ void pl_new_visit(void) {
         id &= 0x3FFFFFFFFFFFFFFFLL;
     }
     pl_move_user(id);
+    rq->visitor = id;
     char tmp[32];
     snprintf(tmp, sizeof tmp, "%lld", id);
     cookie = pl_strdup(tmp);
@@ -812,6 +1033,12 @@ void pl_new_visit(void) {
 /* a rule failed: tell the visitor, keep serving */
 void pl_web_error(void) {
     handled = 1;
+    if (!strcmp(pl_error_kind(), "upload")) {
+        status = 400;
+        page.n = 0;
+        buf_puts(&page, pl_error_text());
+        return;
+    }
     status = 500;
     fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
     page.n = 0;
@@ -1099,34 +1326,39 @@ static const char APP_JS[] =
     "ory.state.y) || 0);\nelse if (!same) window.scrollTo(0, 0);\n};\nif (document.startViewTransition && !same) docum"
     "ent.startViewTransition(change);\nelse change();\nreturn true;\n};\nvar go = function (url, how, form, button) {\nv"
     "ar mine = ++turn, ask = {headers: {\"Accept\": \"text/html\"}, credentials: \"same-origin\"};\nif (form) {\nask.method"
-    " = \"POST\";\nask.body = new URLSearchParams(new FormData(form));\nask.headers[\"Content-Type\"] = \"application/x-ww"
-    "w-form-urlencoded\";\n}\nif (how != \"pop\") keep();\nif (how != \"live\") loading(true);\ndocument.body.setAttribute(\""
-    "aria-busy\", \"true\");\nif (button) button.disabled = true;\nvar done = function () {\nif (mine != turn) return fal"
-    "se;\nloading(false);\ndocument.body.removeAttribute(\"aria-busy\");\nif (button) button.disabled = false;\nreturn tr"
-    "ue;\n};\nfetch(url, ask).then(function (r) {\nreturn r.text().then(function (html) {\nif (!done()) return;\nvar typ"
-    "e = r.headers.get(\"Content-Type\") || \"\";\nif (r.ok && type.indexOf(\"text/html\") == 0 && show(html, r.url, how, "
-    "button && button.getAttribute(\"formaction\"))) return;\nif (how == \"live\") return;\nif (!form) return location.as"
-    "sign(r.url);\ndocument.open();\ndocument.write(html);\ndocument.close();\n});\n}).catch(function () {\nif (!done() |"
-    "| how == \"live\") return;\nif (!form) return location.assign(url);\nform.action = url;\nHTMLFormElement.prototype."
-    "submit.call(form);\n});\n};\ndocument.addEventListener(\"click\", function (e) {\nvar a = e.target.closest && e.targ"
-    "et.closest(\"a[href]\");\nif (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.a"
-    "ltKey) return;\nif (a.target || a.hasAttribute(\"download\") || !screen(a.href)) return;\nif (a.pathname == locati"
-    "on.pathname && a.search == location.search && a.hash) return;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar "
-    "pressed = null;\ndocument.addEventListener(\"click\", function (e) {\npressed = e.target.closest && e.target.close"
-    "st(\"button[type=submit]\");\n}, true);\ndocument.addEventListener(\"submit\", function (e) {\nvar form = e.target, b"
-    "utton = e.submitter || pressed;\nvar url = (button && button.getAttribute(\"formaction\")) || form.getAttribute(\""
-    "action\");\nif (e.defaultPrevented || form.method != \"post\" || !url) return;\ne.preventDefault();\ngo(new URL(url,"
-    " location.href).href, \"push\", form, button);\n});\nwindow.addEventListener(\"popstate\", function () {\ngo(location"
-    ".href, \"pop\");\n});\nif (!window.EventSource || !document.body.dataset.live) return;\nvar behind = false, typed ="
-    " false;\nvar busy = function () {\nvar a = document.activeElement;\nreturn typed || document.body.hasAttribute(\"a"
-    "ria-busy\") || document.querySelector(\"dialog[open]\") ||\n(a && a.closest && a.closest(\"main\") && /^(INPUT|TEXTA"
-    "REA|SELECT)$/.test(a.tagName));\n};\nvar catchUp = function () {\nif (!behind || busy()) return;\nbehind = false;\n"
-    "go(location.href, \"live\");\n};\ndocument.addEventListener(\"input\", function (e) {\nif (e.target.closest && e.targ"
-    "et.closest(\"main form\") && e.target.type != \"search\") typed = true;\n});\ndocument.addEventListener(\"submit\", fu"
-    "nction () { typed = false; }, true);\ndocument.addEventListener(\"focusout\", function () { setTimeout(catchUp, 0"
-    "); });\ndocument.addEventListener(\"close\", function () { setTimeout(catchUp, 0); }, true);\nnew EventSource(\"/ev"
-    "ents\").addEventListener(\"message\", function (e) {\nif (e.data == document.body.dataset.live) return;\nbehind = t"
-    "rue;\ncatchUp();\n});\n})();";
+    " = \"POST\";\nvar data = new FormData(form);\nif (form.enctype == \"multipart/form-data\") ask.body = data;\nelse {\na"
+    "sk.body = new URLSearchParams(data);\nask.headers[\"Content-Type\"] = \"application/x-www-form-urlencoded\";\n}\n}\nif"
+    " (how != \"pop\") keep();\nif (how != \"live\") loading(true);\ndocument.body.setAttribute(\"aria-busy\", \"true\");\nif "
+    "(button) button.disabled = true;\nvar done = function () {\nif (mine != turn) return false;\nloading(false);\ndocu"
+    "ment.body.removeAttribute(\"aria-busy\");\nif (button) button.disabled = false;\nreturn true;\n};\nfetch(url, ask).t"
+    "hen(function (r) {\nreturn r.text().then(function (html) {\nif (!done()) return;\nvar type = r.headers.get(\"Conte"
+    "nt-Type\") || \"\";\nif (r.ok && type.indexOf(\"text/html\") == 0 && show(html, r.url, how, button && button.getAttr"
+    "ibute(\"formaction\"))) return;\nif (how == \"live\") return;\nif (!form) return location.assign(r.url);\ndocument.op"
+    "en();\ndocument.write(html);\ndocument.close();\n});\n}).catch(function () {\nif (!done() || how == \"live\") return;"
+    "\nif (!form) return location.assign(url);\nform.action = url;\nHTMLFormElement.prototype.submit.call(form);\n});\n}"
+    ";\ndocument.addEventListener(\"click\", function (e) {\nvar a = e.target.closest && e.target.closest(\"a[href]\");\ni"
+    "f (!a || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;\nif (a.tar"
+    "get || a.hasAttribute(\"download\") || !screen(a.href)) return;\nif (a.pathname == location.pathname && a.search "
+    "== location.search && a.hash) return;\ne.preventDefault();\ngo(a.href, \"push\");\n});\nvar pressed = null;\ndocument"
+    ".addEventListener(\"click\", function (e) {\npressed = e.target.closest && e.target.closest(\"button[type=submit]\""
+    ");\n}, true);\ndocument.addEventListener(\"submit\", function (e) {\nvar form = e.target, button = e.submitter || p"
+    "ressed;\nvar url = (button && button.getAttribute(\"formaction\")) || form.getAttribute(\"action\");\nif (e.defaultP"
+    "revented || form.method != \"post\" || !url) return;\ne.preventDefault();\nfor (var box of form.querySelectorAll(\""
+    "input[data-file-limit]\")) {\nvar file = box.files[0], allowed = box.accept.split(\",\");\nbox.setCustomValidity(!f"
+    "ile ? \"\" : file.size > +box.dataset.fileLimit ? \"The uploaded file is too large.\" :\nallowed.some(function (ext"
+    ") { return file.name.toLowerCase().endsWith(ext); }) ? \"\" :\n\"The uploaded file is not one of the allowed kinds"
+    ".\");\nif (!box.reportValidity()) return;\n}\ngo(new URL(url, location.href).href, \"push\", form, button);\n});\ndocu"
+    "ment.addEventListener(\"change\", function (e) {\nif (e.target.matches(\"input[data-file-limit]\")) e.target.setCus"
+    "tomValidity(\"\");\n});\nwindow.addEventListener(\"popstate\", function () {\ngo(location.href, \"pop\");\n});\nif (!wind"
+    "ow.EventSource || !document.body.dataset.live) return;\nvar behind = false, typed = false;\nvar busy = function "
+    "() {\nvar a = document.activeElement;\nreturn typed || document.body.hasAttribute(\"aria-busy\") || document.query"
+    "Selector(\"dialog[open]\") ||\n(a && a.closest && a.closest(\"main\") && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName"
+    "));\n};\nvar catchUp = function () {\nif (!behind || busy()) return;\nbehind = false;\ngo(location.href, \"live\");\n}"
+    ";\ndocument.addEventListener(\"input\", function (e) {\nif (e.target.closest && e.target.closest(\"main form\") && e"
+    ".target.type != \"search\") typed = true;\n});\ndocument.addEventListener(\"submit\", function () { typed = false; }"
+    ", true);\ndocument.addEventListener(\"focusout\", function () { setTimeout(catchUp, 0); });\ndocument.addEventList"
+    "ener(\"close\", function () { setTimeout(catchUp, 0); }, true);\nnew EventSource(\"/events\").addEventListener(\"mes"
+    "sage\", function (e) {\nif (e.data == document.body.dataset.live) return;\nbehind = true;\ncatchUp();\n});\n})();";
 
 static const char ICONS[] =
     "activity\t<path d=\"M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l"
@@ -1596,10 +1828,30 @@ char *pl_app_piece(const char *kind, List *l) {
             put_html(&b, part(l, 6));
             buf_puts(&b, "</div>");
         }
-        buf_puts(&b, "<form method=\"post\" action=\"");
+        buf_puts(&b, "<form method=\"post\"");
+        if (*part(l, 9)) buf_puts(&b, " enctype=\"multipart/form-data\"");
+        buf_puts(&b, " action=\"");
         put_html(&b, part(l, 5));
         buf_puts(&b, "\"><input type=\"hidden\" name=\"_back\" value=\"");
         put_html(&b, part(l, 5));
+        buf_puts(&b, "\">");
+    } else if (!strcmp(kind, "file box")) {
+        const char *name = part(l, 1), *allowed = part(l, 3);
+        buf_puts(&b, "<label for=\"");
+        put_html(&b, name);
+        buf_puts(&b, "\">");
+        put_html(&b, part(l, 0));
+        buf_puts(&b, "</label><input type=\"file\" id=\"");
+        put_html(&b, name);
+        buf_puts(&b, "\" name=\"");
+        put_html(&b, name);
+        buf_puts(&b, "\" accept=\".");
+        for (; *allowed; allowed++) {
+            buf_putc(&b, *allowed);
+            if (*allowed == ',') buf_putc(&b, '.');
+        }
+        buf_puts(&b, "\" data-file-limit=\"");
+        put_html(&b, part(l, 2));
         buf_puts(&b, "\">");
     } else if (!strcmp(kind, "page end")) {
         int64_t n = atoll(part(l, 1)), icons = l->len == 3 + 3 * n;     /* when a screen has an icon */

@@ -259,8 +259,12 @@
     var mine = ++turn, ask = {headers: {"Accept": "text/html"}, credentials: "same-origin"};
     if (form) {
       ask.method = "POST";
-      ask.body = new URLSearchParams(new FormData(form));
-      ask.headers["Content-Type"] = "application/x-www-form-urlencoded";
+      var data = new FormData(form);
+      if (form.enctype == "multipart/form-data") ask.body = data;
+      else {
+        ask.body = new URLSearchParams(data);
+        ask.headers["Content-Type"] = "application/x-www-form-urlencoded";
+      }
     }
     if (how != "pop") keep();
     if (how != "live") loading(true);
@@ -308,7 +312,17 @@
     var url = (button && button.getAttribute("formaction")) || form.getAttribute("action");
     if (e.defaultPrevented || form.method != "post" || !url) return;
     e.preventDefault();
+    for (var box of form.querySelectorAll("input[data-file-limit]")) {
+      var file = box.files[0], allowed = box.accept.split(",");
+      box.setCustomValidity(!file ? "" : file.size > +box.dataset.fileLimit ? "The uploaded file is too large." :
+        allowed.some(function (ext) { return file.name.toLowerCase().endsWith(ext); }) ? "" :
+        "The uploaded file is not one of the allowed kinds.");
+      if (!box.reportValidity()) return;
+    }
     go(new URL(url, location.href).href, "push", form, button);
+  });
+  document.addEventListener("change", function (e) {
+    if (e.target.matches("input[data-file-limit]")) e.target.setCustomValidity("");
   });
   window.addEventListener("popstate", function () {
     go(location.href, "pop");
