@@ -102,6 +102,11 @@ void pl_users_setup(int n, const char **names, const char **descs) {
     slot_descs = descs;
 }
 void pl_use_user(long long id) { cur_chat = id; }
+/* start a new visit: the visitor's values move to a new id (web.c gives it a new cookie) */
+void pl_move_user(long long id) {
+    user(cur_chat)->chat = id;
+    cur_chat = id;
+}
 static void save(void);
 void pl_memory_save(void) {
     if (persist_path) save();

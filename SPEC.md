@@ -821,6 +821,7 @@ if the form field "password" matches the password hash stored hash, set their us
 - `x hashed as a password` gives text like `pbkdf2-sha256$600000$<salt>$<key>`: PBKDF2-HMAC-SHA256 with 600,000 rounds and a random 16-byte salt from the system's secure source. Keep only this text, never the password.
 - `p matches the password hash h` (also `matches the hash`) is a yes/no condition. The comparison takes the same time whatever the difference is. Text that is not such a hash matches nothing. A hash made by a native program is checked by the interpreter and the other way round.
 - Visitor ids in the `plain_id` cookie come from the system's secure random source (62 bits), and the cookie is `HttpOnly` and `SameSite=Lax`. A signed-in visitor is simply `their user` (any name of your own) set after the password matched; `examples/web/accounts.eng` shows sign up, sign in and sign out.
+- `start a new visit.` in a rule moves the visitor's values (`their …`) to a new id and gives them the new cookie: do it after signing in or out, so a cookie someone saw or planted before is worth nothing. An app with accounts does it by itself.
 
 ### 9.7.2 Pages built from sentences
 
@@ -931,6 +932,27 @@ Screens and taps:
   numbers are kept as SQLite values; yes/no, lists and things inside things as JSON. Two columns are the table's own:
   `_id` and `_order` (the shard's place in the list). Other programs can read the table with SQL; `remember everything`
   leaves these lists to the database.
+- `the app has accounts.` (or `the app has accounts with the roles "admin" and "member".`, and `in the database
+  "app.db"` at the end to keep them there) gives the app accounts: people sign up with an email and a password and sign
+  in and out. It adds what `runtime/accounts.eng` says, which is Plain too: a kind `account` (an email, a password hash
+  and a role), the list `the accounts` the app keeps, the screens "Sign in" (also "Sign out" while signed in) and
+  "Sign up", and their taps. Put them in the navigation bar or link to them like any screen.
+  - `their email` is the signed-in visitor's email (`""` when no one is), and `their role` their role. Both are worked
+    out again at the start of every screen and tap, so a role changed on an admin's screen (`show a choice "Role" of
+    "admin" and "member" as the role of the account` on a screen for one account) counts at once, and a removed account
+    is signed out.
+  - The first account gets the first role named; every later one gets the last (without roles every account is a
+    "member"). Emails are kept trimmed and in lowercase; a password needs 8 to 200 letters and only its hash is kept
+    (PBKDF2-SHA256, 600 000 rounds, a random salt). A wrong email and a wrong password get the same message after the
+    same work. Signing in, up or out starts a new visit (`start a new visit.`: the visitor's values move to a new cookie),
+    so a cookie someone saw before is worth nothing.
+  - `only someone signed in can open the "Notes" screen.` and `only someone whose role is "admin" can open the "Admin"
+    screen.` (also `whose role is "admin" or "owner"`) guard a screen: someone not signed in goes to the "Sign in"
+    screen and comes back to it after signing in; a role that may not gets a page that says so (status 403).
+    `only someone whose role is "admin" can tap "Clear".` guards a tap the same way, and its button is shown only to
+    those who may tap it. Every rule checks again in the program, whatever a browser sends.
+  - The compiler checks: who can open a screen said once, for a screen and a button that exist and roles the app has,
+    outside screens and taps, and only in an app with accounts.
 - Screens change without loading: a link to another screen or a tap asks the program for the next screen in the background, and only the screen changes, with a short fade (none when the visitor's system asks for less motion). A thin bar at the top shows while it takes longer than a moment, and the button can't be pressed twice. The address, Back and Forward work as with pages; on a new screen the focus goes to its heading (screen readers say it), after a tap to the same screen it stays where it was, and a box the program found wrong gets it. A file, an error or a lost connection is loaded the ordinary way, and without JavaScript every screen is an ordinary page.
 
 Parts of a screen (`show a …`); each text may be joined with `and then` from any values:
@@ -950,6 +972,7 @@ Parts of a screen (`show a …`); each text may be joined with `and then` from a
 | `show a link T to U` | a link |
 | `show a text box "Label" as their name` | a box to type in; what is in `their name` is shown in it, and a tap puts what was typed there |
 | `show a number box "Label" as their age`, `show a decimal box …` | the same for a whole number or a decimal (what is not a number becomes 0); phones show a keyboard of digits |
+| `show a password box "Password" as their password` | a box whose letters are hidden; what was typed is never shown again and is forgotten when the tap ends. With `from 8 to 200 letters` browsers offer a new password, without it the saved one |
 | `show a choice "Label" of "A", "B" and "C" as their pick` | a list to choose one from |
 | `show a button "Save"` | a button; one with the same words on several screens is one button |
 | `show a popup T` | see above; only in a tap |

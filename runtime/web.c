@@ -28,6 +28,7 @@
 
 void pl_users_setup(int n, const char **names, const char **descs);
 void pl_use_user(long long id);
+void pl_move_user(long long id);
 void pl_memory_save(void);
 extern void (*pl_reply_hook)(const char *text);
 char *pl_error_text(void);
@@ -324,7 +325,7 @@ static const char *content_type(const char *body) {
 static void respond(void) {
     if (client < 0) return;
     const char *body = page.p ? page.p : "";
-    const char *reason = status == 200 ? "OK" : status == 303 ? "See Other" : status == 404 ? "Not Found" : "Internal Server Error";
+    const char *reason = status == 200 ? "OK" : status == 303 ? "See Other" : status == 404 ? "Not Found" : status == 403 ? "Forbidden" : "Internal Server Error";
     Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
     w->fd = client;
     Buf h = {0};
@@ -486,6 +487,20 @@ char *pl_form_value(const char *name) {
 char *pl_request_path(void) { return pl_strdup(path); }
 
 void pl_redirect(const char *where) { location = pl_strdup(where); status = 303; }
+
+/* start a new visit (after signing in or out): the visitor's values move to a new cookie, so a cookie someone saw
+   or set before is worth nothing */
+void pl_new_visit(void) {
+    long long id = 0;
+    while (id <= 0) {
+        pl_random_bytes(&id, sizeof id);
+        id &= 0x3FFFFFFFFFFFFFFFLL;
+    }
+    pl_move_user(id);
+    char tmp[32];
+    snprintf(tmp, sizeof tmp, "%lld", id);
+    cookie = pl_strdup(tmp);
+}
 
 /* a rule failed: tell the visitor, keep serving */
 void pl_web_error(void) {
@@ -1324,6 +1339,8 @@ char *pl_app_piece(const char *kind, List *l) {
         buf_puts(&b, "</tr>");
     } else if (!strcmp(kind, "not found")) {        /* the screen for a thing that is not there */
         status = 404;
+    } else if (!strcmp(kind, "not allowed")) {      /* a screen the visitor's role may not open */
+        status = 403;
     } else if (!strcmp(kind, "table end")) {
         buf_puts(&b, "</tbody></table></div><p class=\"none\" hidden>Nothing matches the search.</p></div>");
     } else if (!strcmp(kind, "group start")) {
@@ -1475,11 +1492,23 @@ char *pl_app_piece(const char *kind, List *l) {
         put_icon(&b, part(l, 2));
         put_html(&b, part(l, 0));
         buf_puts(&b, "</button>");
-    } else if (!strcmp(kind, "text box") || !strcmp(kind, "number box") || !strcmp(kind, "decimal box")) {
+    } else if (!strcmp(kind, "text box") || !strcmp(kind, "number box") || !strcmp(kind, "decimal box") ||
+               !strcmp(kind, "password box")) {
         const char *value = part(l, 2);
         const char *typ = kind[0] == 't' ? "" : kind[0] == 'n' ? " type=\"number\" inputmode=\"numeric\""
                                                                : " type=\"number\" inputmode=\"decimal\" step=\"any\"";
-        if (kind[0] != 't' && (!strcmp(value, "0") || !strcmp(value, "0.0"))) value = "";   /* an empty box */
+        if (kind[0] == 'p') {          /* never written back into the page; a box with a length is for a new one */
+            int fresh = 0;
+            for (int64_t i = 4; i < l->len;) {
+                const char *r = part(l, i);
+                fresh |= !strcmp(r, "letters");
+                i += !strcmp(r, "required") || !strcmp(r, "number") ? 2 : !strcmp(r, "like") ? 3 : 4;
+            }
+            typ = fresh ? " type=\"password\" autocomplete=\"new-password\""
+                        : " type=\"password\" autocomplete=\"current-password\"";
+            value = "";
+        }
+        if (kind[0] != 't' && kind[0] != 'p' && (!strcmp(value, "0") || !strcmp(value, "0.0"))) value = ""; /* empty */
         buf_puts(&b, "<label>");
         put_html(&b, part(l, 0));
         buf_puts(&b, "<input name=\"");

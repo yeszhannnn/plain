@@ -487,7 +487,7 @@ def parse_header(sentence, lx, number, kinds=None, app=False):
         if not name:
             fail("A part of your own has a name after show, for example: to show a shard tile for a shard.")
         two = " ".join(w.value for w in name[:2])
-        own = two in ("progress ring", "decimal box", "bar chart", "line chart", "pie chart")
+        own = two in ("progress ring", "decimal box", "password box", "bar chart", "line chart", "pie chart")
         if name[0].value in PIECES or own:
             what = two if own else name[0].value
             fail(f'A {what} is a part the language has. Give yours a name of its own, for example: '
@@ -1889,6 +1889,8 @@ class Parser:
             self.err("Write it like: wait 2 seconds, or: wait 300 milliseconds.")
         if k == "RUN" and n > 1 and is_word(toks[1], "query"):
             return self.query_stmt(toks)
+        if n == 3 and is_word(toks[0], "start") and is_word(toks[1], "new") and is_word(toks[2], "visit"):
+            return self.at(Eval(Builtin("new_visit", [])))      # the visitor's values move to a new cookie
         if k == "REDIRECT":
             return self.at(Eval(Builtin("redirect", [self.one_expr(toks[1:], "where to go")])))
         if k == "SERVE_FILES":          # serve the files in the folder "public"
@@ -2119,6 +2121,24 @@ def use_target(s, lx):
     return toks[1].value
 
 
+ACCOUNTS_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "accounts.eng")
+# what a password is checked against when the email has no account: the same work, so the time tells nothing
+UNKNOWN_HASH = ("pbkdf2-sha256$600000$143635bfb56787484c896cab2a11f0ca$"
+                "d5f5ed249b68f4f53fbdcc4dd30eaa01eca425c753905f84797ee54c7b74cbe3")
+
+
+def accounts_source(text):
+    """the app has accounts (with the roles "admin" and "member"): the screens and taps it adds, as Plain sentences
+    (runtime/accounts.eng); None for another sentence."""
+    if not re.match(r'\s*the\s+app\s+has\s+accounts\b', text, re.IGNORECASE):
+        return None
+    head = re.split(r'\bin\s+(?:the|a|an)\s+database\b', text, maxsplit=1, flags=re.IGNORECASE)[0]
+    roles = re.findall(r'"((?:[^"\\]|\\.)*)"', head) or ["member"]
+    with open(ACCOUNTS_FILE, encoding="utf-8") as f:
+        src = f.read()
+    return src.replace("{first role}", roles[0]).replace("{role}", roles[-1]).replace("{unknown}", UNKNOWN_HASH)
+
+
 def load_sentences(src, file, seen, lx, main=None, url=None):
     """All sentences of a file, with "use" lines replaced by the used file's sentences.
     main: the program's own file (packages live next to it); url: where this file was downloaded from."""
@@ -2129,6 +2149,10 @@ def load_sentences(src, file, seen, lx, main=None, url=None):
         target = use_target(s, lx)
         if target is None:
             out.append(s)
+            added = accounts_source(s.text)
+            if added is not None and "accounts.eng" not in seen:
+                seen.add("accounts.eng")
+                out += split_sentences(added, "accounts.eng")
             continue
         if target.startswith("package:"):
             target = locked_address(os.path.dirname(os.path.abspath(main)), main, target, s.line, s.file)

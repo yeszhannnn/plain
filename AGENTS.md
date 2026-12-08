@@ -448,6 +448,11 @@ that's all.
   and taps run once at the start and can fill it. `their shards` then is an error.
 - `the app keeps shards in the database "ops.db".` keeps them in SQLite by themselves (a row for each `shard`, a column
   for each field; no SQL): only changed rows are written, and a new field becomes a new column.
+- `the app has accounts with the roles "admin" and "member".` adds the "Sign in" and "Sign up" screens (the first
+  account is an admin), `their email`, `their role` and `the accounts`. `only someone signed in can open the "Notes"
+  screen.`, `only someone whose role is "admin" can open the "Admin" screen.` and `… can tap "Clear".` guard screens
+  and buttons (a guarded button is shown only to those who may tap it). `show a password box "Password" as their
+  password` hides what is typed.
 - Layout: a phone gets one column and a bar at the bottom; a computer gets a sidebar (with the app's name) and a wider
   page (`the app uses the full width.` to fill it). Arrange parts with `side by side … that's all.` (a row of tiles)
   and `in two columns … that's all.` (`three`, `four`); a group on one line takes a comma.
@@ -465,7 +470,8 @@ that's all.
 - Pictures, CSS and fonts: `serve the files in the folder "public".` Keep things between runs:
   `remember everything in "app.json".`
 - Run it with `plain run app.eng` and open `http://localhost:8080`. `plain explain` shows the pages and forms each
-  screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`, `examples/apps/stratus.eng`.
+  screen became. Examples: `examples/apps/fitness.eng`, `examples/apps/tip.eng`, `examples/apps/stratus.eng`,
+  `examples/apps/team.eng` (accounts and roles).
 
 ## Sites and databases
 

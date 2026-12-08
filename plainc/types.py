@@ -1179,6 +1179,9 @@ class Checker:
             return INT
         if n == "app_name":
             return INT
+        if n == "new_visit":
+            self.bot_word("start a new visit")
+            return INT
         if n in ("form_value", "request_path", "redirect"):
             self.bot_word({"form_value": "the form field", "request_path": "the request path",
                            "redirect": "go to"}[n])

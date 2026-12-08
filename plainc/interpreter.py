@@ -684,6 +684,8 @@ class Interpreter:
         if n == "app_piece":
             if a == "not found":                      # the screen for a thing that is not there
                 self.ctx["status"] = 404
+            if a == "not allowed":                    # a screen the visitor's role may not open
+                self.ctx["status"] = 403
             return app_piece(a, args[1])
         if n == "serve_files":
             self.files_dir = a
@@ -693,6 +695,12 @@ class Interpreter:
             return 0
         if n == "redirect":
             self.ctx["redirect"] = a
+            return 0
+        if n == "new_visit":                 # the visitor's values move to a new cookie: an old one is worth nothing
+            old, new = self.ctx["chat"], secrets.randbits(62) + 1
+            if old in self.users:
+                self.users[new] = self.users.pop(old)
+            self.ctx["chat"] = self.ctx["cookie"] = new
             return 0
         if n == "html":
             return html_escape(fmt(a, self.T(e.args[0])))
@@ -1293,6 +1301,8 @@ class Interpreter:
             print(err.report(), file=sys.stderr, flush=True)
             return 500, headers + [("Content-Type", "text/plain; charset=utf-8")], \
                 f"Something went wrong: {err.message}"
+        if self.ctx.get("cookie"):
+            headers = [("Set-Cookie", f"plain_id={self.ctx['cookie']}; Path=/; HttpOnly; SameSite=Lax")]
         if self.ctx["redirect"] is not None:
             return 303, headers + [("Location", self.ctx["redirect"])], ""
         text = "\n".join(self.ctx["reply"])

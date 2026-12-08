@@ -1851,11 +1851,18 @@ def app_piece(kind, parts):
         if nth(parts, 5) == "danger":          # its tap removes the thing of its screen
             ask += ' class="danger"'
         return f'<button type="submit" formaction="{e(parts[1])}"{ask}>{icon(nth(parts, 2))}{e(parts[0])}</button>'
-    if kind in ("text box", "number box", "decimal box"):
+    if kind in ("text box", "number box", "decimal box", "password box"):
         label, name, value = parts[:3]
         typ = {"text box": "", "number box": ' type="number" inputmode="numeric"',
-               "decimal box": ' type="number" inputmode="decimal" step="any"'}[kind]
-        if kind != "text box" and value in ("0", "0.0"):     # an empty box, not a zero to delete first
+               "decimal box": ' type="number" inputmode="decimal" step="any"'}.get(kind)
+        if kind == "password box":           # never written back into the page; a box with a length is for a new one
+            rules, i, new = parts[4:], 0, False
+            while i < len(rules):
+                new = new or rules[i] == "letters"
+                i += 2 if rules[i] in ("required", "number") else 3 if rules[i] == "like" else 4
+            typ = f' type="password" autocomplete="{"new-password" if new else "current-password"}"'
+            value = ""
+        if kind not in ("text box", "password box") and value in ("0", "0.0"):     # an empty box, not a zero to delete first
             value = ""
         if len(parts) == 3:
             return f'<label>{e(label)}<input name="{e(name)}"{typ} value="{e(value)}"></label>'

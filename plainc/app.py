@@ -82,7 +82,7 @@ PIECES = ("heading", "title", "card", "progress", "stat", "picture", "link", "bu
           "table")
 ICON_PIECES = ("heading", "title", "card", "stat", "link", "button")     # the parts that can have an icon
 PIECE_LIST = ("heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, "
-              "decimal box, choice and popup; any other text is shown with show or say")
+              "decimal box, password box, choice and popup; any other text is shown with show or say")
 
 
 def is_screen_header(text):
@@ -105,7 +105,7 @@ def ink_for(hex6):
 def new_app():
     return {"name": "", "theme": "light", "accent": "#3b82f6", "ink": "#ffffff", "style": "", "nav": [], "line": 0,
             "wide": False, "tables": 0, "badges": {}, "cards": "", "layout": "", "corners": "", "font": "", "nav icons": {},
-            "keeps": {}, "stored": {}}
+            "keeps": {}, "stored": {}, "accounts": None, "only": []}
 
 
 def heading_of(words):
@@ -137,7 +137,8 @@ def app_sentence(p, toks):
             p.err('Write it like: the app is called "Fit".')
         app["name"] = toks[3].value
         return p.at(Eval(Builtin("app_name", [Text(toks[3].value)])))    # the name on the home screen
-    if len(toks) >= 2 and is_word(toks[0], "app") and k[1] == "KEEP":     # the app keeps shards
+    accounts = len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "has") and is_word(toks[2], "accounts")
+    if (len(toks) >= 2 and is_word(toks[0], "app") and k[1] == "KEEP") or accounts:     # the app keeps shards
         from .parser import USER, Tok, split_top
         kept, rest, file = [], toks[2:], None
         at = next((i for i in range(len(rest) - 1, 0, -1) if is_word(rest[i], "in")), None)
@@ -147,6 +148,22 @@ def app_sentence(p, toks):
                 p.err('Write it like: the app keeps shards in the database "ops.db" (or: in a database).')
             file = where[0].value if where else "app.db"
             rest = rest[:at]
+        if accounts:                       # the app has accounts with the roles "admin" and "member"
+            how = 'Write it like: the app has accounts, or: the app has accounts with the roles "admin" and "member".'
+            roles = []
+            if len(rest) > 1:
+                if len(rest) < 4 or not is_word(rest[1], "with") or not is_word(rest[2], "roles", "role"):
+                    p.err(how)
+                for part in split_top(rest[3:], ("COMMA", "AND")):
+                    if len(part) != 1 or part[0].kind != "STR" or not part[0].value.strip():
+                        p.err(how)
+                    if part[0].value in roles:
+                        p.err(f'The role "{part[0].value}" is named twice.')
+                    roles.append(part[0].value)
+            if app["accounts"] is not None:
+                p.err("The app has accounts once: keep one of these sentences.")
+            app["accounts"] = roles or ["member"]
+            rest = rest[:1]
         for part in split_top(rest, ("COMMA", "AND")):
             if not part or any(t.kind != "WORD" or t.value.startswith(USER) for t in part):
                 p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and '
@@ -161,6 +178,34 @@ def app_sentence(p, toks):
         if not kept:
             p.err('Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.')
         return p.at(Eval(Builtin("app_keeps", kept)))
+    if len(toks) >= 2 and is_word(toks[0], "only") and any(
+            is_word(t, "can") and any(is_word(u, w) for w in ("open", "tap", "press", "click"))
+            for t, u in zip(toks, toks[1:])):
+        # only someone signed in can open the "Today" screen / only someone whose role is "admin" can tap "Delete"
+        from .parser import split_top
+        how = ('Write it like: only someone signed in can open the "Today" screen, or: only someone whose role is '
+               '"admin" can tap "Delete shard".')
+        can = next((i for i, t in enumerate(toks) if is_word(t, "can")), None)
+        if can is None or not is_word(toks[1], "someone"):
+            p.err(how)
+        who, what = toks[2:can], toks[can + 1:]
+        roles = []
+        if len(who) == 2 and is_word(who[0], "signed") and is_word(who[1], "in"):
+            pass
+        elif len(who) >= 4 and who[0].kind == "WHERE" and is_word(who[1], "role") and who[2].kind == "IS":
+            for part in split_top(who[3:], ("COMMA", "OR")):
+                if len(part) != 1 or part[0].kind != "STR":
+                    p.err(how)
+                roles.append(part[0].value)
+        else:
+            p.err(how)
+        if len(what) == 3 and is_word(what[0], "open") and what[1].kind == "STR" and is_word(what[2], "screen"):
+            kind = "screen"
+        elif len(what) == 2 and is_word(what[0], "tap", "press", "click") and what[1].kind == "STR":
+            kind = "tap"
+        else:
+            p.err(how)
+        return p.at(Eval(Builtin("app_only", [Text(kind), Text(what[1].value)] + [Text(r) for r in roles])))
     if len(toks) >= 3 and is_word(toks[0], "app") and is_word(toks[1], "uses"):
         rest = toks[2:]
         if len(rest) == 2 and is_word(rest[0], "full") and is_word(rest[1], "width"):   # on a computer
@@ -274,8 +319,8 @@ def app_sentence(p, toks):
                  for args, j in p.match(sig.pattern, toks, 0, None, False) if j == len(toks)]
         if calls:
             return p.at(p.choose(calls, "this part", toks, render=english_stmt, key=stmt_key))
-    if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal") and \
-            is_word(toks[2], "box"):              # "text" and "number" are dropped before reading, "decimal" is not
+    if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "decimal", "password") and \
+            is_word(toks[2], "box"):              # "text" and "number" are dropped before reading
         return app_piece(p, toks[2:])
     if k[0] == "PRINT" and len(toks) >= 3 and toks[0].value == "show" and is_word(toks[1], "bar", "line", "pie") and \
             is_word(toks[2], "chart"):
@@ -585,11 +630,14 @@ RULE_HELP = ('A box can check: required, like "a pattern", from 1 to 100 (a text
              'like "SHD-[0-9]+", or say "Write it like SHD-12".')
 
 
+TEXT_BOXES = ("text box", "password box")
+
+
 def bound(p, tok, kind):
     """A number of from A to B, as text: whole numbers, and decimals for a decimal box."""
     if tok.kind == "DEC":
         if kind != "decimal box":
-            p.err(f'A {kind} counts whole numbers: write from 1 to 100.' if kind != "text box" else RULE_HELP)
+            p.err(f'A {kind} counts whole numbers: write from 1 to 100.' if kind not in TEXT_BOXES else RULE_HELP)
         return repr(tok.value)
     return str(tok.value)
 
@@ -607,7 +655,7 @@ def box_rules(p, kind, label, toks):
         if len(part) == 1 and is_word(part[0], "required"):
             name, more = "required", []
         elif len(part) == 2 and is_word(part[0], "like") and k[1] == "STR":
-            if kind != "text box":
+            if kind not in TEXT_BOXES:
                 p.err(f'Only a text box can be like a pattern; a {kind} checks its number: from 1 to 100.')
             why = pattern_problem(part[1].value, True)
             if why:
@@ -617,8 +665,8 @@ def box_rules(p, kind, label, toks):
             letters = len(part) == 5
             if letters and not is_word(part[4], "letters", "characters"):
                 p.err(RULE_HELP)
-            if letters == (kind != "text box"):
-                p.err('A text box counts letters: from 3 to 40 letters.' if kind == "text box" else
+            if letters == (kind not in TEXT_BOXES):
+                p.err(f'A {kind} counts letters: from 3 to 40 letters.' if kind in TEXT_BOXES else
                       f'A {kind} checks its number: from 1 to 100.')
             lo, hi = bound(p, part[1], kind), bound(p, part[3], kind)
             if part[1].value > part[3].value:
@@ -637,7 +685,7 @@ def box_rules(p, kind, label, toks):
         found[name] = more
     if not found:
         p.err('Or say "..." is the message of a check: write the check too, like: required, or say "Name the shard."')
-    if kind != "text box":
+    if kind not in TEXT_BOXES:
         found["number"] = []
     out = []
     for name in ("required", "number", "like", "from", "letters"):       # the order they are checked in
@@ -792,7 +840,7 @@ def app_piece(p, toks):
             p.err('Write it like: show a button "Save Workout".')
         return show("button", Text(rest[0].value))
     if w == "box":
-        m = re.search(r"\b(text|number|decimal)\s+box\b", p.raw_text, re.IGNORECASE)
+        m = re.search(r"\b(text|number|decimal|password)\s+box\b", p.raw_text, re.IGNORECASE)
         if m is None:
             p.err('Write it like: show a text box "Name" as their name, or: show a number box "Age" as their age.')
         if len(rest) < 3 or rest[0].kind != "STR" or not is_word(rest[1], "as") or len(rest) > 3 and \
@@ -830,7 +878,8 @@ def app_piece(p, toks):
 
 # ── turning an app into the rules of a site ──
 
-WORDED = ("heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "choice", "popup")
+WORDED = ("heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "choice",
+          "popup")
 VAGUE_LINKS = {"here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go",
                "details", "more details", "see more"}
 
@@ -865,6 +914,11 @@ def stored_kind(p, name, said, node):
                    f'it, like: a {one} has a name and a code.', node.line, node.file)
 
 
+def quoted_list(xs):
+    xs = [f'"{x}"' for x in xs]
+    return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " and " + xs[-1]
+
+
 def lower(root, p):
     """Replace screens, taps and the start of the app with the rules of a site."""
     from .parser import USER
@@ -874,9 +928,11 @@ def lower(root, p):
         raise EngError(msg, node.line, node.file)
 
     # the app keeps shards: one list every visitor shares, empty at first
-    kept_root, stored = [], {}
+    kept_root, stored, onlys = [], {}, []
     for s in root:
-        if isinstance(s, Eval) and is_app_marker(s.expr, "app_keeps"):
+        if isinstance(s, Eval) and is_app_marker(s.expr, "app_only"):
+            onlys.append(s)
+        elif isinstance(s, Eval) and is_app_marker(s.expr, "app_keeps"):
             for v in s.expr.args:
                 a = Assign(v, ListLit([]))
                 a.line, a.file = s.line, s.file
@@ -915,6 +971,9 @@ def lower(root, p):
         if isinstance(st, Eval) and is_app_marker(st.expr, "app_keeps"):
             fail('What the app keeps is said once for the whole app, outside screens, taps and commands: '
                  'the app keeps shards.', st)
+        if isinstance(st, Eval) and is_app_marker(st.expr, "app_only"):
+            fail('Who can open a screen or tap a button is said once for the whole app, outside screens, taps and '
+                 'commands: only someone signed in can open the "Today" screen.', st)
         for e in stmt_exprs(st):
             for x in walk_expr(e):
                 if isinstance(x, Var) and x.name.startswith(USER) and x.name[len(USER):] in app["keeps"]:
@@ -954,11 +1013,32 @@ def lower(root, p):
             thing = records[item][0].display
             p.err(f'The "{item}" screen shows one {thing}, so it can\'t be in the navigation bar: open it from a card, '
                   f'a table or a link, like show a card with ..., opening the "{item}" screen for {thing}.')
-    homes = [s for s in screens if s.cond.args[0].value not in records]
+    homes = [s for s in screens if s.cond.args[0].value not in records and s.file != "accounts.eng"] or \
+        [s for s in screens if s.cond.args[0].value not in records]
     if not homes:
         fail('Every screen shows one thing: an app needs a screen to start on, like on the "Shards" screen ... that\'s all.',
              screens[0])
     home_name = homes[0].cond.args[0].value
+
+    # accounts: who can open a screen or tap a button
+    guards = {}                        # ("screen" or "tap", its name) -> the roles that may ([] for anyone signed in)
+    for s in onlys:
+        kind, name, roles = s.expr.args[0].value, s.expr.args[1].value, [a.value for a in s.expr.args[2:]]
+        if app["accounts"] is None:
+            fail('Only someone signed in can do it, so the app needs accounts: write the app has accounts (or: the app '
+                 'has accounts with the roles "admin" and "member").', s)
+        if kind == "screen" and name not in names:
+            fail(f'There is no "{name}" screen.{did_you_mean(name, names)} The screens are: {", ".join(names)}.', s)
+        if kind == "screen" and name in ("Sign in", "Sign up"):
+            fail(f'Everyone can open the "{name}" screen: it is how they sign in.', s)
+        for r in roles:
+            if r not in app["accounts"]:
+                fail(f'There is no role "{r}": the roles are {quoted_list(app["accounts"])}. Name them like: the app has '
+                     f'accounts with the roles "admin" and "member".', s)
+        if (kind, name) in guards:
+            fail(f'Who can {"open the" if kind == "screen" else "tap"} "{name}"{" screen" if kind == "screen" else ""} '
+                 f'is said twice: keep one.', s)
+        guards[(kind, name)] = roles
 
     def var(name, display):
         p.user_vars.setdefault(USER + name, display)
@@ -968,6 +1048,28 @@ def lower(root, p):
     problem_of = lambda field: var("__problem " + field[2:], f"their problem with {field[2:]}")
     wrong = lambda: var("__wrong", "their wrong boxes")
     started = lambda: var("__started", "their start")
+    email = lambda: var("email", "their email")
+    role = lambda: var("role", "their role")
+
+    def allowed(roles):                # whether the visitor may open the screen or tap the button
+        if not roles:
+            return Cmp("!=", email(), Text(""))
+        tests = [Cmp("==", role(), Text(r)) for r in roles]
+        return tests[0] if len(tests) == 1 else Logic("or", tests)
+
+    def refresh(s):
+        """At the start of each screen and tap: the visitor's account as it is now (an admin may have changed their
+        role; a removed account is signed out)."""
+        p.globals.setdefault("__account", "account")
+        acct, seen = p.make_var("__account"), var("__account seen", "their account seen")
+        found = [Assign(role(), Field(acct, "role", "role")), Assign(seen, Num(1))]
+        out = [Assign(seen, Num(0)),
+               If(Cmp("!=", email(), Text("")),
+                  [ForEach(acct, p.make_var("accounts"), [If(Cmp("==", Field(acct, "email", "email"), email()), found)])]),
+               If(Cmp("==", seen, Num(0)), [Assign(email(), Text("")), Assign(role(), Text(""))])]
+        for st in walk_stmts(out):
+            st.line, st.file = s.line, s.file
+        return out
     piece = lambda kind, parts: Builtin("app_piece", [Text(kind), ListLit(parts)])
 
     asks = {}          # label -> the question asked before its tap (ask "..." first)
@@ -1157,7 +1259,10 @@ def lower(root, p):
                     parts = [args[0], Text(field), Concat([v])] + list(args[2:])
                 else:                                     # the "Shard" screen for shard -> its address
                     parts = [resolve(a, s) if is_app_marker(a, "app_href") else a for a in args]
-                out.append(at(Reply([piece(kind, parts)]), s))
+                shown = at(Reply([piece(kind, parts)]), s)
+                if kind == "button" and ("tap", args[0].value) in guards:     # shown only to those who may tap it
+                    shown = at(If(allowed(guards[("tap", args[0].value)]), [shown]), s)
+                out.append(shown)
                 continue
             if isinstance(s, Eval) and is_app_marker(s.expr, "app_ask"):
                 fail('Ask "..." first goes at the start of when someone taps "...": the question is asked before the '
@@ -1232,7 +1337,7 @@ def lower(root, p):
     nav = [Text(n) for n in app["nav"]] + [Text(names[n]) for n in app["nav"]]
     if app["nav icons"]:
         nav += [Text(app["nav icons"].get(n, "")) for n in app["nav"]]
-    made = []
+    made, denied = [], {}
     for s in screens:
         name = s.cond.args[0].value
         path = names[name]
@@ -1249,6 +1354,13 @@ def lower(root, p):
                                                           here, popup(), Text(app["style"]), Text(look_css(app))])]), s),
                             at(Assign(popup(), Text("")), s)]
         end = at(Reply([piece("page end", [Text(path), Text(str(len(app["nav"])))] + nav + [Text(app["name"])])]), s)
+        if ("screen", name) in guards:        # the page for a role that may not open the screen
+            denied[name] = top(Builtin("request_path", [])) + [
+                at(Reply([piece("group start", [Text("empty")])]), s),
+                at(Reply([piece("heading", [Text("Not allowed")])]), s),
+                at(Reply([piece("text", [Text(f"Your account can't open the {name} screen.")])]), s),
+                at(Reply([piece("link", [Text(f"Back to {home_name}"), Text(names[home_name])])]), s),
+                at(Reply([piece("group end", [])]), s), end, at(Reply([piece("not allowed", [])]), s)]
         if name not in records:
             made.append(at(Handler(Builtin("web_is", [Text("GET"), Text(path)]), first + top(Text(path)) + body + [end]), s))
             continue
@@ -1287,6 +1399,44 @@ def lower(root, p):
                 if sc.cond.args[0].value == where[0]:
                     p.line, p.file = sc.line, sc.file
             p.err(f'The button "{label}" does nothing: add when someone taps "{label}".')
+    for (kind, name) in guards:
+        if kind == "tap" and name not in buttons:
+            s = next(o for o in onlys if o.expr.args[1].value == name and o.expr.args[0].value == "tap")
+            fail(f'There is no button "{name}" on any screen.{did_you_mean(name, buttons)}', s)
+    secret = [v for boxes in inputs.values() for kind, v, _, _, _ in boxes if kind == "password box"]
+    screen_of_path = {path: name for name, path in names.items()}
+    tap_of_path = {"/tap/" + slug(label): label for label in buttons}
+
+    def tap_home(label):               # where a tap goes back to: its screen, or the first one from a screen for one thing
+        return names[home_name] if buttons[label][0] in records else names[buttons[label][0]]
+
+    def guard(h):
+        """A screen or tap of an app with accounts: the visitor's account first, then whether they may open or tap
+        it. Someone not signed in goes to the "Sign in" screen (and comes back after); a role that may not gets a
+        403 page, or for a tap its screen again with a popup. A password typed in a tap is forgotten when it ends."""
+        method, path = h.cond.args[0].value, h.cond.args[1].value
+        body, s = h.body, h
+        sign_in = [at(Assign(var("destination", "their destination"),
+                             Builtin("request_path", []) if method == "GET" else Text(tap_home(tap_of_path[path]))), s),
+                   at(Eval(Builtin("redirect", [Text(names["Sign in"])])), s)]
+        if method == "GET":
+            name = screen_of_path.get(path[:-len("/{_record}")] if path.endswith("/{_record}") else path)
+            roles = guards.get(("screen", name))
+            if roles is not None:
+                body = [at(If(Cmp("==", email(), Text("")), sign_in,
+                              [at(If(allowed(roles), body, denied[name]), s)] if roles else body), s)]
+        else:
+            label = tap_of_path.get(path)
+            roles = guards.get(("tap", label))
+            if roles is not None:
+                no = [at(Eval(Builtin("redirect", [Text(tap_home(label))])), s),
+                      at(Assign(popup(), Text("Your account can't do this.")), s)]
+                body = [at(If(Cmp("==", email(), Text("")), sign_in,
+                              [at(If(allowed(roles), body, no), s)] if roles else body), s)]
+            body = body + [at(Assign(v, Text("")), s) for v in secret]
+        h.body = refresh(s) + body
+        return h
+
     def fill(kind, v, field, s):          # what was typed in a box, into the value it is kept in
         got = Builtin("form_value", [Text(field)])
         if kind == "number box" or kind == "decimal box":
@@ -1361,6 +1511,8 @@ def lower(root, p):
             first.insert(0, at(Assign(wrong(), Num(0)), s))
             body = [at(If(Cmp("==", wrong(), Num(0)), body), s)]
         made.append(at(Handler(Builtin("web_is", [Text("POST"), Text("/tap/" + slug(label))]), first + body), s))
+    if app["accounts"] is not None:
+        made = [guard(h) for h in made]
     start = Text(names[home_name])
     home = at(Handler(Builtin("web_is", [Text("GET"), Text("/")]),
                       [at(Eval(Builtin("redirect", [start])), homes[0])]), homes[0])

@@ -1109,6 +1109,76 @@ class Apps(unittest.TestCase):
                 return [os.path.join(BUILD, "ops-rs")]
             self.assertEqual(run("rust", rust), (got, kept, later, grown))
 
+    def test_accounts_and_roles(self):
+        """the app has accounts with the roles "admin" and "member": screens to sign up and in (the first account is
+        an admin), a new cookie when someone signs in, screens and buttons only for some roles (a 403 page, a popup),
+        no password kept anywhere; the same pages from every compiler."""
+        folder = tempfile.mkdtemp(dir=BUILD)
+        program = os.path.join(folder, "team.eng")
+        with open(program, "w") as f:
+            f.write('the app is called "Team".\nthe app has accounts with the roles "admin" and "member".\n'
+                    'the app keeps notes.\nremember everything in "team.json".\n'
+                    'only someone signed in can open the "Notes" screen.\n'
+                    'only someone whose role is "admin" can open the "Admin" screen.\n'
+                    'only someone whose role is "admin" can tap "Clear".\n'
+                    'on the "Notes" screen\n  show a heading "Notes".\n'
+                    '  say "Hello," and then their email and then "(" and then their role and then ")".\n'
+                    '  for every note in the notes, say note.\n  show a text box "Note" as their note.\n'
+                    '  show a button "Add".\n  show a button "Clear".\nthat\'s all.\n'
+                    'on the "Admin" screen\n  show a heading "Admin".\n'
+                    '  show a table of the accounts with the columns email and role.\nthat\'s all.\n'
+                    'when someone taps "Add", add their note to the notes.\n'
+                    'when someone taps "Clear", set the notes to an empty list.\n')
+        ana = {"_back": "/sign-up", "f-newemail": " Ana@X.io ", "f-newpassword": "secret-12"}
+        steps = [("GET", "/notes", {}), ("GET", "/sign-up", {}), ("POST", "/tap/create-account", ana),
+                 ("GET", "/notes", {}), ("POST", "/tap/add", {"_back": "/notes", "f-note": "hi"}), ("GET", "/admin", {}),
+                 ("NEW", "", {}),
+                 ("POST", "/tap/create-account", {"_back": "/sign-up", "f-newemail": "bob@x.io", "f-newpassword": "short"}),
+                 ("GET", "/sign-up", {}),
+                 ("POST", "/tap/create-account", {"_back": "/sign-up", "f-newemail": "ana@x.io", "f-newpassword": "other-123"}),
+                 ("GET", "/sign-up", {}),
+                 ("POST", "/tap/create-account", {"_back": "/sign-up", "f-newemail": "bob@x.io", "f-newpassword": "hunter-22"}),
+                 ("GET", "/notes", {}), ("GET", "/admin", {}), ("POST", "/tap/clear", {"_back": "/notes"}),
+                 ("GET", "/notes", {}), ("POST", "/tap/sign-out", {"_back": "/sign-in"}), ("GET", "/notes", {}),
+                 ("POST", "/tap/sign-in", {"_back": "/sign-in", "f-login": "ana@x.io", "f-password": "wrong-one"}),
+                 ("GET", "/sign-in", {}),
+                 ("POST", "/tap/sign-in", {"_back": "/sign-in", "f-login": "ANA@x.io", "f-password": "secret-12"}),
+                 ("GET", "/admin", {}), ("POST", "/tap/clear", {"_back": "/notes"}), ("GET", "/notes", {})]
+
+        def run(command):
+            if os.path.exists(os.path.join(folder, "team.json")):
+                os.remove(os.path.join(folder, "team.json"))
+            got = browse(command, steps, folder)
+            with open(os.path.join(folder, "team.json")) as f:
+                return got, f.read()
+        got, kept = run([sys.executable, os.path.join(ROOT, "engc.py"), "run", program])
+        self.assertEqual((got[0][0], got[0][1]), (303, "/sign-in"))                  # not signed in
+        self.assertIn('type="password" autocomplete="new-password"', got[1][2])
+        self.assertEqual(got[2][1], "/notes")                                          # back where they were going
+        self.assertIn("Hello, ana@x.io (admin)", got[3][2])                            # the first account: an admin
+        self.assertIn('formaction="/tap/clear"', got[3][2])
+        self.assertIn("<td>ana@x.io</td>", got[5][2])
+        self.assertIn("A password has at least 8 letters.", got[8][2])
+        self.assertIn("There is already an account with this email", got[10][2])
+        self.assertIn("Hello, bob@x.io (member)", got[12][2])
+        self.assertNotIn('formaction="/tap/clear"', got[12][2])                       # only for admins
+        self.assertEqual(got[13][0], 403)
+        self.assertIn("Your account can&#39;t do this.", got[15][2])
+        self.assertIn("<p>hi</p>", got[15][2])                                         # a member can't clear
+        self.assertEqual(got[17][1], "/sign-in")                                       # signed out
+        self.assertIn("The email or the password is wrong.", got[19][2])
+        self.assertEqual(got[20][1], "/notes")
+        self.assertEqual(got[21][0], 200)
+        self.assertNotIn("<p>hi</p>", got[23][2])                                      # an admin can
+        self.assertNotIn("secret-12", kept)                                            # only the hash is kept
+        self.assertIn("pbkdf2-sha256$600000$", kept)
+        exe = os.path.join(BUILD, "team")
+        engc.build(engc.compile_file(program), exe)
+        self.assertEqual(run([exe])[0], got)
+        if os.path.exists(PLAIN_RS):
+            subprocess.run([PLAIN_RS, "build", program, "-o", exe + "-rs"], check=True, capture_output=True)
+            self.assertEqual(run([exe + "-rs"])[0], got)
+
     def test_accessible_by_default(self):
         """Text in the accent and on buttons is readable (4.5 : 1), badges too; a screen without a heading gets one
         for screen readers; a picture says what it shows; the same page from every compiler."""
@@ -2490,6 +2560,23 @@ APP_ERRORS = [
     ('the app keeps notes.\non the "A" screen\n  for every n in their notes, say n.\nthat\'s all.\n',
      'The app keeps notes for every visitor, so they are no one\'s own: write the notes, not their notes.'),
     ('the app keeps notes and notes.\non the "A" screen\n  say "a".\nthat\'s all.\n', 'The app already keeps notes.'),
+    ('only someone signed in can open the "A" screen.\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'Only someone signed in can do it, so the app needs accounts: write the app has accounts'),
+    ('the app has accounts.\nonly someone whose role is "admin" can open the "A" screen.\non the "A" screen\n  say "a".\n'
+     'that\'s all.\n', 'There is no role "admin": the roles are "member". Name them like: the app has accounts with the '
+     'roles "admin" and "member".'),
+    ('the app has accounts.\nonly someone signed in can open the "A" screen.\nonly someone signed in can open the "A" '
+     'screen.\non the "A" screen\n  say "a".\nthat\'s all.\n', 'Who can open the "A" screen is said twice: keep one.'),
+    ('the app has accounts.\nonly someone signed in can open the "Sign in" screen.\non the "A" screen\n  say "a".\n'
+     'that\'s all.\n', 'Everyone can open the "Sign in" screen: it is how they sign in.'),
+    ('the app has accounts.\nonly someone signed in can tap "Sav".\non the "A" screen\n  show a button "Save".\n'
+     'that\'s all.\nwhen someone taps "Save", say "a".\n', 'There is no button "Sav" on any screen. Did you mean "Save"?'),
+    ('the app has accounts.\nonly the admin can open the "A" screen.\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'Write it like: only someone signed in can open the "Today" screen'),
+    ('the app has accounts with "admin".\non the "A" screen\n  say "a".\nthat\'s all.\n',
+     'Write it like: the app has accounts, or: the app has accounts with the roles "admin" and "member".'),
+    ('the app has accounts.\non the "A" screen\n  say "a".\n  only someone signed in can open the "A" screen.\n'
+     'that\'s all.\n', 'Who can open a screen or tap a button is said once for the whole app'),
     ('the app keeps notes in the database "n.db".\non the "A" screen\n  say "a".\nthat\'s all.\n',
      'The app keeps notes in a database, a row for each one, so it needs to know what one is: describe it, like: a note '
      'has a name and a code.'),

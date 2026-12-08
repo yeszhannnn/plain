@@ -728,7 +728,7 @@ fn parse_header(sentence: &Sentence, lx: &Lexicon, number: usize, kinds: &Kinds,
             return fail("A part of your own has a name after show, for example: to show a shard tile for a shard.".into());
         }
         let two = name.iter().take(2).map(|w| w.value.clone()).collect::<Vec<_>>().join(" ");
-        let own = ["progress ring", "decimal box", "bar chart", "line chart", "pie chart"].contains(&two.as_str());
+        let own = ["progress ring", "decimal box", "password box", "bar chart", "line chart", "pie chart"].contains(&two.as_str());
         if PIECES.contains(&name[0].value.as_str()) || own {
             let what = if own { two } else { name[0].value.clone() };
             return fail(format!(
@@ -3162,6 +3162,10 @@ impl<'a> Parser<'a> {
         if k == "RUN" && n > 1 && toks[1].is_word(&["query"]) {
             return self.query_stmt(toks);
         }
+        if n == 3 && toks[0].is_word(&["start"]) && toks[1].is_word(&["new"]) && toks[2].is_word(&["visit"]) {
+            // the visitor's values move to a new cookie
+            return Ok(self.at(St::Eval(builtin("new_visit", vec![]))));
+        }
         if k == "REDIRECT" {
             let e = self.one_expr(&toks[1..], "where to go")?;
             return Ok(self.at(St::Eval(builtin("redirect", vec![e]))));
@@ -3667,6 +3671,102 @@ pub fn use_target(s: &Sentence, lx: &Lexicon) -> Res<Option<String>> {
     Ok(Some(toks[1].value.clone()))
 }
 
+fn quoted_list(xs: &[String]) -> String {
+    let q: Vec<String> = xs.iter().map(|x| format!("\"{}\"", x)).collect();
+    if q.len() == 1 {
+        q[0].clone()
+    } else {
+        format!("{} and {}", q[..q.len() - 1].join(", "), q[q.len() - 1])
+    }
+}
+
+const ACCOUNTS: &str = include_str!("../../runtime/accounts.eng");
+/// What a password is checked against when the email has no account: the same work, so the time tells nothing.
+const UNKNOWN_HASH: &str = "pbkdf2-sha256$600000$143635bfb56787484c896cab2a11f0ca$d5f5ed249b68f4f53fbdcc4dd30eaa01eca425c753905f84797ee54c7b74cbe3";
+
+fn is_word_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
+/// the app has accounts (with the roles "admin" and "member"): the screens and taps it adds, as Plain sentences
+/// (runtime/accounts.eng); None for another sentence.
+fn accounts_source(text: &str) -> Option<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    if words.len() < 4 || !words[0].eq_ignore_ascii_case("the") || !words[1].eq_ignore_ascii_case("app") || !words[2].eq_ignore_ascii_case("has") {
+        return None;
+    }
+    let w = words[3].to_lowercase();
+    if !w.starts_with("accounts") || w["accounts".len()..].chars().next().is_some_and(is_word_char) {
+        return None;
+    }
+    // what comes before "in the database": the roles
+    let low: Vec<char> = text.to_lowercase().chars().collect();
+    let chars: Vec<char> = text.chars().collect();
+    let mut cut = chars.len();
+    let at = |i: usize, word: &str| -> Option<usize> {
+        let w: Vec<char> = word.chars().collect();
+        if i + w.len() <= low.len() && low[i..i + w.len()] == w[..] && low.get(i + w.len()).map_or(true, |c| !is_word_char(*c)) {
+            Some(i + w.len())
+        } else {
+            None
+        }
+    };
+    let spaces = |mut i: usize| -> Option<usize> {
+        let start = i;
+        while i < low.len() && low[i].is_whitespace() {
+            i += 1;
+        }
+        if i > start { Some(i) } else { None }
+    };
+    for i in 0..low.len() {
+        if i > 0 && is_word_char(low[i - 1]) {
+            continue;
+        }
+        let found = at(i, "in")
+            .and_then(spaces)
+            .and_then(|j| at(j, "the").or_else(|| at(j, "an")).or_else(|| at(j, "a")))
+            .and_then(spaces)
+            .and_then(|j| at(j, "database"));
+        if found.is_some() {
+            cut = i;
+            break;
+        }
+    }
+    let mut roles = Vec::new();
+    let mut i = 0;
+    while i < cut {
+        if chars[i] == '"' {
+            let mut j = i + 1;
+            let mut role = String::new();
+            let mut closed = false;
+            while j < chars.len() {
+                if chars[j] == '\\' && j + 1 < chars.len() {
+                    role.push(chars[j]);
+                    role.push(chars[j + 1]);
+                    j += 2;
+                } else if chars[j] == '"' {
+                    closed = true;
+                    break;
+                } else {
+                    role.push(chars[j]);
+                    j += 1;
+                }
+            }
+            if !closed || j >= cut {
+                break;
+            }
+            roles.push(role);
+            i = j + 1;
+        } else {
+            i += 1;
+        }
+    }
+    if roles.is_empty() {
+        roles.push("member".to_string());
+    }
+    Some(ACCOUNTS.replace("{first role}", &roles[0]).replace("{role}", roles.last().unwrap()).replace("{unknown}", UNKNOWN_HASH))
+}
+
 /// All sentences of a file, with "use" lines replaced by the used file's sentences.
 /// main: the program's own file (packages live next to it); url: where this file was downloaded from.
 fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexicon, main: &str, url: Option<&str>) -> Res<Vec<Sentence>> {
@@ -3676,7 +3776,13 @@ fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexico
         let mut target = match use_target(&s, lx)? {
             Some(t) => t,
             None => {
+                let added = accounts_source(&s.text);
                 out.push(s);
+                if let Some(added) = added {
+                    if seen.insert("accounts.eng".to_string()) {
+                        out.extend(split_sentences(&added, "accounts.eng")?);
+                    }
+                }
                 continue;
             }
         };
@@ -4158,7 +4264,8 @@ const RULE_HELP: &str = "A box can check: required, like \"a pattern\", from 1 t
 const ICON_PIECES: [&str; 6] = ["heading", "title", "card", "stat", "link", "button"];
 
 const PIECES: [&str; 12] = ["heading", "title", "card", "progress", "stat", "picture", "link", "button", "box", "choice", "popup", "table"];
-const PIECE_LIST: &str = "heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, decimal box, choice and popup; any other text is shown with show or say";
+const TEXT_BOXES: [&str; 2] = ["text box", "password box"];
+const PIECE_LIST: &str = "heading, title, card, table, progress ring, stat, picture, link, button, text box, number box, decimal box, password box, choice and popup; any other text is shown with show or say";
 
 pub struct AppInfo {
     name: String,
@@ -4178,6 +4285,7 @@ pub struct AppInfo {
     nav_icons: HashMap<String, String>,
     keeps: IndexMap<String, String>, // the app keeps shards: the name, and as it is written
     stored: IndexMap<String, String>, // the app keeps shards in the database "ops.db": the name, and the file
+    accounts: Option<Vec<String>>,    // the app has accounts: its roles
 }
 
 fn new_app() -> AppInfo {
@@ -4199,6 +4307,7 @@ fn new_app() -> AppInfo {
         nav_icons: HashMap::new(),
         keeps: IndexMap::new(),
         stored: IndexMap::new(),
+        accounts: None,
     }
 }
 
@@ -4402,14 +4511,14 @@ fn shows_a_part(text: &str) -> bool {
     false
 }
 
-/// text, number or decimal before "box", as written (the first such phrase)
+/// text, number, decimal or password before "box", as written (the first such phrase)
 fn box_kind(text: &str) -> Option<String> {
     let c: Vec<char> = text.chars().collect();
     for i in 0..c.len() {
         if i > 0 && (c[i - 1].is_alphanumeric() || c[i - 1] == '_') {
             continue;
         }
-        for w in ["text", "number", "decimal"] {
+        for w in ["text", "number", "decimal", "password"] {
             if let Some(e) = word_at(&c, i, w) {
                 let j = skip_ws(&c, e);
                 if j > e && word_at(&c, j, "box").is_some() {
@@ -4496,7 +4605,7 @@ fn badge_css(a: &AppInfo) -> String {
     a.badges.iter().map(|(t, c)| format!(".badge[data-v=\"{}\"]{{--b:{};--bt:{}}}", quoted(t), c, words(c))).collect()
 }
 
-const WORDED: [&str; 10] = ["heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "choice", "popup"];
+const WORDED: [&str; 11] = ["heading", "title", "button", "link", "stat", "text box", "number box", "decimal box", "password box", "choice", "popup"];
 const VAGUE_LINKS: [&str; 13] = [
     "here", "click here", "click", "more", "read more", "learn more", "link", "this", "this link", "go", "details", "more details", "see more",
 ];
@@ -4639,7 +4748,8 @@ impl<'a> Parser<'a> {
             // the name on the home screen
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_name", vec![text(&toks[3].value)]))))));
         }
-        if n >= 2 && w(0, &["app"]) && k[1] == "KEEP" {
+        let accounts = n >= 3 && w(0, &["app"]) && w(1, &["has"]) && w(2, &["accounts"]);
+        if (n >= 2 && w(0, &["app"]) && k[1] == "KEEP") || accounts {
             // the app keeps shards
             let bad = "Write it like: the app keeps shards (a list every visitor shares), or: the app keeps shards and alerts.";
             let mut kept = Vec::new();
@@ -4655,6 +4765,33 @@ impl<'a> Parser<'a> {
                     file = Some(place.first().map(|t| t.value.clone()).unwrap_or_else(|| "app.db".into()));
                     rest = &rest[..at];
                 }
+            }
+            if accounts {
+                // the app has accounts with the roles "admin" and "member"
+                let how = "Write it like: the app has accounts, or: the app has accounts with the roles \"admin\" and \"member\".";
+                let mut roles: Vec<String> = Vec::new();
+                if rest.len() > 1 {
+                    if rest.len() < 4 || !rest[1].is_word(&["with"]) || !rest[2].is_word(&["roles", "role"]) {
+                        return self.err(how);
+                    }
+                    for part in split_top(&rest[3..], &["COMMA", "AND"]) {
+                        if part.len() != 1 || part[0].kind != "STR" || part[0].value.trim().is_empty() {
+                            return self.err(how);
+                        }
+                        if roles.contains(&part[0].value) {
+                            return self.err(format!("The role \"{}\" is named twice.", part[0].value));
+                        }
+                        roles.push(part[0].value.clone());
+                    }
+                }
+                if self.app.as_ref().unwrap().accounts.is_some() {
+                    return self.err("The app has accounts once: keep one of these sentences.");
+                }
+                if roles.is_empty() {
+                    roles.push("member".into());
+                }
+                self.app.as_mut().unwrap().accounts = Some(roles);
+                rest = &rest[..1];
             }
             for part in split_top(rest, &["COMMA", "AND"]) {
                 if part.is_empty() || part.iter().any(|t| t.kind != "WORD" || t.value.starts_with(USER)) {
@@ -4675,6 +4812,43 @@ impl<'a> Parser<'a> {
                 return self.err(bad);
             }
             return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_keeps", kept))))));
+        }
+        if n >= 2
+            && w(0, &["only"])
+            && toks.windows(2).any(|p| p[0].is_word(&["can"]) && p[1].is_word(&["open", "tap", "press", "click"]))
+        {
+            // only someone signed in can open the "Today" screen / only someone whose role is "admin" can tap "Delete"
+            let how = "Write it like: only someone signed in can open the \"Today\" screen, or: only someone whose role is \"admin\" can tap \"Delete shard\".";
+            let can = match toks.iter().position(|t| t.is_word(&["can"])) {
+                Some(c) => c,
+                None => return self.err(how),
+            };
+            if !w(1, &["someone"]) {
+                return self.err(how);
+            }
+            let (who, what) = (&toks[2..can], &toks[can + 1..]);
+            let mut roles: Vec<E> = Vec::new();
+            if who.len() == 2 && who[0].is_word(&["signed"]) && who[1].is_word(&["in"]) {
+            } else if who.len() >= 4 && who[0].kind == "WHERE" && who[1].is_word(&["role"]) && who[2].kind == "IS" {
+                for part in split_top(&who[3..], &["COMMA", "OR"]) {
+                    if part.len() != 1 || part[0].kind != "STR" {
+                        return self.err(how);
+                    }
+                    roles.push(text(&part[0].value));
+                }
+            } else {
+                return self.err(how);
+            }
+            let kind = if what.len() == 3 && what[0].is_word(&["open"]) && what[1].kind == "STR" && what[2].is_word(&["screen"]) {
+                "screen"
+            } else if what.len() == 2 && what[0].is_word(&["tap", "press", "click"]) && what[1].kind == "STR" {
+                "tap"
+            } else {
+                return self.err(how);
+            };
+            let mut args = vec![text(kind), text(&what[1].value)];
+            args.extend(roles);
+            return Ok(Some(Node::Stmt(self.at(St::Eval(builtin("app_only", args))))));
         }
         if n >= 3 && w(0, &["app"]) && w(1, &["uses"]) {
             let rest = &toks[2..];
@@ -4848,7 +5022,7 @@ impl<'a> Parser<'a> {
                 return Ok(Some(Node::Stmt(self.choose(calls, "this part", toks, english_stmt, stmt_key)?)));
             }
         }
-        if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["decimal"]) && w(2, &["box"]) {
+        if k[0] == "PRINT" && n >= 3 && toks[0].value == "show" && w(1, &["decimal", "password"]) && w(2, &["box"]) {
             // "text" and "number" are dropped before reading, "decimal" is not
             return Ok(Some(Node::Stmt(self.app_piece(&toks[2..])?)));
         }
@@ -4883,7 +5057,7 @@ impl<'a> Parser<'a> {
     fn bound(&self, t: &Tok, kind: &str) -> Res<String> {
         if t.kind == "DEC" {
             if kind != "decimal box" {
-                return self.err(if kind != "text box" { format!("A {} counts whole numbers: write from 1 to 100.", kind) } else { RULE_HELP.to_string() });
+                return self.err(if !TEXT_BOXES.contains(&kind) { format!("A {} counts whole numbers: write from 1 to 100.", kind) } else { RULE_HELP.to_string() });
             }
             return Ok(float_repr(t.dec));
         }
@@ -4903,7 +5077,7 @@ impl<'a> Parser<'a> {
             let (name, more): (&str, Vec<String>) = if part.len() == 1 && part[0].is_word(&["required"]) {
                 ("required", vec![])
             } else if part.len() == 2 && part[0].is_word(&["like"]) && k[1] == "STR" {
-                if kind != "text box" {
+                if !TEXT_BOXES.contains(&kind) {
                     return self.err(format!("Only a text box can be like a pattern; a {} checks its number: from 1 to 100.", kind));
                 }
                 if let Some(why) = pattern_problem(&part[1].value, true) {
@@ -4915,8 +5089,8 @@ impl<'a> Parser<'a> {
                 if letters && !part[4].is_word(&["letters", "characters"]) {
                     return self.err(RULE_HELP);
                 }
-                if letters == (kind != "text box") {
-                    return self.err(if kind == "text box" { "A text box counts letters: from 3 to 40 letters.".to_string() } else { format!("A {} checks its number: from 1 to 100.", kind) });
+                if letters == !TEXT_BOXES.contains(&kind) {
+                    return self.err(if TEXT_BOXES.contains(&kind) { format!("A {} counts letters: from 3 to 40 letters.", kind) } else { format!("A {} checks its number: from 1 to 100.", kind) });
                 }
                 let (lo, hi) = (self.bound(&part[1], kind)?, self.bound(&part[3], kind)?);
                 let value = |t: &Tok| if t.kind == "DEC" { t.dec } else { t.num as f64 };
@@ -4950,7 +5124,7 @@ impl<'a> Parser<'a> {
         if found.is_empty() {
             return self.err("Or say \"...\" is the message of a check: write the check too, like: required, or say \"Name the shard.\"");
         }
-        if kind != "text box" {
+        if !TEXT_BOXES.contains(&kind) {
             found.insert("number".into(), vec![]);
         }
         let mut out = Vec::new();
@@ -5485,8 +5659,13 @@ impl<'a> Parser<'a> {
         // the app keeps shards: one list every visitor shares, empty at first
         let mut kept_root: Vec<S> = Vec::new();
         let mut stored: Vec<(E, String, Kind, S)> = Vec::new();
+        let mut onlys: Vec<S> = Vec::new();
         for s in root {
             if let St::Eval(e) = &s.k {
+                if app_marker(e, "app_only").is_some() {
+                    onlys.push(s.clone());
+                    continue;
+                }
                 if let Some(args) = app_marker(e, "app_keeps") {
                     for v in args {
                         kept_root.push(Rc::new(Stmt { line: s.line, file: s.file.clone(), k: St::Assign { target: v.clone(), expr: ex(Ex::ListLit(vec![])) } }));
@@ -5509,6 +5688,9 @@ impl<'a> Parser<'a> {
             if let St::Eval(e) = &st.k {
                 if app_marker(e, "app_keeps").is_some() {
                     return Err(fail("What the app keeps is said once for the whole app, outside screens, taps and commands: the app keeps shards.".into(), &st));
+                }
+                if app_marker(e, "app_only").is_some() {
+                    return Err(fail("Who can open a screen or tap a button is said once for the whole app, outside screens, taps and commands: only someone signed in can open the \"Today\" screen.".into(), &st));
                 }
             }
             for e in stmt_exprs(&st) {
@@ -5595,11 +5777,67 @@ impl<'a> Parser<'a> {
                 ));
             }
         }
-        let homes: Vec<S> = screens.iter().filter(|s| !records.contains_key(&cond_of(s))).cloned().collect();
+        let mut homes: Vec<S> = screens.iter().filter(|s| !records.contains_key(&cond_of(s)) && &*s.file != "accounts.eng").cloned().collect();
+        if homes.is_empty() {
+            homes = screens.iter().filter(|s| !records.contains_key(&cond_of(s))).cloned().collect();
+        }
         if homes.is_empty() {
             return Err(fail("Every screen shows one thing: an app needs a screen to start on, like on the \"Shards\" screen ... that's all.".into(), &screens[0]));
         }
         let home_name = cond_of(&homes[0]);
+        // accounts: who can open a screen or tap a button
+        let account_roles = self.app.as_ref().unwrap().accounts.clone();
+        // ("screen" or "tap", its name) -> the roles that may ([] for anyone signed in)
+        let mut guards: IndexMap<(String, String), Vec<String>> = IndexMap::new();
+        for s in &onlys {
+            let args = match &s.k {
+                St::Eval(e) => app_marker(e, "app_only").unwrap().to_vec(),
+                _ => unreachable!(),
+            };
+            let tv = |e: &E| match &e.k {
+                Ex::Text(t) => t.clone(),
+                _ => String::new(),
+            };
+            let (kind, name) = (tv(&args[0]), tv(&args[1]));
+            let roles: Vec<String> = args[2..].iter().map(tv).collect();
+            let Some(all_roles) = &account_roles else {
+                return Err(fail("Only someone signed in can do it, so the app needs accounts: write the app has accounts (or: the app has accounts with the roles \"admin\" and \"member\").".into(), s));
+            };
+            if kind == "screen" && !names.contains_key(&name) {
+                let all: Vec<String> = names.keys().cloned().collect();
+                return Err(fail(format!("There is no \"{}\" screen.{} The screens are: {}.", name, did_you_mean(&name, all.iter()), all.join(", ")), s));
+            }
+            if kind == "screen" && (name == "Sign in" || name == "Sign up") {
+                return Err(fail(format!("Everyone can open the \"{}\" screen: it is how they sign in.", name), s));
+            }
+            for r in &roles {
+                if !all_roles.contains(r) {
+                    return Err(fail(format!("There is no role \"{}\": the roles are {}. Name them like: the app has accounts with the roles \"admin\" and \"member\".", r, quoted_list(all_roles)), s));
+                }
+            }
+            if guards.contains_key(&(kind.clone(), name.clone())) {
+                return Err(fail(
+                    if kind == "screen" { format!("Who can open the \"{}\" screen is said twice: keep one.", name) } else { format!("Who can tap \"{}\" is said twice: keep one.", name) },
+                    s,
+                ));
+            }
+            guards.insert((kind, name), roles);
+        }
+        // whether the visitor may open the screen or tap the button
+        let allowed = |p: &mut Parser, roles: &[String]| -> E {
+            if roles.is_empty() {
+                return cmp("!=", p.app_var("email", "their email"), text(""));
+            }
+            let mut tests: Vec<E> = roles.iter().map(|r| cmp("==", p.app_var("role", "their role"), text(r))).collect();
+            if tests.len() == 1 { tests.remove(0) } else { logic("or", tests) }
+        };
+        let mut tap_allowed: IndexMap<String, E> = IndexMap::new();
+        for ((kind, name), roles) in &guards {
+            if kind == "tap" {
+                let e = allowed(self, roles);
+                tap_allowed.insert(name.clone(), e);
+            }
+        }
         let piece = |kind: &str, parts: Vec<E>| -> E { builtin("app_piece", vec![text(kind), ex(Ex::ListLit(parts))]) };
         let at = |k: St, src: &S| -> S { Rc::new(Stmt { line: src.line, file: src.file.clone(), k }) };
         let mut buttons: IndexMap<String, Vec<String>> = IndexMap::new();
@@ -5617,6 +5855,7 @@ impl<'a> Parser<'a> {
             checked: &'n IndexMap<String, IndexMap<String, String>>, // screen -> its boxes that check: name -> field
             used: &'n IndexMap<String, HashSet<String>>, // label -> the names its tap reads or changes
             shown_on: &'n IndexMap<String, Vec<String>>, // a part of one's own -> the screens it is shown on
+            tap_allowed: &'n IndexMap<String, E>,         // label -> who may tap it (the button is shown only to them)
         }
         // the screens a part is on: its own screen, or those that show a part of one's own ("\0" and its name)
         fn screens_of(ctx: &Ctx, screen: &str) -> Vec<String> {
@@ -5920,7 +6159,14 @@ impl<'a> Parser<'a> {
                             }
                             parts
                         };
-                        out.push(at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s));
+                        let mut shown = at(St::Reply { parts: vec![piece(&kind, parts)], buttons: vec![] }, &s);
+                        if kind == "button" {
+                            if let Some(ok) = ctx.tap_allowed.get(&text_value(&args[0])) {
+                                // shown only to those who may tap it
+                                shown = at(St::If { cond: ok.clone(), then: body(vec![shown]), else_: RefCell::new(None) }, &s);
+                            }
+                        }
+                        out.push(shown);
                         continue;
                     }
                     if let Some(args) = app_marker(e, "app_goto") {
@@ -6167,7 +6413,7 @@ impl<'a> Parser<'a> {
         for s in &taps {
             used.insert(cond_of(s), names_used(&body_of(s)));
         }
-        let ctx = Ctx { records: &records, removing: &removing, edits: &edits, names: &names, asks: &asks, checked: &checked, used: &used, shown_on: &shown_on };
+        let ctx = Ctx { records: &records, removing: &removing, edits: &edits, names: &names, asks: &asks, checked: &checked, used: &used, shown_on: &shown_on, tap_allowed: &tap_allowed };
         let rest = convert(self, &ctx, rest, "top", "", &mut buttons, &mut inputs)?;
         let start_body = if let Some(st) = starts.first() { convert(self, &ctx, body_of(st), "start", "", &mut buttons, &mut inputs)? } else { vec![] };
         let (app_name, theme, accent, ink, style, more) = {
@@ -6181,6 +6427,7 @@ impl<'a> Parser<'a> {
             nav_parts.extend(nav.iter().map(|x| text(nav_icons.get(x).map(String::as_str).unwrap_or(""))));
         }
         let mut made: Vec<S> = Vec::new();
+        let mut denied: IndexMap<String, Vec<S>> = IndexMap::new();
         for s in &screens {
             let name = cond_of(s);
             let path = names[&name].clone();
@@ -6220,6 +6467,21 @@ impl<'a> Parser<'a> {
             end_parts.extend(nav_parts.iter().cloned());
             end_parts.push(text(&app_name));
             let end = at(St::Reply { parts: vec![piece("page end", end_parts)], buttons: vec![] }, s);
+            if guards.contains_key(&("screen".to_string(), name.clone())) {
+                // the page for a role that may not open the screen
+                let reply = |kind: &str, parts: Vec<E>| at(St::Reply { parts: vec![piece(kind, parts)], buttons: vec![] }, s);
+                let mut no = top(self, builtin("request_path", vec![]));
+                no.extend([
+                    reply("group start", vec![text("empty")]),
+                    reply("heading", vec![text("Not allowed")]),
+                    reply("text", vec![text(&format!("Your account can't open the {} screen.", name))]),
+                    reply("link", vec![text(&format!("Back to {}", home_name)), text(&names[&home_name])]),
+                    reply("group end", vec![]),
+                    end.clone(),
+                    reply("not allowed", vec![]),
+                ]);
+                denied.insert(name.clone(), no);
+            }
             let Some((rec, items, key)) = records.get(&name).cloned() else {
                 let mut all = first;
                 all.extend(top(self, text(&path)));
@@ -6285,6 +6547,18 @@ impl<'a> Parser<'a> {
                     }
                 }
                 return Err(fail(format!("The button \"{}\" does nothing: add when someone taps \"{}\".", label, label), src));
+            }
+        }
+        for (kind, name) in guards.keys() {
+            if kind == "tap" && !buttons.contains_key(name) {
+                let s = onlys
+                    .iter()
+                    .find(|o| match &o.k {
+                        St::Eval(e) => app_marker(e, "app_only").is_some_and(|a| text_value(&a[0]) == "tap" && text_value(&a[1]) == *name),
+                        _ => false,
+                    })
+                    .unwrap();
+                return Err(fail(format!("There is no button \"{}\" on any screen.{}", name, did_you_mean(name, buttons.keys())), s));
             }
         }
         // what was typed in a box, into the value it is kept in
@@ -6444,6 +6718,68 @@ impl<'a> Parser<'a> {
             all.extend(b);
             made.push(at(St::Handler { cond: builtin("web_is", vec![text("POST"), text(&format!("/tap/{}", app_slug(&label)))]), body: RefCell::new(all) }, s));
         }
+        if account_roles.is_some() {
+            // A screen or tap of an app with accounts: the visitor's account first, then whether they may open or tap
+            // it. Someone not signed in goes to the "Sign in" screen (and comes back after); a role that may not gets a
+            // 403 page, or for a tap its screen again with a popup. A password typed in a tap is forgotten when it ends.
+            let secret: Vec<E> = inputs.values().flatten().filter(|b| b.0 == "password box").map(|b| b.1.clone()).collect();
+            let screen_of_path: IndexMap<String, String> = names.iter().map(|(n, p)| (p.clone(), n.clone())).collect();
+            let tap_of_path: IndexMap<String, String> = buttons.keys().map(|l| (format!("/tap/{}", app_slug(l)), l.clone())).collect();
+            for h in &made {
+                let St::Handler { cond, body: hb } = &h.k else { continue };
+                let (method, path) = match &cond.k {
+                    Ex::Builtin(_, a) => (text_value(&a[0]), text_value(&a[1])),
+                    _ => continue,
+                };
+                let mut b = hb.borrow().clone();
+                let dest = self.app_var("destination", "their destination");
+                // where a tap goes back to: its screen, or the first one from a screen for one thing
+                let tap_home = |label: &str| -> String {
+                    let sc = &buttons[label][0];
+                    if records.contains_key(sc) { names[&home_name].clone() } else { names[sc].clone() }
+                };
+                let back = if method == "GET" { builtin("request_path", vec![]) } else { text(&tap_home(&tap_of_path[&path])) };
+                let sign_in = vec![
+                    at(St::Assign { target: dest, expr: back }, h),
+                    at(St::Eval(builtin("redirect", vec![text(&names["Sign in"])])), h),
+                ];
+                let email_is_empty = |p: &mut Parser| cmp("==", p.app_var("email", "their email"), text(""));
+                if method == "GET" {
+                    let name = screen_of_path.get(path.strip_suffix("/{_record}").unwrap_or(&path)).cloned().unwrap_or_default();
+                    if let Some(roles) = guards.get(&("screen".to_string(), name.clone())).cloned() {
+                        let then = if roles.is_empty() {
+                            b
+                        } else {
+                            let ok = allowed(self, &roles);
+                            vec![at(St::If { cond: ok, then: body(b), else_: RefCell::new(Some(denied[&name].clone())) }, h)]
+                        };
+                        b = vec![at(St::If { cond: email_is_empty(self), then: body(sign_in), else_: RefCell::new(Some(then)) }, h)];
+                    }
+                } else {
+                    let label = tap_of_path.get(&path).cloned().unwrap_or_default();
+                    if let Some(roles) = guards.get(&("tap".to_string(), label.clone())).cloned() {
+                        let then = if roles.is_empty() {
+                            b
+                        } else {
+                            let popup = self.app_var("__popup", "their popup");
+                            let no = vec![
+                                at(St::Eval(builtin("redirect", vec![text(&tap_home(&label))])), h),
+                                at(St::Assign { target: popup, expr: text("Your account can't do this.") }, h),
+                            ];
+                            let ok = allowed(self, &roles);
+                            vec![at(St::If { cond: ok, then: body(b), else_: RefCell::new(Some(no)) }, h)]
+                        };
+                        b = vec![at(St::If { cond: email_is_empty(self), then: body(sign_in), else_: RefCell::new(Some(then)) }, h)];
+                    }
+                    for v in &secret {
+                        b.push(at(St::Assign { target: v.clone(), expr: text("") }, h));
+                    }
+                }
+                let mut all = self.account_refresh(h);
+                all.extend(b);
+                *hb.borrow_mut() = all;
+            }
+        }
         let home = at(
             St::Handler { cond: builtin("web_is", vec![text("GET"), text("/")]), body: RefCell::new(vec![at(St::Eval(builtin("redirect", vec![text(&home_path)])), &homes[0])]) },
             &homes[0],
@@ -6452,6 +6788,37 @@ impl<'a> Parser<'a> {
         out.extend(made);
         out.push(home);
         Ok(self.keep_stored(out, &stored))
+    }
+
+    /// At the start of each screen and tap of an app with accounts: the visitor's account as it is now (an admin may
+    /// have changed their role; a removed account is signed out).
+    fn account_refresh(&mut self, s: &S) -> Vec<S> {
+        let at = |k: St| -> S { Rc::new(Stmt { line: s.line, file: s.file.clone(), k }) };
+        self.globals.entry("__account".into()).or_insert_with(|| "account".into());
+        let acct = self.make_var("__account");
+        let seen = self.app_var("__account seen", "their account seen");
+        let found = vec![
+            at(St::Assign { target: self.app_var("role", "their role"), expr: field(acct.clone(), "role", "role") }),
+            at(St::Assign { target: seen.clone(), expr: num(1) }),
+        ];
+        let accounts = self.make_var("accounts");
+        let each = at(St::If { cond: cmp("==", field(acct.clone(), "email", "email"), self.app_var("email", "their email")), then: body(found), else_: RefCell::new(None) });
+        vec![
+            at(St::Assign { target: seen.clone(), expr: num(0) }),
+            at(St::If {
+                cond: cmp("!=", self.app_var("email", "their email"), text("")),
+                then: body(vec![at(St::ForEach { var: acct.clone(), items: accounts, body: body(vec![each]), kind: RefCell::new(String::new()) })]),
+                else_: RefCell::new(None),
+            }),
+            at(St::If {
+                cond: cmp("==", seen, num(0)),
+                then: body(vec![
+                    at(St::Assign { target: self.app_var("email", "their email"), expr: text("") }),
+                    at(St::Assign { target: self.app_var("role", "their role"), expr: text("") }),
+                ]),
+                else_: RefCell::new(None),
+            }),
+        ]
     }
 
     /// The kind of the things in a list kept in a database: shards are shard, boxes box, entries entry.

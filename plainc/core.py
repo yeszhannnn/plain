@@ -635,6 +635,7 @@ BUILTIN_FORMS = {
     "fetch": "the page at {0}",
     "post": "{0} sent to {1}",
     "redirect": "go to {0}",
+    "new_visit": "start a new visit",
     "serve_files": "serve the files in the folder {0}",
     "app_name": "the app is called {0}",
     "app_piece": "the {0} of the screen with {1}",
