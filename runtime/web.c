@@ -17,6 +17,7 @@
 #include <string.h>
 #include <limits.h>
 #include <math.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <setjmp.h>
 #include <signal.h>
@@ -42,14 +43,17 @@ void pl_web_error(void);
 void pl_move_user(long long id);
 void pl_memory_save(void);
 extern void (*pl_reply_hook)(const char *text);
+extern void (*pl_log_say)(const char *, int);
 extern const char *(*pl_form_token)(void);
 extern const char *(*pl_page_nonce)(void);
 char *pl_error_text(void);
 char *pl_error_kind(void);
 char *pl_request_header(const char *name);
 char *pl_new_id(const char *prefix);
+int pl_databases_healthy(void) __attribute__((weak));
 
 static int server = -1, left, stopped;
+static int stop_pipe[2];
 static int active_connections;
 static unsigned char csrf_key[32];
 static SSL_CTX *tls_context;
@@ -70,11 +74,12 @@ typedef struct Arrived {
     int fd;
     SSL *ssl;
     uint32_t address;
+    double started;
     Buf data;
     struct Arrived *next;
 } Arrived;
 static Arrived *first_arrived, *last_arrived;
-static int sending;
+static int reading, sending;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t arrived_cv = PTHREAD_COND_INITIALIZER, sent_cv = PTHREAD_COND_INITIALIZER,
                       stop_cv = PTHREAD_COND_INITIALIZER;
@@ -93,6 +98,8 @@ typedef struct {
     int client, handled, replies, status, nfields;
     SSL *ssl;
     uint32_t address;
+    double started;
+    int rule_line;
     int lock;                    /* what the rule may change (pl_rules_lock), or -1 before a rule matched */
     int stripe;                  /* the visitor's lock */
     int live;                    /* the rule changed what every visitor shares: tell the pages that are open */
@@ -130,6 +137,142 @@ static _Thread_local Request *rq;   /* in uncollectable memory: the collector do
 
 static pthread_rwlock_t rules_lock;      /* shared by rules that change nothing shared, held alone by the others */
 static pthread_mutex_t visitor_locks[64];
+
+static double monotonic_seconds(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + now.tv_nsec / 1e9;
+}
+
+static pthread_mutex_t metrics_lock = PTHREAD_MUTEX_INITIALIZER;
+static const double bounds[] = {0.005, 0.025, 0.1, 0.5, 1, 5};
+static uint64_t durations[sizeof bounds / sizeof *bounds], request_count, jobs_run, jobs_failed;
+static double request_seconds;
+static int rules_busy, log_format, log_level = 1;
+static const char *metrics_token;
+static const char *level_names[] = {"debug", "info", "warn", "error", "off"};
+typedef struct RequestCount {
+    int line, code;
+    uint64_t count;
+    struct RequestCount *next;
+} RequestCount;
+static RequestCount *request_counts;
+
+static void emit_log(Buf *record) {
+    if (log_format) buf_putc(record, '}');
+    flockfile(stdout);
+    fprintf(stdout, "%s\n", record->p);
+    fflush(stdout);
+    funlockfile(stdout);
+}
+
+static Buf start_log(int level, const char *event) {
+    Buf record = {0};
+    if (log_format) {
+        buf_puts(&record, "{\"level\":");
+        json_text(&record, level_names[level]);
+        buf_puts(&record, ",\"event\":");
+        json_text(&record, event);
+    } else {
+        buf_puts(&record, level_names[level]);
+        buf_putc(&record, ' ');
+        buf_puts(&record, event);
+    }
+    return record;
+}
+
+static void log_value(Buf *record, const char *label, const char *value, int quoted) {
+    buf_putc(record, log_format ? ',' : ' ');
+    if (log_format) json_text(record, label);
+    else buf_puts(record, label);
+    buf_putc(record, log_format ? ':' : '=');
+    if (quoted) json_text(record, value);
+    else buf_puts(record, value);
+}
+
+static void log_number(Buf *record, const char *label, long long value) {
+    char digits[32];
+    snprintf(digits, sizeof digits, "%lld", value);
+    log_value(record, label, digits, 0);
+}
+
+static void log_say(const char *text, int line) {
+    if (log_level > 1) return;
+    Buf record = start_log(1, "say");
+    log_number(&record, "line", line);
+    log_value(&record, "message", text, 1);
+    emit_log(&record);
+}
+
+static const char *log_path(const char *target) {
+    size_t n = strcspn(target, "?");
+    if (n > 512) {
+        n = 512;
+        while (n && ((unsigned char)target[n] & 0xc0) == 0x80) n--;
+    }
+    char *value = pl_alloc_text(n + 1);
+    memcpy(value, target, n);
+    value[n] = 0;
+    return value;
+}
+
+static void record_request(const char *verb, const char *target, int code, int line, double start) {
+    double elapsed = monotonic_seconds() - start;
+    pthread_mutex_lock(&metrics_lock);
+    RequestCount **at = &request_counts;
+    while (*at && ((*at)->line < line || ((*at)->line == line && (*at)->code < code))) at = &(*at)->next;
+    if (!*at || (*at)->line != line || (*at)->code != code) {
+        RequestCount *row = GC_MALLOC(sizeof *row);
+        *row = (RequestCount){line, code, 0, *at};
+        *at = row;
+    }
+    (*at)->count++;
+    request_count++;
+    request_seconds += elapsed;
+    for (size_t i = 0; i < sizeof bounds / sizeof *bounds; i++)
+        durations[i] += elapsed <= bounds[i];
+    pthread_mutex_unlock(&metrics_lock);
+
+    int level = code >= 500 ? 3 : code >= 400 ? 2 : 1;
+    if (level < log_level) return;
+    Buf record = start_log(level, "request");
+    log_value(&record, "method", verb, 1);
+    log_value(&record, "path", log_path(target), 1);
+    log_number(&record, "status", code);
+    log_number(&record, "milliseconds", (long long)(elapsed * 1000));
+    log_number(&record, "line", line);
+    emit_log(&record);
+}
+
+static void show_metrics(void) {
+    char text[720];
+    pthread_mutex_lock(&mu);
+    int watching = nwatchers;
+    pthread_mutex_unlock(&mu);
+    pthread_mutex_lock(&metrics_lock);
+    buf_puts(&page, "# TYPE plain_requests_total counter\n");
+    for (RequestCount *row = request_counts; row; row = row->next) {
+        snprintf(text, sizeof text, "plain_requests_total{line=\"%d\",status=\"%d\"} %llu\n",
+                 row->line, row->code, (unsigned long long)row->count);
+        buf_puts(&page, text);
+    }
+    buf_puts(&page, "# TYPE plain_request_duration_seconds histogram\n");
+    for (size_t i = 0; i < sizeof bounds / sizeof *bounds; i++) {
+        snprintf(text, sizeof text, "plain_request_duration_seconds_bucket{le=\"%g\"} %llu\n",
+                 bounds[i], (unsigned long long)durations[i]);
+        buf_puts(&page, text);
+    }
+    snprintf(text, sizeof text, "plain_request_duration_seconds_bucket{le=\"+Inf\"} %llu\n"
+             "plain_request_duration_seconds_sum %.9f\nplain_request_duration_seconds_count %llu\n"
+             "# TYPE plain_jobs_total counter\nplain_jobs_total %llu\n"
+             "# TYPE plain_jobs_failed_total counter\nplain_jobs_failed_total %llu\n"
+             "# TYPE plain_live_watchers gauge\nplain_live_watchers %d\n"
+             "# TYPE plain_rule_threads_busy gauge\nplain_rule_threads_busy %d\n",
+             (unsigned long long)request_count, request_seconds, (unsigned long long)request_count,
+             (unsigned long long)jobs_run, (unsigned long long)jobs_failed, watching, rules_busy);
+    buf_puts(&page, text);
+    pthread_mutex_unlock(&metrics_lock);
+}
 
 char *pl_html(const char *s);
 char *pl_group_digits(const char *t);
@@ -487,8 +630,6 @@ char *pl_keep_upload(const char *name, int64_t max, const char *kinds) {
     return buf_take(&result);
 }
 
-static void *accept_loop(void *unused);
-
 static const char *current_token(void) { return rq ? rq->token : ""; }
 const char *pl_current_form_token(void) { return current_token(); }
 static const char *current_nonce(void) { return rq ? rq->nonce : ""; }
@@ -552,16 +693,10 @@ static void signin_log(const char *name, const char *result) {
     fprintf(stderr, "%s\n", log.p);
 }
 
-static double signin_now(void) {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return now.tv_sec + now.tv_nsec / 1e9;
-}
-
 int32_t pl_signin_allowed(const char *name) {
     const char *account = pl_lower(pl_trim(name));
     pthread_mutex_lock(&signin_lock);
-    SignIn *entry = signin_for(account, signin_now());
+    SignIn *entry = signin_for(account, monotonic_seconds());
     int ok = entry && entry->attempts < 5;
     if (ok) entry->attempts++;
     pthread_mutex_unlock(&signin_lock);
@@ -573,7 +708,7 @@ void pl_signin_result(const char *name, _Bool success) {
     const char *account = pl_lower(pl_trim(name));
     if (success) {
         pthread_mutex_lock(&signin_lock);
-        SignIn *entry = signin_for(account, signin_now());
+        SignIn *entry = signin_for(account, monotonic_seconds());
         if (entry) entry->expires = 0;
         pthread_mutex_unlock(&signin_lock);
     }
@@ -595,15 +730,38 @@ static void on_reply(const char *text) {
     buf_puts(&page, text);
 }
 
+static void stop_accepting(int signum) {
+    (void)signum;
+    int saved = errno;
+    ssize_t ignored = write(stop_pipe[1], "x", 1);
+    (void)ignored;
+    errno = saved;
+}
+
 void pl_web_start(int n, const char **names, const char **descs) {
     pl_users_setup(n, names, descs);
     pl_reply_hook = on_reply;
     pl_form_token = current_token;
     pl_page_nonce = current_nonce;
     pl_random_bytes(csrf_key, sizeof csrf_key);
+    const char *format = getenv("PLAIN_LOG_FORMAT"), *level = getenv("PLAIN_LOG_LEVEL");
+    log_format = format && !strcmp(format, "json");
+    if (level)
+        for (int i = 0; i < 5; i++) if (!strcmp(level, level_names[i])) log_level = i;
+    metrics_token = getenv("PLAIN_METRICS_TOKEN");
+    if (pipe(stop_pipe) || fcntl(stop_pipe[1], F_SETFL, O_NONBLOCK) < 0)
+        pl_fail_kind("site", "I couldn't set up the site's shutdown signal.");
+    fcntl(stop_pipe[0], F_SETFD, FD_CLOEXEC);
+    fcntl(stop_pipe[1], F_SETFD, FD_CLOEXEC);
+    struct sigaction stop = {0};
+    stop.sa_handler = stop_accepting;
+    sigemptyset(&stop.sa_mask);
+    sigaction(SIGTERM, &stop, NULL);
+    sigaction(SIGINT, &stop, NULL);
     const char *p = getenv("PORT"), *e = getenv("PLAIN_WEB_EXIT_AFTER");
     left = e ? atoi(e) : 0;
     server = socket(AF_INET, SOCK_STREAM, 0);
+    fcntl(server, F_SETFD, FD_CLOEXEC);
     int one = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
     struct sockaddr_in a = {0};
@@ -623,9 +781,6 @@ void pl_web_start(int n, const char **names, const char **descs) {
     if (tls_context) signal(SIGPIPE, SIG_IGN);
 #endif
     fprintf(stderr, "The site is running at %s://localhost:%d\n", tls_context ? "https" : "http", ntohs(a.sin_port));
-    pthread_t t;
-    pthread_create(&t, NULL, accept_loop, NULL);
-    pthread_detach(t);
 }
 
 static void send_all(int fd, SSL *ssl, const char *s, size_t n) {
@@ -677,7 +832,7 @@ static int within_rate(uint32_t address) {
     return ok;
 }
 
-static void redirect_to_https(int fd, const char *request) {
+static void redirect_to_https(int fd, const char *request, double started) {
     const char *target = strchr(request, ' ');
     const char *end = target ? strchr(++target, ' ') : NULL;
     size_t n = end ? (size_t)(end - target) : 0;
@@ -689,13 +844,19 @@ static void redirect_to_https(int fd, const char *request) {
     buf_puts(&reply, redirect_origin ? redirect_origin : default_origin);
     buf_put(&reply, safe ? target : "/", safe ? n : 1);
     buf_puts(&reply, "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    char verb[17] = "", destination[514];
+    if (target && (size_t)(target - request - 1) < sizeof verb)
+        memcpy(verb, request, (size_t)(target - request - 1));
+    size_t copy = safe ? (n < sizeof destination - 1 ? n : sizeof destination - 1) : 1;
+    memcpy(destination, safe ? target : "/", copy);
+    destination[copy] = 0;
+    record_request(verb, destination, 308, 0, started);
     send_all(fd, NULL, reply.p, reply.n);
     close_connection(fd, NULL);
 }
 
 /* a whole request: the head, and as much body as Content-Length says (a visitor gets 15 seconds) */
-static void *read_request(void *arg) {
-    Arrived *a = arg;
+static void read_request(Arrived *a) {
     struct timeval limit = {15, 0};
     setsockopt(a->fd, SOL_SOCKET, SO_RCVTIMEO, &limit, sizeof limit);
     setsockopt(a->fd, SOL_SOCKET, SO_SNDTIMEO, &limit, sizeof limit);
@@ -707,7 +868,7 @@ static void *read_request(void *arg) {
         if (n <= 0) {
             close_connection(a->fd, NULL);
             GC_FREE(a);
-            return NULL;
+            return;
         }
         if (first == 0x16) {
             a->ssl = pl_tls.new_connection(tls_context);
@@ -719,14 +880,15 @@ static void *read_request(void *arg) {
             if (ok != 1) {
                 close_connection(a->fd, a->ssl);
                 GC_FREE(a);
-                return NULL;
+                return;
             }
         }
     }
     if (!within_rate(a->address)) {
+        record_request("", "", 429, 0, a->started);
         refuse_connection(a->fd, a->ssl, "429 Too Many Requests", "Retry-After: 1\r\n");
         GC_FREE(a);
-        return NULL;
+        return;
     }
     char chunk[8192];
     char *end = NULL;
@@ -737,16 +899,19 @@ static void *read_request(void *arg) {
         end = strstr(a->data.p, "\r\n\r\n");
     }
     if (!end) {
-        if (a->data.n >= 65536) refuse_connection(a->fd, a->ssl, "431 Request Header Fields Too Large", "");
+        if (a->data.n >= 65536) {
+            record_request("", "", 431, 0, a->started);
+            refuse_connection(a->fd, a->ssl, "431 Request Header Fields Too Large", "");
+        }
         else close_connection(a->fd, a->ssl);
         GC_FREE(a);
-        return NULL;
+        return;
     }
     size_t head = (size_t)(end - a->data.p) + 4, want = 0;
     if (tls_context && !a->ssl && head <= 65536) {
-        redirect_to_https(a->fd, a->data.p);
+        redirect_to_https(a->fd, a->data.p, a->started);
         GC_FREE(a);
-        return NULL;
+        return;
     }
     int length = 0, invalid = 0;
     for (char *p = a->data.p; p < end; p = strstr(p, "\r\n") + 2) {
@@ -764,10 +929,11 @@ static void *read_request(void *arg) {
         if (!strstr(p, "\r\n")) break;
     }
     if (head > 65536 || invalid || want > MAX_BODY) {
+        record_request("", "", invalid ? 400 : head > 65536 ? 431 : 413, 0, a->started);
         refuse_connection(a->fd, a->ssl, invalid ? "400 Bad Request" : head > 65536 ?
                           "431 Request Header Fields Too Large" : "413 Content Too Large", "");
         GC_FREE(a);
-        return NULL;
+        return;
     }
     while (a->data.n - head < want) {
         ssize_t got = receive(a->fd, a->ssl, chunk, sizeof chunk);
@@ -777,7 +943,7 @@ static void *read_request(void *arg) {
     if (a->data.n - head < want) {
         close_connection(a->fd, a->ssl);
         GC_FREE(a);
-        return NULL;
+        return;
     }
     pthread_mutex_lock(&mu);
     if (last_arrived) last_arrived->next = a;
@@ -785,16 +951,28 @@ static void *read_request(void *arg) {
     last_arrived = a;
     pthread_cond_signal(&arrived_cv);
     pthread_mutex_unlock(&mu);
+}
+
+static void *receive_request(void *arg) {
+    read_request(arg);
+    pthread_mutex_lock(&mu);
+    reading--;
+    if (stopped) pthread_cond_broadcast(&arrived_cv);
+    pthread_mutex_unlock(&mu);
     return NULL;
 }
 
-static void *accept_loop(void *unused) {
-    (void)unused;
+static void accept_loop(void) {
+    struct pollfd ready[] = {{stop_pipe[0], POLLIN, 0}, {server, POLLIN, 0}};
     for (;;) {
+        int n = poll(ready, 2, -1);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 || ready[0].revents || !(ready[1].revents & POLLIN)) break;
         struct sockaddr_in addr;
         socklen_t len = sizeof addr;
         int fd = accept(server, (struct sockaddr *)&addr, &len);
         if (fd < 0) continue;
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
         if (__atomic_add_fetch(&active_connections, 1, __ATOMIC_RELAXED) > 256) {
             close_connection(fd, NULL);
             continue;
@@ -802,14 +980,26 @@ static void *accept_loop(void *unused) {
         Arrived *a = GC_MALLOC_UNCOLLECTABLE(sizeof *a);
         a->fd = fd;
         a->address = addr.sin_addr.s_addr;
+        a->started = monotonic_seconds();
+        pthread_mutex_lock(&mu);
+        reading++;
+        pthread_mutex_unlock(&mu);
         pthread_t t;
-        if (pthread_create(&t, NULL, read_request, a) == 0) pthread_detach(t);
+        if (pthread_create(&t, NULL, receive_request, a) == 0) pthread_detach(t);
         else {
             close_connection(fd, NULL);
             GC_FREE(a);
+            pthread_mutex_lock(&mu);
+            reading--;
+            pthread_mutex_unlock(&mu);
         }
     }
-    return NULL;
+    close(server);
+    pthread_mutex_lock(&mu);
+    stopped = 1;
+    pthread_cond_broadcast(&arrived_cv);
+    pthread_cond_broadcast(&stop_cv);
+    pthread_mutex_unlock(&mu);
 }
 
 typedef struct {
@@ -848,7 +1038,7 @@ static void respond(void) {
     const char *reason = status == 200 ? "OK" : status == 202 ? "Accepted" : status == 204 ? "No Content" :
                          status == 303 ? "See Other" : status == 304 ? "Not Modified" : status == 404 ? "Not Found" :
                          status == 400 ? "Bad Request" : status == 403 ? "Forbidden" :
-                         status == 500 ? "Internal Server Error" : "Response";
+                         status == 500 ? "Internal Server Error" : status == 503 ? "Service Unavailable" : "Response";
     Answer *w = GC_MALLOC_UNCOLLECTABLE(sizeof *w);
     w->fd = client;
     w->ssl = rq->ssl;
@@ -967,17 +1157,23 @@ static void live_watch(void) {
 }
 
 /* Wait for the next request that has fully arrived and read it: its method, address, form fields and visitor. */
-static void take_request(void) {
+static int take_request(void) {
     for (;;) {
         pthread_mutex_lock(&mu);
-        while (!first_arrived) pthread_cond_wait(&arrived_cv, &mu);
+        while (!first_arrived && (!stopped || reading)) pthread_cond_wait(&arrived_cv, &mu);
         Arrived *a = first_arrived;
+        if (!a) {
+            pthread_mutex_unlock(&mu);
+            return 0;
+        }
         first_arrived = a->next;
         if (!first_arrived) last_arrived = NULL;
         pthread_mutex_unlock(&mu);
         client = a->fd;
         rq->ssl = a->ssl;
         rq->address = a->address;
+        rq->started = a->started;
+        rq->rule_line = 0;
         req = a->data;
         GC_FREE(a);
         char *end = strstr(req.p, "\r\n\r\n");
@@ -1045,13 +1241,14 @@ static void take_request(void) {
         rq->live = 0;
         file_body = NULL, file_len = 0;
         rq->stripe = (int)((unsigned long long)id % 64);
-        return;
+        return 1;
     }
 }
 
 /* What the rule that matched may change, from the compiler: 0 nothing outside the request, 1 only the visitor's
    own values, 2 what visitors share. Only 2 holds the lock alone. */
 void pl_rules_lock(int32_t kind) {
+    rq->rule_line = pl_line;
     if (kind == 2) {
         pthread_rwlock_wrlock(&rules_lock);
     } else pthread_rwlock_rdlock(&rules_lock);
@@ -1060,16 +1257,44 @@ void pl_rules_lock(int32_t kind) {
 
 static void (*rules)(void);
 
+static int may_read_metrics(void) {
+    if (!metrics_token || !*metrics_token) return (ntohl(rq->address) >> 24) == 127;
+    const char *token = pl_request_header("Authorization");
+    if (strncmp(token, "Bearer ", 7)) return 0;
+    token += 7;
+    size_t n = strlen(metrics_token);
+    if (strlen(token) != n) return 0;
+    unsigned char different = 0;
+    for (size_t i = 0; i < n; i++) different |= (unsigned char)(token[i] ^ metrics_token[i]);
+    return different == 0;
+}
+
 /* a rule thread: one request after another */
 static void *rule_thread(void *file) {
     pl_thread_begin(file);
     rq = GC_MALLOC_UNCOLLECTABLE(sizeof *rq);
     client = -1;
-    for (;;) {
-        take_request();
+    while (take_request()) {
         pthread_mutex_lock(&visitor_locks[rq->stripe]);
+        pthread_mutex_lock(&metrics_lock);
+        rules_busy++;
+        pthread_mutex_unlock(&metrics_lock);
         rq->lock = -1;
-        if (rq->bad_upload) {
+        if (!strcmp(method, "GET") && !strcmp(path, "/health")) {
+            handled = 1;
+            forced_type = "text/plain; charset=utf-8";
+            status = !pl_databases_healthy || pl_databases_healthy() ? 200 : 503;
+            buf_puts(&page, status == 200 ? "ok\n" : "Database unavailable.\n");
+        } else if (!strcmp(method, "GET") && !strcmp(path, "/metrics")) {
+            handled = 1;
+            if (may_read_metrics()) {
+                forced_type = "text/plain; version=0.0.4; charset=utf-8";
+                show_metrics();
+            } else {
+                status = 404;
+                buf_puts(&page, "Not found");
+            }
+        } else if (rq->bad_upload) {
             handled = 1;
             status = 400;
             buf_puts(&page, "The file form could not be read.");
@@ -1096,16 +1321,18 @@ static void *rule_thread(void *file) {
             if (page.p) page.p[0] = 0;
             app_files();
         }
+        record_request(method, path, status, rq->rule_line, rq->started);
+        pthread_mutex_lock(&metrics_lock);
+        rules_busy--;
+        pthread_mutex_unlock(&metrics_lock);
         respond();
         pthread_mutex_unlock(&visitor_locks[rq->stripe]);
         pthread_mutex_lock(&mu);
-        if (left && --left == 0) {   /* PLAIN_WEB_EXIT_AFTER: let the last answers reach their visitors, then stop */
-            while (sending) pthread_cond_wait(&sent_cv, &mu);
-            stopped = 1;
-            pthread_cond_broadcast(&stop_cv);
-        }
+        if (left > 0 && --left == 0) stop_accepting(0);
         pthread_mutex_unlock(&mu);
     }
+    GC_FREE(rq);
+    rq = NULL;
     return NULL;
 }
 
@@ -1157,12 +1384,29 @@ static void *job_thread(void *arg) {
         pthread_mutex_unlock(&mu);
         if (stop) return NULL;
         pthread_rwlock_wrlock(&rules_lock);       /* a job runs alone, like a rule that changes what is shared */
+        pthread_mutex_lock(&mu);
+        stop = stopped;
+        pthread_mutex_unlock(&mu);
+        if (stop) {
+            pthread_rwlock_unlock(&rules_lock);
+            GC_FREE(rq);
+            rq = NULL;
+            return NULL;
+        }
         __atomic_add_fetch(&live_version, 1, __ATOMIC_SEQ_CST);
         jmp_buf *jb = (jmp_buf *)pl_try_push();
         if (setjmp(*jb) == 0) {
             j->work();
             pl_try_pop();
-        } else fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
+        } else {
+            fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, pl_error_text());
+            pthread_mutex_lock(&metrics_lock);
+            jobs_failed++;
+            pthread_mutex_unlock(&metrics_lock);
+        }
+        pthread_mutex_lock(&metrics_lock);
+        jobs_run++;
+        pthread_mutex_unlock(&metrics_lock);
         pl_memory_save();
         pthread_rwlock_unlock(&rules_lock);
         live_tell();
@@ -1177,6 +1421,7 @@ static void *job_thread(void *arg) {
    PLAIN_WEB_EXIT_AFTER requests were answered (for tests), or for ever. */
 void pl_web_serve(void (*the_rules)(void)) {
     rules = the_rules;
+    pl_log_say = log_say;
     pthread_rwlockattr_t attr;
     pthread_rwlockattr_init(&attr);
 #ifdef PTHREAD_RWLOCK_PREFER_WRITER_NONRECURSIVE_NP   /* a rule that changes what is shared is not kept waiting */
@@ -1188,18 +1433,25 @@ void pl_web_serve(void (*the_rules)(void)) {
     long n = e && atoi(e) > 0 ? atoi(e) : sysconf(_SC_NPROCESSORS_ONLN);
     if (n < 2) n = 2;
     if (n > 64) n = 64;
-    for (long i = 0; i < n; i++) {
-        pthread_t t;
-        if (pthread_create(&t, NULL, rule_thread, (void *)pl_file) == 0) pthread_detach(t);
-    }
+    pthread_t threads[64];
+    size_t workers = 0;
+    for (long i = 0; i < n; i++)
+        if (pthread_create(&threads[workers], NULL, rule_thread, (void *)pl_file) == 0) workers++;
+    if (!workers) pl_fail_kind("site", "I couldn't start the site's rule threads.");
     site_file = pl_file;
-    for (int i = 0; i < njobs; i++) {
-        pthread_t t;
-        if (pthread_create(&t, NULL, job_thread, &jobs[i]) == 0) pthread_detach(t);
-    }
+    pthread_t *scheduled = GC_MALLOC_ATOMIC((size_t)njobs * sizeof *scheduled);
+    size_t running = 0;
+    for (int i = 0; i < njobs; i++)
+        if (pthread_create(&scheduled[running], NULL, job_thread, &jobs[i]) == 0) running++;
+    accept_loop();
+    for (size_t i = 0; i < workers; i++) pthread_join(threads[i], NULL);
+    for (size_t i = 0; i < running; i++) pthread_join(scheduled[i], NULL);
     pthread_mutex_lock(&mu);
-    while (!stopped) pthread_cond_wait(&stop_cv, &mu);
+    while (sending) pthread_cond_wait(&sent_cv, &mu);
+    for (int i = 0; i < nwatchers; i++) close_connection(watchers[i].fd, watchers[i].ssl);
+    nwatchers = 0;
     pthread_mutex_unlock(&mu);
+    pl_memory_save();
 }
 
 /* when someone opens "/notes/{id}" */

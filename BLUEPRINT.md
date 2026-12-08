@@ -483,6 +483,8 @@ Backend (M15, M16, M18):
     and audited sign-ins with temporary account lockouts)
 31. Running it: logs with levels, metrics (`/metrics`), a health check (`/health`), stopping without losing a
     request, `plain deploy` to a server in one command.
+    (done: request and program logs, protected Prometheus metrics, SQLite readiness, graceful shutdown
+    and a systemd deployment with a health check)
 
 Correctness and tools (M19):
 

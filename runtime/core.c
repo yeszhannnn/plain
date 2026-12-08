@@ -334,6 +334,7 @@ char *pl_to_text(int64_t v, const char *desc) {
 
 static Buf main_out, main_cat;   /* out: the line being said; cat: text being glued for "and then" values */
 static _Thread_local Buf *cat_buf, *out_buf;
+void (*pl_log_say)(const char *, int);
 #define cat (*(cat_buf ? cat_buf : &main_cat))
 #define said (*(out_buf ? out_buf : &main_out))
 
@@ -370,8 +371,17 @@ void pl_out_float(double x) {
 }
 
 void pl_out_print(void) {
-    fwrite(said.p ? said.p : "", 1, said.n, stdout);
-    fputc('\n', stdout);
+    if (pl_log_say) pl_log_say(said.p ? said.p : "", pl_line);
+    else {
+#if !defined(__wasi__) && !defined(_WIN32)
+        flockfile(stdout);
+#endif
+        fwrite(said.p ? said.p : "", 1, said.n, stdout);
+        fputc('\n', stdout);
+#if !defined(__wasi__) && !defined(_WIN32)
+        funlockfile(stdout);
+#endif
+    }
     said.n = 0;
     if (said.p) said.p[0] = 0;
 }

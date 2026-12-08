@@ -3,6 +3,7 @@
 mod api;
 mod core;
 mod dates;
+mod deploy;
 mod explain;
 mod fmt;
 mod llvm;
@@ -26,6 +27,7 @@ Usage:
     plain run   FILE [ARGS...]      build the program and run it right away
     plain build FILE [-o OUT] [--target wasm|windows]
                                     compile to a native executable (LLVM + clang), or to WebAssembly
+    plain deploy FILE user@host     install a site as a systemd service and check its health
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
@@ -98,7 +100,7 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
+    if !["run", "build", "deploy", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
     }
@@ -179,6 +181,13 @@ fn main() {
         }
         "explain" => println!("{}", explain::explain(&program.prog, &program.types, &program.file)),
         "ir" => print!("{}", llvm::emit(&program.prog, &program.types, &program.file).unwrap_or_else(|e| report(e))),
+        "deploy" => {
+            if args.len() != 3 {
+                eprintln!("Write it like: plain deploy app.eng user@host");
+                exit(2);
+            }
+            println!("{}", deploy::deploy(&program, &args[2]).unwrap_or_else(|e| report(e)));
+        }
         "build" => {
             let target = args.iter().position(|a| a == "--target").and_then(|i| args.get(i + 1)).cloned();
             if let Some(t) = &target {
@@ -208,7 +217,16 @@ fn main() {
             let dir = llvm::temp_dir("run");
             let exe = dir.join(pyfmt::basename(path.strip_suffix(".eng").unwrap_or(path)));
             llvm::build(&program.prog, &program.types, &program.file, &exe).unwrap_or_else(|e| report(e));
-            let status = Command::new(&exe).args(&args[2..]).status();
+            let mut child = Command::new(&exe);
+            child.args(&args[2..]);
+            #[cfg(unix)]
+            let status = if program.prog.iter().any(|s| parser::is_web_rule(s)) {
+                site_status(&mut child)
+            } else {
+                child.status()
+            };
+            #[cfg(not(unix))]
+            let status = child.status();
             let _ = std::fs::remove_dir_all(&dir);
             match status {
                 Ok(s) => exit(s.code().unwrap_or(1)),
@@ -219,4 +237,39 @@ fn main() {
             }
         }
     }
+}
+
+#[cfg(unix)]
+fn site_status(command: &mut Command) -> std::io::Result<std::process::ExitStatus> {
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    static CHILD: AtomicI32 = AtomicI32::new(0);
+    static PENDING: AtomicI32 = AtomicI32::new(0);
+    const SIGINT: i32 = 2;
+    const SIGTERM: i32 = 15;
+    extern "C" {
+        fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    extern "C" fn forward(sig: i32) {
+        PENDING.store(sig, Ordering::SeqCst);
+        let child = CHILD.load(Ordering::SeqCst);
+        if child > 0 {
+            unsafe { kill(child, sig); }
+        }
+    }
+    // The CLI owns the temporary executable and waits for the site's graceful shutdown.
+    unsafe {
+        signal(SIGINT, forward);
+        signal(SIGTERM, forward);
+    }
+    let mut child = command.spawn()?;
+    CHILD.store(child.id() as i32, Ordering::SeqCst);
+    let pending = PENDING.swap(0, Ordering::SeqCst);
+    if pending != 0 {
+        unsafe { kill(child.id() as i32, pending); }
+    }
+    let status = child.wait();
+    CHILD.store(0, Ordering::SeqCst);
+    status
 }

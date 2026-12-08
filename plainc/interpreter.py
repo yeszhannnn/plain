@@ -193,6 +193,8 @@ class Interpreter:
         self.argv = list(argv)
         self.out = out
         self.files_dir = None     # serve the files in the folder "public"
+        self.database_paths = {}
+        self.operations = None
         self.inp = inp
         self.line, self.file = 0, ""
         self.globals = {name: zero(t) for name, _, t in types.variables("global")}
@@ -1058,8 +1060,12 @@ class Interpreter:
         elif isinstance(s, AddTo):
             self.add_to(s)
         elif isinstance(s, Print):
-            self.out.write(join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts) + "\n")
-            self.out.flush()
+            text = join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts)
+            if self.operations:
+                self.operations.log("info", "say", line=self.line, message=text)
+            else:
+                self.out.write(text + "\n")
+                self.out.flush()
         elif isinstance(s, WriteFile):
             path = self.ev(s.path)
             text = join_parts(fmt(self.ev(p), self.T(p)) for p in s.parts)
@@ -1283,6 +1289,7 @@ class Interpreter:
             values.append(v)
         try:
             con = sqlite3.connect(db)
+            self.track_database(db)
             try:
                 cur = con.execute(sql, values)
                 cols = [c[0] for c in cur.description] if cur.description else []
@@ -1296,10 +1303,16 @@ class Interpreter:
 
     # ── kinds kept in a database by themselves: the same tables and writes as runtime/db.c ──
 
+    def track_database(self, file):
+        if file not in ("", ":memory:") and file not in self.database_paths and len(self.database_paths) < 64:
+            self.database_paths[file] = None
+
     def kept_open(self, file):
         import sqlite3
         try:
-            return sqlite3.connect(file, isolation_level=None)
+            con = sqlite3.connect(file, isolation_level=None)
+            self.track_database(file)
+            return con
         except sqlite3.Error as err:
             self.fail_as("database", f"The database said: {err}.")
 
@@ -1409,7 +1422,9 @@ class Interpreter:
         Requests are received and answered in their own threads; the rules run one at a time."""
         import threading
         import socket
+        import signal
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from .operations import Operations
         rules = threading.Lock()
         self.csrf_key = secrets.token_bytes(32)
         self.signin_attempts = {}
@@ -1426,6 +1441,7 @@ class Interpreter:
             self.load(path)
         interp = self
         left = int(os.environ.get("PLAIN_WEB_EXIT_AFTER", "0") or 0)
+        ops = self.operations = Operations(self.out)
 
         class Site(BaseHTTPRequestHandler):
             timeout = 15          # a visitor that sends nothing is let go
@@ -1450,6 +1466,7 @@ class Interpreter:
                     available = min(120, old + (now - at) * 30)
                     rates[address] = (available - 1 if available >= 1 else available, now)
                 if available < 1:
+                    ops.request(method, self.path, 429, time.monotonic() - now, 0)
                     self.send_response(429)
                     self.send_header("Retry-After", "1")
                     self.send_header("Content-Length", "0")
@@ -1462,16 +1479,26 @@ class Interpreter:
                 if len(self.headers.get_all("Content-Length", [])) > 1 or "Transfer-Encoding" in self.headers:
                     n = -1
                 if n < 0 or n > MAX_BODY:
-                    self.send_error(413 if n > MAX_BODY else 400)
+                    code = 413 if n > MAX_BODY else 400
+                    ops.request(method, self.path, code, time.monotonic() - now, 0)
+                    self.send_error(code)
                     return
                 body = self.rfile.read(n) if n else b""
                 if len(body) != n:
                     return
                 if method == "GET" and self.path == "/events" and getattr(interp, "is_app", False):
+                    ops.request(method, self.path, 200, time.monotonic() - now, 0)
                     return self.watch()
                 with rules:
-                    status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""),
-                                                               self.headers, self.client_address[0])
+                    with ops.lock:
+                        ops.busy += 1
+                    try:
+                        status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""),
+                                                                   self.headers, self.client_address[0])
+                    finally:
+                        with ops.lock:
+                            ops.busy -= 1
+                    ops.request(method, self.path, status, time.monotonic() - now, interp.ctx.get("rule_line", 0))
                     headers = [(k, v) for k, v in headers if k not in ("Cache-Control", "X-Content-Type-Options")]
                     nonce, token = interp.ctx["nonce"], interp.csrf()
                     if path:
@@ -1513,6 +1540,8 @@ class Interpreter:
                     if left and answered[0] >= left:
                         done.set()
                 told = values.LIVE[0]
+                with ops.lock:
+                    ops.watchers += 1
                 try:
                     self.wfile.write(f"retry: 2000\n\ndata: {told}\n\n".encode())
                     self.wfile.flush()
@@ -1533,6 +1562,9 @@ class Interpreter:
                         self.wfile.flush()
                 except OSError:
                     pass
+                finally:
+                    with ops.lock:
+                        ops.watchers -= 1
 
         class Server(ThreadingHTTPServer):
             daemon_threads = False        # the last answers are sent before the program ends
@@ -1561,6 +1593,8 @@ class Interpreter:
                                 if not path.startswith(b"/") or path.startswith(b"//") or any(c < 33 or c > 126 for c in path):
                                     path = b"/"
                                 origin = interp.public_origin or f"https://localhost:{self.server_address[1]}"
+                                method = line[0].decode("ascii", errors="replace")
+                                ops.request(method, path.decode("ascii"), 308, 0, 0)
                                 request.sendall(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: " + origin.encode("ascii") + path +
                                                 b"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                                 self.shutdown_request(request)
@@ -1572,9 +1606,15 @@ class Interpreter:
                 finally:
                     slots.release()
 
-        for job in [s for s in self.prog if is_job(s)]:
-            threading.Thread(target=self.job_loop, args=(job, rules, done, path, changed), daemon=True).start()
         server = Server(("127.0.0.1" if left else "0.0.0.0", int(os.environ.get("PORT", "8080"))), Site)
+        signals = {}
+        if threading.current_thread() is threading.main_thread():
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                signals[sig] = signal.signal(sig, lambda *_: done.set())
+        jobs = [threading.Thread(target=self.job_loop, args=(job, rules, done, path, changed))
+                for job in self.prog if is_job(job)]
+        for job in jobs:
+            job.start()
         scheme = "https" if tls else "http"
         print(f"The site is running at {scheme}://localhost:{server.server_address[1]}", file=sys.stderr, flush=True)
         server.timeout = 0.2
@@ -1582,7 +1622,17 @@ class Interpreter:
             while not done.is_set():
                 server.handle_request()
         finally:
+            done.set()
+            with changed:
+                changed.notify_all()
             server.server_close()
+            for job in jobs:
+                job.join()
+            if path:
+                self.save(path)
+            for sig, previous in signals.items():
+                signal.signal(sig, previous)
+            self.operations = None
 
     def job_loop(self, job, rules, done, path, changed):
         """every 5 minutes, …: the job runs alone, like a rule that changes what visitors share. A failing run is
@@ -1592,6 +1642,8 @@ class Interpreter:
         due = job_first_run(timing, time.time())
         while not done.wait(max(0.0, due - time.time())):
             with rules:
+                if done.is_set():
+                    return
                 values.LIVE[0] += 1
                 self.ctx = {"chat": None, "method": "", "path": "", "form": {}, "reply": [], "redirect": None,
                             "text": "", "name": ""}
@@ -1599,6 +1651,10 @@ class Interpreter:
                     self.run_block(job.body)
                 except EngError as err:
                     print(err.report(), file=sys.stderr, flush=True)
+                    with self.operations.lock:
+                        self.operations.failed += 1
+                with self.operations.lock:
+                    self.operations.jobs += 1
                 if path:
                     self.save(path)
                 self.out.flush()
@@ -1624,6 +1680,15 @@ class Interpreter:
                     "nonce": secrets.token_hex(16), "submitted_token": "", "address": address}
         secure = "; Secure" if getattr(self, "tls", None) else ""
         headers = [("Set-Cookie", f"plain_id={sid}; Path=/; HttpOnly; SameSite=Lax{secure}")] if new else []
+        if method == "GET" and path == "/health":
+            from .operations import databases_healthy
+            ok = databases_healthy(self.database_paths)
+            return (200 if ok else 503), headers + [("Content-Type", "text/plain; charset=utf-8")], \
+                ("ok\n" if ok else "Database unavailable.\n")
+        if method == "GET" and path == "/metrics":
+            if not self.operations.may_read_metrics(address, request_headers):
+                return 404, headers + [("Content-Type", "text/plain; charset=utf-8")], "Not found"
+            return 200, headers + [("Content-Type", "text/plain; version=0.0.4; charset=utf-8")], self.operations.metrics()
         try:
             fields = None
             if getattr(self, "uploads", False):
@@ -1644,6 +1709,7 @@ class Interpreter:
             for h, kind in zip(self.handlers_, self.kinds_):
                 self.line, self.file = h.line, h.file
                 if self.ev(h.cond):
+                    self.ctx["rule_line"] = h.line
                     self.ctx["shared_post"] = kind == 2 and method == "POST"
                     self.run_block(h.body)
                     break

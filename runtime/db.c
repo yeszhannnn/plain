@@ -10,11 +10,46 @@
 
 /* values: one slot per "?" in the query; descs: their type codes, separated by commas */
 static int have_sqlite;
+static pthread_once_t db_once = PTHREAD_ONCE_INIT;
 static void db_start(void) { have_sqlite = pl_load_sqlite(); }
 
+static pthread_mutex_t database_lock = PTHREAD_MUTEX_INITIALIZER;
+static char *database_paths[64];
+static int database_count;
+
+static void track_database(const char *file) {
+    if (!*file || !strcmp(file, ":memory:")) return;
+    pthread_mutex_lock(&database_lock);
+    int i = 0;
+    while (i < database_count && strcmp(database_paths[i], file)) i++;
+    if (i == database_count && database_count < 64) database_paths[database_count++] = pl_strdup(file);
+    pthread_mutex_unlock(&database_lock);
+}
+
+int pl_databases_healthy(void) {
+    char *paths[64];
+    pthread_mutex_lock(&database_lock);
+    int n = database_count;
+    memcpy(paths, database_paths, (size_t)n * sizeof *paths);
+    pthread_mutex_unlock(&database_lock);
+    for (int i = 0; i < n; i++) {
+        sqlite3 *db = NULL;
+        sqlite3_stmt *st = NULL;
+        int ok = sqlite3_open_v2(paths[i], &db, 1, NULL) == SQLITE_OK;  /* SQLITE_OPEN_READONLY */
+        if (ok) {
+            sqlite3_busy_timeout(db, 100);
+            ok = sqlite3_prepare_v2(db, "PRAGMA schema_version", -1, &st, NULL) == SQLITE_OK &&
+                 sqlite3_step(st) == SQLITE_ROW;
+        }
+        if (st) sqlite3_finalize(st);
+        if (db) sqlite3_close(db);
+        if (!ok) return 0;
+    }
+    return 1;
+}
+
 char *pl_db_query(const char *db, const char *sql, List *values, const char *descs) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, db_start);
+    pthread_once(&db_once, db_start);
     if (!have_sqlite) pl_fail_kind("database", PL_NO_SQLITE);
     sqlite3 *h;
     sqlite3_stmt *st = NULL;
@@ -24,6 +59,7 @@ char *pl_db_query(const char *db, const char *sql, List *values, const char *des
         sqlite3_close(h);
         pl_fail_kind("database", "The database said: %s.", err);
     }
+    track_database(nz(db));
     sqlite3_busy_timeout(h, 10000); /* rules run at the same time: wait for another's write, up to 10 seconds */
     if (sqlite3_prepare_v2(h, nz(sql), -1, &st, NULL) != SQLITE_OK) goto failed;
     const char *d = descs;
@@ -155,14 +191,14 @@ static _Noreturn void kept_fail(sqlite3 *h, sqlite3_stmt *st) {
 }
 
 static sqlite3 *kept_open(const char *file) {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    pthread_once(&once, db_start);
+    pthread_once(&db_once, db_start);
     if (!have_sqlite) {
         pthread_mutex_unlock(&kept_lock);
         pl_fail_kind("database", PL_NO_SQLITE);
     }
     sqlite3 *h;
     if (sqlite3_open(file, &h) != SQLITE_OK) kept_fail(h, NULL);
+    track_database(file);
     sqlite3_busy_timeout(h, 10000);
     return h;
 }

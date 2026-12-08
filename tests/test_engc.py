@@ -1411,6 +1411,166 @@ class Apps(unittest.TestCase):
 
 
 class Sites(unittest.TestCase):
+    def test_operations_and_graceful_shutdown_in_every_mode(self):
+        import concurrent.futures
+        import http.client
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        entered, finish = threading.Event(), threading.Event()
+
+        class Slow(BaseHTTPRequestHandler):
+            def do_GET(self):
+                entered.set()
+                if finish.wait(10):
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                    self.end_headers()
+                    self.wfile.write(b"ok")
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
+        server_thread = threading.Thread(target=server.serve_forever)
+        server_thread.start()
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            try:
+                filename = os.path.join(folder, "operations.eng")
+                with open(filename, "w") as f:
+                    f.write('run the query "create table if not exists note (text text)" on "operations.db".\n'
+                            'set progress to "starting".\nremember everything in "state.json".\n'
+                            'on the "Home" screen, say "Welcome".\n'
+                            'when someone opens "/fast"\n  say "recorded".\n  reply "fast".\nthat\'s all.\n'
+                            'when someone opens "/slow"\n'
+                            f'  fetch "http://127.0.0.1:{server.server_port}/" into fetched.\n'
+                            '  set progress to "finished".\n  reply fetched.\nthat\'s all.\n')
+                py = [sys.executable, os.path.join(ROOT, "engc.py")]
+                commands = [[*py, "run", filename], [PLAIN_RS, "run", filename]]
+                for i, compiler in enumerate((py, [PLAIN_RS])):
+                    exe = os.path.join(folder, f"ops-{i}")
+                    subprocess.run([*compiler, "build", filename, "-o", exe], check=True, capture_output=True)
+                    commands.append([exe])
+                for i, cmd in enumerate(commands):
+                    entered.clear()
+                    finish.clear()
+                    cwd = os.path.join(folder, str(i))
+                    os.mkdir(cwd)
+                    env = dict(os.environ, PORT="0", PLAIN_LOG_FORMAT="json", PLAIN_LOG_LEVEL="info",
+                               PLAIN_METRICS_TOKEN="test-token", PLAIN_WEB_EXIT_AFTER="0")
+                    with self.subTest(command=cmd), subprocess.Popen(
+                            cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            text=True) as proc:
+                        try:
+                            startup = proc.stderr.readline().strip()
+                            self.assertIn("http://localhost:", startup)
+                            port = int(startup.rsplit(":", 1)[-1])
+
+                            def get(path, headers=None):
+                                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
+                                try:
+                                    conn.request("GET", path, headers=headers or {})
+                                    with conn.getresponse() as response:
+                                        return response.status, response.read().decode(), response.getheader("Content-Type")
+                                finally:
+                                    conn.close()
+
+                            self.assertEqual(get("/health")[:2], (200, "ok\n"))
+                            self.assertEqual(get("/fast?secret=hidden")[:2], (200, "fast"))
+                            self.assertEqual(get("/metrics")[0], 404)
+                            status, metrics, media = get("/metrics", {"Authorization": "Bearer test-token"})
+                            self.assertEqual(status, 200)
+                            self.assertIn("version=0.0.4", media)
+                            self.assertIn('plain_requests_total{line="5",status="200"} 1', metrics)
+                            self.assertIn('plain_request_duration_seconds_bucket{le="+Inf"} 3', metrics)
+                            self.assertIn("plain_rule_threads_busy 1", metrics)
+                            db = os.path.join(cwd, "operations.db")
+                            os.rename(db, db + ".offline")
+                            self.assertEqual(get("/health")[:2], (503, "Database unavailable.\n"))
+                            self.assertFalse(os.path.exists(db))
+                            os.rename(db + ".offline", db)
+                            self.assertEqual(get("/health")[0], 200)
+                            self.assertEqual(get("/home")[0], 200)
+                            live = http.client.HTTPConnection("127.0.0.1", port, timeout=6)
+                            try:
+                                live.request("GET", "/events")
+                                with live.getresponse() as stream, concurrent.futures.ThreadPoolExecutor() as executor:
+                                    self.assertEqual(stream.getheader("Content-Type"), "text/event-stream")
+                                    future = executor.submit(get, "/slow")
+                                    try:
+                                        self.assertTrue(entered.wait(5), "the request reaches its slow rule")
+                                        proc.terminate()
+                                    finally:
+                                        finish.set()
+                                    self.assertEqual(future.result(timeout=6)[:2], (200, "ok"))
+                                    self.assertIn(b"retry:", stream.read())
+                            finally:
+                                live.close()
+                            out, err = proc.communicate(timeout=6)
+                            self.assertEqual(proc.returncode, 0, err)
+                            self.assertNotIn("hidden", out)
+                            self.assertNotIn("test-token", out)
+                            records = [json.loads(line) for line in out.splitlines()]
+                            self.assertIn({"level": "info", "event": "say", "line": 6, "message": "recorded"}, records)
+                            self.assertTrue(any(r.get("status") == 503 and r["level"] == "error" for r in records))
+                            with open(os.path.join(cwd, "state.json")) as f:
+                                self.assertEqual(json.load(f)["globals"]["progress"], "finished")
+                        finally:
+                            finish.set()
+                            if proc.poll() is None:
+                                proc.kill()
+            finally:
+                server.shutdown()
+                server.server_close()
+                server_thread.join()
+
+    def test_deploy_uses_ssh_scp_systemd_and_health_check(self):
+        if not os.path.exists(PLAIN_RS):
+            self.skipTest("needs the Rust compiler")
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            filename = os.path.join(folder, "site.eng")
+            with open(filename, "w") as f:
+                f.write('when someone opens "/", reply "ready".\n')
+            for name, script in {
+                "ssh": '''printf 'ssh %s\n' "$*" >> "$DEPLOY_TEST_DIR/calls"
+case "$*" in
+  *mktemp*) printf '/tmp/plain-1234AbCD\n' ;;
+  *"sh -s"*) cat > "$DEPLOY_TEST_DIR/install" ;;
+esac
+''',
+                "scp": '''printf 'scp %s\n' "$*" >> "$DEPLOY_TEST_DIR/calls"
+test -x "$4" || exit 1
+cp "$5" "$DEPLOY_TEST_DIR/unit"
+''',
+            }.items():
+                executable = os.path.join(folder, name)
+                with open(executable, "w") as f:
+                    f.write("#!/bin/sh\n" + script)
+                os.chmod(executable, 0o755)
+            env = dict(os.environ, PATH=folder + os.pathsep + os.environ["PATH"], DEPLOY_TEST_DIR=folder)
+            result = subprocess.run([PLAIN_RS, "deploy", filename, "user@host.example"], cwd=folder, env=env,
+                                    text=True, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, "Deployed plain-site to user@host.example.\n")
+            with open(os.path.join(folder, "calls")) as f:
+                ssh_stage, scp, ssh_install = f.read().splitlines()
+            self.assertTrue(ssh_stage.endswith("user@host.example mktemp -d /tmp/plain-XXXXXXXX"))
+            self.assertTrue(scp.endswith("user@host.example:/tmp/plain-1234AbCD/"))
+            self.assertTrue(ssh_install.endswith("user@host.example sh -s -- /tmp/plain-1234AbCD plain-site"))
+            with open(os.path.join(folder, "unit")) as f:
+                unit = f.read()
+            self.assertIn("ExecStart=/opt/plain-site/app", unit)
+            self.assertIn("DynamicUser=yes", unit)
+            self.assertIn("http://127.0.0.1:$${PORT:-8080}/health", unit)
+            with open(os.path.join(folder, "install")) as f:
+                install = f.read()
+            self.assertIn('systemctl restart "$service.service"', install)
+            self.assertIn("previous-unit", install)
+            rejected = subprocess.run([PLAIN_RS, "deploy", filename, "user@host;exit"], cwd=folder, env=env,
+                                      text=True, capture_output=True)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertIn("user@host", rejected.stderr)
+
     @unittest.skipUnless(shutil.which("openssl"), "needs openssl to make a test certificate")
     def test_https_redirect_and_secure_cookie_in_every_mode(self):
         import http.client

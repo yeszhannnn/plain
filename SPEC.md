@@ -838,6 +838,25 @@ The redirect uses `https://localhost:PORT` by default. Set `PLAIN_PUBLIC_ORIGIN`
 such as `https://notes.example.com` or `https://notes.example.com:8443`. The origin contains only a hostname
 and optional port. HTTPS responses carry HSTS for one year and mark the visitor cookie `Secure`.
 
+#### Operating a site
+
+- Sites write a line on stdout for each answered request, with method, path, status, elapsed milliseconds
+  and source line of the matched rule. Line 0 identifies a runtime response. Paths omit the query string.
+  Body content and request headers are excluded. The `PLAIN_LOG_LEVEL` setting accepts `debug`, `info`,
+  `warn`, `error` and `off`, with `info` as the default. Responses in the 400s log at `warn`, responses in
+  the 500s at `error` and other responses at `info`. `PLAIN_LOG_FORMAT=json` selects JSON lines, with
+  readable single-line text as the default. A `say` inside an HTTP rule or scheduled job logs at `info`.
+- `GET /health` responds with 200 and `ok` while the site is ready. It probes the first 64 distinct SQLite
+  files opened by the program, in read-only mode. It responds with 503 and `Database unavailable.` when
+  a probe fails. Temporary databases and in-memory databases are excluded.
+- `GET /metrics` serves Prometheus counters for responses by rule line and status, a request duration
+  histogram, job runs and failures, and gauges for live connections and busy rule threads. By default only
+  loopback clients can read it. When `PLAIN_METRICS_TOKEN` is set, requests need an
+  `Authorization: Bearer <token>` header. Unauthenticated requests see 404. With a reverse proxy on the
+  same host, configure a token or keep `/metrics` outside its public routes.
+- SIGTERM and SIGINT stop admission, finish active requests and jobs, close live connections, save the
+  app's memory and exit successfully. `plain run` forwards those signals to the native site.
+
 A signed webhook declares how to check its request before running its rule.
 
 ```text
@@ -1515,6 +1534,7 @@ with a setting is a compile error. Supply values through the process environment
 | `plain get FILE` | downloads the packages the program uses and writes `plain.lock` (sections 7.1 and 7.2) |
 | `plain search WORD`, `plain publish FILE …` | the package registry (section 7.2) |
 | `plain build FILE --target wasm\|windows` | builds for another platform (section 12.1) |
+| `plain deploy FILE user@host` | builds, installs and checks a site on a systemd server (section 12.2) |
 | `plain mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
 | `plain lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
 | `tools/playground.py` | the language's site with a playground: the server checks and compiles to WebAssembly, the program runs in the browser in a worker with no network and no files (`site/README.md`) |
@@ -1530,6 +1550,20 @@ with a setting is a compile error. Supply values through the process environment
 - A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
 
 `plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. Thread-local memory is emulated (`-femulated-tls`, as GCC does on MinGW). CI builds every example this way and runs it on Windows, where all of them print the same as on Linux, except `dates`: Windows has no time zone database, so there only `"UTC"` and offsets like `"+05:00"` work.
+
+### 12.2 Deploy a site
+
+`plain deploy app.eng user@host` builds the site for the local machine's platform, uploads it over SSH,
+and installs or updates the systemd service `plain-app` on the target. Run it from a Linux build machine
+with the target architecture. The target needs systemd, curl, flock, the libraries the app uses and a
+login that can run the installation as root with `sudo -n` or directly. SSH uses normal host-key checks.
+
+The executable goes under `/opt/plain-app`. The service runs as a dedicated systemd user with working
+directory `/var/lib/plain-app`, default port 8080, and optional settings in `/etc/plain/plain-app.env`.
+Place assets and HTTPS credentials required by the app where its service can read them. The health check
+uses the configured port and the loopback interface. For a site with built-in TLS, this local check
+accepts a certificate issued for its public hostname. If the service fails to start or pass its check,
+the installer restores the previous executable and unit when they exist.
 
 ## 13. The vocabulary
 

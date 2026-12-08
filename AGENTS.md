@@ -539,6 +539,10 @@ named `_csrf`. For built-in HTTPS, write
 `the app uses HTTPS with the certificate "cert.pem" and the key "key.pem".`
 (or `the site uses HTTPS …`). Set `PLAIN_PUBLIC_ORIGIN` to the public HTTPS origin for redirects.
 
+Sites serve `/health` and protected `/metrics`. Set `PLAIN_LOG_FORMAT=json` for structured request
+logs and `PLAIN_LOG_LEVEL` to filter them. SIGTERM or SIGINT drains active requests before exiting.
+Use `plain deploy app.eng user@host` to build a site and install it as a Linux systemd service over SSH.
+
 Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
 `if the form field "password" matches the password hash stored, set their user to name.`
 (see `examples/web/accounts.eng`). Never store or print the password itself.
