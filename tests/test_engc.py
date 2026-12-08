@@ -1775,6 +1775,100 @@ class Library(unittest.TestCase):
         self.assertIn('I don\'t know the type "colour"', str(e.exception))
 
 
+class Email(unittest.TestCase):
+    def programs(self, source):
+        filename = os.path.join(BUILD, "email.eng")
+        with open(filename, "w") as f:
+            f.write(source)
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*py, "run", filename]]
+        for i, compiler in enumerate((py, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"email-{i}")
+            subprocess.run([*compiler, "build", filename, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+        for cmd in ("check", "ir", "explain"):
+            self.assertEqual(subprocess.check_output([*py, cmd, filename]),
+                             subprocess.check_output([PLAIN_RS, cmd, filename]), cmd)
+        return commands
+
+    def test_smtp_and_development_outbox(self):
+        from email import policy
+        from email.parser import BytesParser
+        import queue
+        import socketserver
+
+        messages = queue.Queue()
+
+        class Sink(socketserver.StreamRequestHandler):
+            def handle(self):
+                self.wfile.write(b"220 localhost test sink\r\n")
+                envelope = []
+                while line := self.rfile.readline(4096):
+                    command = line.split(b" ", 1)[0].strip().upper()
+                    if command in (b"MAIL", b"RCPT"):
+                        parameter, value = line.split(b" ", 1)[1].strip().split(b":", 1)
+                        envelope.append(command + b" " + parameter.upper() + b":" + value)
+                    if command == b"DATA":
+                        self.wfile.write(b"354 Send data\r\n")
+                        parts = []
+                        while (part := self.rfile.readline(4096)) not in (b".\r\n", b""):
+                            parts.append(part)
+                        messages.put((envelope, b"".join(parts)))
+                    if command == b"QUIT":
+                        self.wfile.write(b"221 Bye\r\n")
+                        return
+                    self.wfile.write(b"250 OK\r\n")
+
+        source = 'send an email to "reader@example.com" with the subject "Café notice" saying "Welcome, reader.".\n'
+        commands = self.programs(source)
+        env = dict(os.environ, SMTP_URL="", SMTP_FROM="writer@example.com",
+                   NO_PROXY="localhost,127.0.0.1", no_proxy="localhost,127.0.0.1")
+        reference = None
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Sink)
+        with server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                for cmd in commands:
+                    with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+                        run = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, text=True, timeout=10)
+                        self.assertEqual((run.returncode, run.stdout, run.stderr), (0, "", "Email written to .plain-outbox.\n"))
+                        out = glob.glob(os.path.join(folder, ".plain-outbox", "*.eml"))
+                        self.assertEqual(len(out), 1)
+                        with open(out[0], "rb") as f:
+                            data = f.read()
+                        parsed = BytesParser(policy=policy.default).parsebytes(data)
+                        self.assertEqual((str(parsed["To"]), str(parsed["Subject"]), parsed.get_content()),
+                                         ("reader@example.com", "Café notice", "Welcome, reader."))
+                        if reference is not None:
+                            self.assertEqual(data, reference)
+                        reference = data
+                        live = dict(env, SMTP_URL=f"smtp://127.0.0.1:{server.server_address[1]}")
+                        sent = subprocess.run(cmd, cwd=folder, env=live, capture_output=True, text=True, timeout=10)
+                        self.assertEqual((sent.returncode, sent.stdout, sent.stderr), (0, "", ""))
+                        envelope, delivered = messages.get(timeout=5)
+                        self.assertEqual(envelope, [b"MAIL FROM:<writer@example.com>", b"RCPT TO:<reader@example.com>"])
+                        self.assertEqual(delivered, data)
+                        self.assertEqual(glob.glob(os.path.join(folder, ".plain-outbox", "*.eml")), out)
+            finally:
+                server.shutdown()
+                thread.join()
+
+    def test_rejects_invalid_addresses_and_header_injection(self):
+        source = ('try to send an email to "bad address" with the subject "Hello" saying "Hi", '
+                  'and if that fails, say the error.\n'
+                  'try to send an email to "reader@example.com" with the subject "Hi\\nBcc: other@example.com" saying "Hi", '
+                  'and if that fails, say the error.\n')
+        env = dict(os.environ, SMTP_URL="", SMTP_FROM="")
+        for cmd in self.programs(source):
+            with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+                run = subprocess.run(cmd, cwd=folder, env=env, capture_output=True, text=True, timeout=10)
+                self.assertEqual((run.returncode, run.stderr), (0, ""))
+                self.assertEqual(run.stdout, "The email recipient must be one valid address.\n"
+                                            "An email subject must have at most 180 bytes and no control characters.\n")
+                self.assertFalse(os.path.exists(os.path.join(folder, ".plain-outbox")))
+
+
 class Web(unittest.TestCase):
     """fetch and send against a small server on this machine."""
 
@@ -3285,6 +3379,8 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'send an email to "reader@example.com" with the subject 42 saying "Hi".\n',
+    'send an email to "reader@example.com" saying "Hi".\n',
     'say the setting "TOKEN".\n',
     'set token to the setting "TOKEN".\n',
     'say "The key is" and then the setting "TOKEN".\n',

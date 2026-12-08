@@ -820,6 +820,10 @@ class Interpreter:
             return self.types.api_schema
         if n == "setting":
             return os.environ.get(a, "")
+        if n == "email":
+            from .mail import send
+            send(*args)
+            return 0
         if n in ("fetch", "post", "fetch_with", "post_with", "fetch_header", "post_header"):
             return self.http(e, args)
         if n == "wait":

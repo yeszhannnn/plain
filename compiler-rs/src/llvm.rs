@@ -1297,6 +1297,10 @@ impl<'a> Gen<'a> {
             "api_schema" => self.string(&self.types.api_schema.clone()),
             "fetch_with" => self.call("ptr", "pl_fetch_with", &format!("ptr {}, i64 {}, i64 {}", a, vs[1], vs[2])),
             "setting" => self.call("ptr", "pl_env", &format!("ptr {}", a)),
+            "email" => {
+                self.call("void", "pl_email", &format!("ptr {}, ptr {}, ptr {}", a, vs[1], vs[2]));
+                "0".into()
+            }
             "fetch_header" => self.call("ptr", "pl_fetch_header", &format!("ptr {}, i64 {}, i64 {}, ptr {}, ptr {}", a, vs[1], vs[2], vs[3], vs[4])),
             "post" | "post_with" | "post_header" => {
                 let at = at.unwrap();
@@ -2583,9 +2587,10 @@ pub fn temp_dir(tag: &str) -> PathBuf {
 }
 
 /// What a program can't do on other platforms: (a call that shows it, what it does).
-const PLATFORM_LIMITS: [(&str, &str); 10] = [
+const PLATFORM_LIMITS: &[(&str, &str)] = &[
     ("call ptr @pl_fetch", "fetch pages from the network"),
     ("call ptr @pl_post", "send to the network"),
+    ("call void @pl_email(", "send email"),
     ("call void @pl_web_serve(", "serve a site"),
     ("call i32 @pl_bot_next(", "answer messages"),
     ("call ptr @pl_db_query(", "use a database"),
@@ -2754,7 +2759,7 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let dir = temp_dir("build");
     let ll = dir.join("out.ll");
     std::fs::write(&ll, &ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
-    let net = ir.contains("call ptr @pl_fetch") || ir.contains("call ptr @pl_post");
+    let net = ["call ptr @pl_fetch", "call ptr @pl_post", "call void @pl_email("].iter().any(|call| ir.contains(call));
     let web = is_web(prog);
     let db = ir.contains("call ptr @pl_db_query(") || ir.contains("call ptr @pl_db_rows(");
     let py = ir.contains("call i64 @pl_py_call(");

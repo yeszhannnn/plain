@@ -3297,6 +3297,22 @@ impl<'a> Parser<'a> {
             return Ok(self.at(St::Assign { target, expr: builtin(name, args) }));
         }
         if k == "SEND" {
+            if n >= 3 && toks[1].is_word(&["email"]) && toks[2].kind == "TO"
+                && toks[3..].iter().any(|t| t.is_word(&["subject"]) || (t.kind == "PRINT" && t.value == "saying"))
+            {
+                let say = top_positions(toks, &["PRINT"]).into_iter().rfind(|&i| toks[i].value == "saying");
+                let subject = (3..n - 1).find(|&i| toks[i].is_word(&["with"]) && toks[i + 1].is_word(&["subject"]));
+                let (Some(cut), Some(end)) = (subject, say) else {
+                    return self.err("Write it like: send an email to person with the subject \"Hello\" saying \"Welcome\".");
+                };
+                if cut <= 3 || cut + 2 >= end {
+                    return self.err("Write it like: send an email to person with the subject \"Hello\" saying \"Welcome\".");
+                }
+                let to = self.one_expr(&toks[3..cut], "the email address")?;
+                let subject = self.one_expr(&toks[cut + 2..end], "the email subject")?;
+                let message = self.one_expr(&toks[end + 1..], "the email body")?;
+                return Ok(self.at(St::Eval(builtin("email", vec![to, subject, message]))));
+            }
             let (toks, options) = self.http_options(toks)?;
             let n = toks.len();
             let ask = top_positions(toks, &["ANSWER_AS"]);

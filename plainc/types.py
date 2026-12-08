@@ -1163,6 +1163,10 @@ class Checker:
             return FLOAT
         if n == "setting":
             return SECRET
+        if n == "email":
+            for t in ts:
+                self.eq(t, TEXT, "An email address, subject and body must be text.")
+            return INT
         if n in ("fetch_header", "post_header"):
             self.eq(ts[0 if n == "fetch_header" else 1], TEXT, "An address must be text in quotes.")
             if con(ts[-1]) is not SECRET:

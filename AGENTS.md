@@ -375,6 +375,9 @@ Either can end with `, waiting at most 5 seconds, trying 3 times`.
 Send a credential with `, with the header "Authorization" set to the setting "API_KEY"`. Set the variable in
 the process environment before running the program. The compiler allows a setting directly in a header,
 an equality comparison or a webhook signature check.
+Send a notification by email with `send an email to recipient with the subject "Update" saying "It's ready".`
+Set `SMTP_URL` and `SMTP_FROM` in the process environment. During development with no `SMTP_URL`, the
+message goes to the local `.plain-outbox` folder.
 
 JSON of an unknown shape is read by paths, without declaring a kind (items count from 1):
 

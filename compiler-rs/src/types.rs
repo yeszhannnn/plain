@@ -2159,6 +2159,12 @@ impl Checker {
                 Ok(if n == "code" || n == "run" { int() } else { text_t() })
             }
             "setting" => Ok(mk("Secret", vec![])),
+            "email" => {
+                for t in &ts {
+                    self.eq(t, &text_t(), m("An email address, subject and body must be text."))?;
+                }
+                Ok(int())
+            }
             "fetch_header" | "post_header" => {
                 let address = if n == "fetch_header" { &ts[0] } else { &ts[1] };
                 self.eq(address, &text_t(), m("An address must be text in quotes."))?;

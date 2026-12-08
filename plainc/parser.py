@@ -1958,6 +1958,16 @@ class Parser:
             prompt = self.choose([p[0] if len(p) == 1 else Concat(p) for p, j in self.print_args(toks, 1)
                                   if j == pos[-1]], "the question", toks[1:pos[-1]])
             return self.at(Ask(prompt, self.define(toks[-1])))
+        if k == "SEND" and n >= 3 and is_word(toks[1], "email") and toks[2].kind == "TO" and \
+                any(is_word(t, "subject") or t.kind == "PRINT" and t.value == "saying" for t in toks[3:]):
+            say = [i for i in top_positions(toks, ("PRINT",)) if toks[i].value == "saying"]
+            with_subject = [i for i in range(3, n - 1) if is_word(toks[i], "with") and is_word(toks[i + 1], "subject")]
+            if not say or not with_subject or not 3 < with_subject[0] < say[-1] - 2 < n - 2:
+                self.err('Write it like: send an email to person with the subject "Hello" saying "Welcome".')
+            cut, end = with_subject[0], say[-1]
+            args = [self.one_expr(toks[a:b], what) for a, b, what in
+                    [(3, cut, "the email address"), (cut + 2, end, "the email subject"), (end + 1, n, "the email body")]]
+            return self.at(Eval(Builtin("email", args)))
         if k in ("FETCH", "SEND"):
             toks, options = self.http_options(toks)
             n = len(toks)

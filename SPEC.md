@@ -1357,6 +1357,24 @@ send "plain text" to "https://example.com/notes".
   or HTTP at `localhost` or `127.0.0.1`. It returns a network error on a redirect so the header stays
   with the original destination.
 
+#### Email
+
+```text
+send an email to recipient with the subject "Update" saying "It's ready".
+```
+
+The address, subject and body are text. The address contains one ASCII mailbox with a dot-atom local
+part and a domain made of letters, digits, dots and dashes. The subject has at most 180 UTF-8 bytes
+and no ASCII control characters. The body has at most one million UTF-8 bytes. Plain sends UTF-8
+plain text and encodes the subject and body for mail transport. Invalid input or failed delivery is
+an error of kind `email`.
+
+Set `SMTP_URL` to an `smtps://` URL or an `smtp://` URL that supports STARTTLS. The URL can contain
+credentials. TLS verification stays enabled. Cleartext SMTP is supported only without credentials
+on `localhost` or `127.0.0.1`. `SMTP_FROM` provides the sender address and defaults to `plain@localhost`.
+With no `SMTP_URL`, Plain writes each message to a new private `.eml` file under `.plain-outbox`
+and reports that action on stderr. There are no automatic email retries.
+
 ### 11.2 JSON
 
 ```text

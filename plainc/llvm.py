@@ -876,6 +876,9 @@ class Gen:
             return self.call("ptr", "pl_fetch_with", f"ptr {a}, i64 {vs[1]}, i64 {vs[2]}")
         if n == "setting":
             return self.call("ptr", "pl_env", f"ptr {a}")
+        if n == "email":
+            self.call("void", "pl_email", f"ptr {a}, ptr {vs[1]}, ptr {vs[2]}")
+            return "0"
         if n == "fetch_header":
             return self.call("ptr", "pl_fetch_header", f"ptr {a}, i64 {vs[1]}, i64 {vs[2]}, ptr {vs[3]}, ptr {vs[4]}")
         if n in ("post", "post_with", "post_header"):
@@ -1643,6 +1646,7 @@ def runtime_objects(bot, net=False, web=False, db=False, py=False):
 
 # What a program can't do on other platforms: (a call that shows it, what it does)
 PLATFORM_LIMITS = [("call ptr @pl_fetch", "fetch pages from the network"), ("call ptr @pl_post", "send to the network"),
+                   ("call void @pl_email(", "send email"),
                    ("call void @pl_web_serve(", "serve a site"), ("call i32 @pl_bot_next(", "answer messages"),
                    ("call ptr @pl_db_query(", "use a database"), ("call ptr @pl_db_rows(", "use a database"),
                    ("call i64 @pl_py_call(", "call Python"),
@@ -1745,7 +1749,7 @@ def build(prog, funcs, types, file, output, target=None):
         ll = os.path.join(d, "out.ll")
         with open(ll, "w", encoding="utf-8") as f:
             f.write(ir)
-        net = "call ptr @pl_fetch" in ir or "call ptr @pl_post" in ir
+        net = any(call in ir for call in ("call ptr @pl_fetch", "call ptr @pl_post", "call void @pl_email("))
         web = is_web(prog)
         db = "call ptr @pl_db_query(" in ir or "call ptr @pl_db_rows(" in ir
         py = "call i64 @pl_py_call(" in ir

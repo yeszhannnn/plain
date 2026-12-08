@@ -671,6 +671,7 @@ const BUILTIN_FORMS: &[(&str, &str)] = &[
     ("fetch_with", "the page at {0}, waiting at most {1} seconds, trying {2} times"),
     ("post_with", "{0} sent to {1}, waiting at most {2} seconds, trying {3} times"),
     ("setting", "the setting {0}"),
+    ("email", "send an email to {0} with the subject {1} saying {2}"),
     ("fetch_header", "the page at {0}, waiting at most {1} seconds, trying {2} times, with the header {3} set to {4}"),
     ("post_header", "{0} sent to {1}, waiting at most {2} seconds, trying {3} times, with the header {4} set to {5}"),
     ("redirect", "go to {0}"),

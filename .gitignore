@@ -7,3 +7,4 @@ build/
 todo.txt
 *.db
 .plain-uploads/
+.plain-outbox/
