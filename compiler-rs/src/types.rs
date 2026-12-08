@@ -5,7 +5,7 @@
 //! list or a text), so they are kept as deferred constraints and solved in rounds.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use indexmap::IndexMap;
@@ -1575,6 +1575,15 @@ impl Checker {
             let (l, r, e) = (l.clone(), r.clone(), e.clone());
             Rc::new(move |c: &Checker| format!("I can't compare {} with {} in \"{}\".", c.words(&l, false), c.words(&r, false), en(&e)))
         };
+        if op == "==" || op == "!=" {
+            let secret = |t: &Ty| self.con(t).is_some_and(|t| t.name == "Secret");
+            if secret(&l) || secret(&r) {
+                if secret(&l) && secret(&r) {
+                    return Ok(());
+                }
+                return self.eq(if secret(&l) { &r } else { &l }, &text_t(), bad);
+            }
+        }
         if op == "password" {
             let e2 = e.clone();
             self.eq(&l, &text_t(), Rc::new(move |_| format!("Only text can match a password hash, in \"{}\".", en(&e2))))?;
@@ -2149,6 +2158,16 @@ impl Checker {
                 self.eq(&a0, &text_t(), needs_text())?;
                 Ok(if n == "code" || n == "run" { int() } else { text_t() })
             }
+            "setting" => Ok(mk("Secret", vec![])),
+            "fetch_header" | "post_header" => {
+                let address = if n == "fetch_header" { &ts[0] } else { &ts[1] };
+                self.eq(address, &text_t(), m("An address must be text in quotes."))?;
+                let value = ts.last().unwrap();
+                if !self.con(value).is_some_and(|t| t.name == "Secret") {
+                    self.eq(value, &text_t(), m("A request header value must be text or a setting."))?;
+                }
+                Ok(text_t())
+            }
             "char" => {
                 self.eq(&a0, &int(), m("A letter code must be a whole number."))?;
                 Ok(text_t())
@@ -2208,7 +2227,9 @@ impl Checker {
                 }
                 self.bot_word(what)?;
                 if n == "web_signature" {
-                    self.eq(&ts[1], &text_t(), m("The signature key must be text."))?;
+                    if !self.con(&ts[1]).is_some_and(|t| t.name == "Secret") {
+                        self.eq(&ts[1], &text_t(), m("The signature key must be text."))?;
+                    }
                     return Ok(boolean());
                 }
                 Ok(if n == "web_status" { int() } else { text_t() })
@@ -3041,6 +3062,7 @@ fn walk_no_funcs(body: &[S]) -> Vec<S> {
 pub struct Types {
     c: Checker,
     pub api_schema: String,
+    pub settings: Vec<String>,
 }
 
 impl Types {
@@ -3131,6 +3153,7 @@ fn find_generic(funcs: &Funcs) -> HashSet<String> {
 }
 
 pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
+    let settings = required_settings(prog)?;
     let generic = find_generic(funcs);
     let mut c = Checker::create(funcs, generic.clone());
     c.site = prog.iter().any(|s| crate::parser::is_web_rule(s));
@@ -3148,9 +3171,45 @@ pub fn check(prog: &mut Vec<S>, funcs: &Funcs) -> Res<Types> {
     for i in &c.instances {
         prog.push(Rc::new(Stmt { line: 0, file: String::new(), k: St::FuncDef(i.clone()) }));
     }
-    let mut types = Types { c, api_schema: String::new() };
+    let mut types = Types { c, api_schema: String::new(), settings };
     types.api_schema = crate::api::openapi(prog, &types)?;
     Ok(types)
+}
+
+fn required_settings(prog: &[S]) -> Res<Vec<String>> {
+    let mut names = BTreeSet::new();
+    for st in walk(prog) {
+        for expr in stmt_exprs(&st) {
+            let mut nodes = Vec::new();
+            walk_expr(&expr, &mut nodes);
+            let mut allowed = HashSet::new();
+            for e in &nodes {
+                match &e.k {
+                    Ex::Cmp { op, left, right, .. } if op == "==" || op == "!=" => {
+                        allowed.extend([left.id, right.id]);
+                    }
+                    Ex::Builtin(name, args) if matches!(name.as_str(), "web_signature" | "fetch_header" | "post_header") => {
+                        allowed.insert(args.last().unwrap().id);
+                    }
+                    _ => {}
+                }
+            }
+            for e in nodes {
+                if let Ex::Builtin(name, args) = &e.k {
+                    if name != "setting" {
+                        continue;
+                    }
+                    if !allowed.contains(&e.id) {
+                        return Err(EngError::new("Use a setting directly in a comparison, request header or signature check.",
+                                                 st.line, &st.file));
+                    }
+                    let Ex::Text(name) = &args[0].k else { unreachable!() };
+                    names.insert(name.clone());
+                }
+            }
+        }
+    }
+    Ok(names.into_iter().collect())
 }
 
 /// "days_after" -> the place of "day" in the units, for the date builtins

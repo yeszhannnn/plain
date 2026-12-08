@@ -821,8 +821,7 @@ that's all.
 A signed webhook declares how to check its request before running its rule.
 
 ```text
-set webhook key to the environment variable "WEBHOOK_KEY".
-when someone posts to "/hooks/orders" verifying the signature in "X-Signature" with webhook key
+when someone posts to "/hooks/orders" verifying the signature in "X-Signature" with the setting "WEBHOOK_KEY"
   set payload to the body of the request.
   reply with status 202.
   reply the text at the path "event" in payload.
@@ -830,7 +829,7 @@ that's all.
 ```
 
 The header is `sha256=` followed by 64 lowercase hexadecimal digits of the HMAC-SHA256 of the exact request
-bytes. The key is text. An empty key, malformed, absent or repeated header, or mismatch returns HTTP 403
+bytes. The key is text or a setting. An empty text key, malformed, absent or repeated header, or mismatch returns HTTP 403
 `Invalid request signature.` without running the rule. The digest comparison takes constant time for
 well-formed signatures. Providers that sign a timestamp or another payload format need a separate integration.
 
@@ -1328,6 +1327,11 @@ send "plain text" to "https://example.com/notes".
   the first request. Omitted values are 60 seconds and one attempt. Retries back off exponentially with
   jitter after transient connection failures, HTTP 429 or HTTP 5xx. Use retries for POST only when the
   receiving service can safely handle repeats.
+- An option such as `with the header "Authorization" set to the setting "API_KEY"` adds one header.
+  Its value is printable ASCII text or a setting. Plain reserves the Host, Content-Length, Transfer-Encoding,
+  Connection, Proxy-Authorization and Content-Type headers. A request with a custom header requires HTTPS
+  or HTTP at `localhost` or `127.0.0.1`. It returns a network error on a redirect so the header stays
+  with the original destination.
 
 ### 11.2 JSON
 
@@ -1421,6 +1425,17 @@ A date or a time is text in ISO 8601, so it prints, sorts, compares, goes into J
 | `run "ls -l"` | runs a shell command and waits for it to end |
 | `run "ls -l" and remember the output as listing` | the same, with the command's output in text |
 | `the exit code` | the exit code of the last command |
+
+#### 11.4.1 Required settings
+
+`the setting "API_KEY"` reads a secret from the process environment. The name uses letters, digits and
+underscores and starts with a letter or underscore. Before running any part of the program, Plain checks
+every named setting. It exits with all the missing or empty names on one line. `plain explain` lists the
+required names without reading their values.
+
+A setting is a separate type. It can be used directly with `is` or `is not` against another setting or text,
+in an outgoing request header, or as a webhook signing key. Assigning, formatting, writing or replying
+with a setting is a compile error. Supply values through the process environment.
 
 ## 12. Tools
 

@@ -472,6 +472,7 @@ Backend (M15, M16, M18):
 26. Webhooks and other services: receiving their calls; calling them with retries and time limits.
     (done: HMAC-checked POST rules, body and headers, reply statuses, and bounded request retries)
 27. Secrets and settings: `the setting "STRIPE_KEY"` from the environment, never printed or logged.
+    (done: startup check, a secret type, and direct use in comparisons, request headers and webhook checks)
 28. Files sent by visitors, kept with limits on size and kind.
 29. Email and notifications: `send an email to … saying …`.
 30. Security by default: protection of forms against CSRF, limits on requests, security headers, HTTPS in the

@@ -515,6 +515,13 @@ class Gen:
         f = self.f
         lt, rt = self.T(e.left), self.T(e.right)
         a, b = self.expr(e.left, False), self.expr(e.right, False)
+        if "Secret" in (lt.name, rt.name):
+            value = self.truthy("pl_secret_eq", f"ptr {a}, ptr {b}")
+            if e.op == "!=":
+                negated = f.t()
+                f.emit(f"{negated} = xor i1 {value}, true")
+                return negated
+            return value
         if e.op == "~=":
             return self.truthy("pl_text_same", f"ptr {a}, ptr {b}")
         if e.op == "starts":
@@ -860,10 +867,16 @@ class Gen:
             return self.string(self.types.api_schema)
         if n == "fetch_with":
             return self.call("ptr", "pl_fetch_with", f"ptr {a}, i64 {vs[1]}, i64 {vs[2]}")
-        if n in ("post", "post_with"):
+        if n == "setting":
+            return self.call("ptr", "pl_env", f"ptr {a}")
+        if n == "fetch_header":
+            return self.call("ptr", "pl_fetch_header", f"ptr {a}, i64 {vs[1]}, i64 {vs[2]}, ptr {vs[3]}, ptr {vs[4]}")
+        if n in ("post", "post_with", "post_header"):
             body = a if at.name == "Text" else self.call("ptr", "pl_to_json", f"i64 {self.to_slot(a, at)}, "
                                                                               f"ptr {self.desc(at)}")
-            opts = f", i64 {vs[2]}, i64 {vs[3]}" if n == "post_with" else ""
+            opts = f", i64 {vs[2]}, i64 {vs[3]}" if n != "post" else ""
+            if n == "post_header":
+                opts += f", ptr {vs[4]}, ptr {vs[5]}"
             return self.call("ptr", "pl_" + n, f"ptr {body}, ptr {vs[1]}, i32 {2 if at.name == 'Text' else 1}{opts}")
         if n == "wait":
             amount = self.conv(a, at, FLOAT)
@@ -1414,6 +1427,11 @@ class Gen:
                               f"[{', '.join(rows)}]")
             f.emit(f"call void @pl_register_kinds(ptr @pl.kinds, i32 {len(rows)})")
         f.emit(f"store ptr {self.string(os.path.basename(self.file))}, ptr @pl_file")
+        if self.types.settings:
+            names = ", ".join(f"ptr {self.string(name)}" for name in self.types.settings)
+            count = len(self.types.settings)
+            self.extra.append(f"@pl.settings = private constant [{count} x ptr] [{names}]")
+            f.emit(f"call void @pl_check_settings(ptr @pl.settings, i32 {count})")
         for name, _, t in self.globals_:
             where = f"%m.{san(name)}" if name in self.main_locals else f"@g.{san(name)}"
             if name in self.main_locals:

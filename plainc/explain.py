@@ -144,4 +144,6 @@ def explain(prog, types, file):
             text.append(f"{os.path.basename(f)}:")
             last = f
         text += [f"{line:4} | {words_}" for line, words_ in out]
+    if types.settings:
+        text.append("Settings required: " + ", ".join(types.settings) + ".")
     return "\n".join(text)

@@ -814,6 +814,11 @@ class Parser:
         k = t.kind
         if is_word(t, "header") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
             return [(Builtin("request_header", [Text(toks[i + 1].value)]), i + 2)]
+        if is_word(t, "setting") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
+            name = toks[i + 1].value
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
+                self.err('A setting needs an environment variable name, like the setting "API_KEY".')
+            return [(Builtin("setting", [Text(name)]), i + 2)]
         if k == "NUM":
             return [(Num(t.value), i + 1)]
         if k == "DEC":
@@ -1867,10 +1872,13 @@ class Parser:
 
     def http_options(self, toks):
         commas = top_positions(toks, ("COMMA",))
-        cut = next((i for i in commas if i + 1 < len(toks) and is_word(toks[i + 1], "waiting", "trying")), None)
+        cut = next((i for i in commas if i + 1 < len(toks) and (
+            is_word(toks[i + 1], "waiting", "trying") or
+            (i + 2 < len(toks) and is_word(toks[i + 1], "with") and is_word(toks[i + 2], "header")))), None)
         if cut is None:
             return toks, []
         timeout, attempts = None, None
+        header = []
         for clause in split_top(toks[cut + 1:], ("COMMA",)):
             if (len(clause) == 5 and all(is_word(clause[i], word) for i, word in enumerate(("waiting", "at", "most")))
                     and clause[3].kind == "NUM" and is_word(clause[4], "second", "seconds")):
@@ -1881,9 +1889,16 @@ class Parser:
                 if attempts is not None or not 1 <= clause[1].value <= 5:
                     self.err("Write one number of attempts from 1 to 5, like trying 3 times.")
                 attempts = clause[1].value
+            elif len(clause) >= 6 and is_word(clause[0], "with") and is_word(clause[1], "header") and \
+                    clause[2].kind == "STR" and clause[3].kind == "SET" and clause[4].kind == "TO":
+                name = clause[2].value
+                if header or not re.fullmatch(r"[A-Za-z0-9-]+", name) or name.lower() in (
+                        "host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "content-type"):
+                    self.err("Write one custom request header with a name like Authorization or X-Api-Key.")
+                header = [Text(name), self.one_expr(clause[5:], "the header value")]
             else:
                 self.err("Write request options like: waiting at most 5 seconds, trying 3 times.")
-        return toks[:cut], [Num(timeout or 60), Num(attempts or 1)]
+        return toks[:cut], [Num(timeout or 60), Num(attempts or 1)] + header
 
     def simple(self, toks):
         k = toks[0].kind
@@ -1950,7 +1965,8 @@ class Parser:
             if n < 4 or not is_word(toks[-2], "into", "as") or toks[-1].kind != "WORD":
                 self.err('Write it like: fetch "https://example.com/data.json" into page.')
             url = self.one_expr(toks[1:-2], "the address")
-            return self.at(Assign(self.define(toks[-1]), Builtin("fetch_with" if options else "fetch", [url] + options)))
+            name = "fetch_header" if len(options) == 4 else "fetch_with" if options else "fetch"
+            return self.at(Assign(self.define(toks[-1]), Builtin(name, [url] + options)))
         if k == "SEND":
             ask = top_positions(toks, ("ANSWER_AS",))
             end = ask[-1] if ask else n
@@ -1959,7 +1975,8 @@ class Parser:
                 self.err('Write it like: send the order to "https://example.com/orders" and remember the reply as r.')
             body = self.one_expr(toks[1:to[-1]], "what to send")
             url = self.one_expr(toks[to[-1] + 1:end], "the address")
-            post = Builtin("post_with" if options else "post", [body, url] + options)
+            name = "post_header" if len(options) == 4 else "post_with" if options else "post"
+            post = Builtin(name, [body, url] + options)
             if ask:
                 if ask[-1] != n - 2 or toks[-1].kind != "WORD":
                     self.err('Write it like: send data to "https://..." and remember the reply as reply.')

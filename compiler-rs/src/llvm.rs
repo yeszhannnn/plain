@@ -790,6 +790,15 @@ impl<'a> Gen<'a> {
         let (lt, rt) = (self.ty(left), self.ty(right));
         let a = self.expr_s(left, false)?;
         let b = self.expr_s(right, false)?;
+        if lt.name() == "Secret" || rt.name() == "Secret" {
+            let value = self.truthy("pl_secret_eq", &format!("ptr {}, ptr {}", a, b));
+            if op == "!=" {
+                let negated = self.t();
+                self.emit(format!("{} = xor i1 {}, true", negated, value));
+                return Ok(negated);
+            }
+            return Ok(value);
+        }
         if op == "~=" {
             return Ok(self.truthy("pl_text_same", &format!("ptr {}, ptr {}", a, b)));
         }
@@ -1281,7 +1290,9 @@ impl<'a> Gen<'a> {
             }
             "api_schema" => self.string(&self.types.api_schema.clone()),
             "fetch_with" => self.call("ptr", "pl_fetch_with", &format!("ptr {}, i64 {}, i64 {}", a, vs[1], vs[2])),
-            "post" | "post_with" => {
+            "setting" => self.call("ptr", "pl_env", &format!("ptr {}", a)),
+            "fetch_header" => self.call("ptr", "pl_fetch_header", &format!("ptr {}, i64 {}, i64 {}, ptr {}, ptr {}", a, vs[1], vs[2], vs[3], vs[4])),
+            "post" | "post_with" | "post_header" => {
                 let at = at.unwrap();
                 let body = if atn == "Text" {
                     a
@@ -1290,7 +1301,10 @@ impl<'a> Gen<'a> {
                     let d = self.desc(&at);
                     self.call("ptr", "pl_to_json", &format!("i64 {}, ptr {}", s, d))
                 };
-                let opts = if n == "post_with" { format!(", i64 {}, i64 {}", vs[2], vs[3]) } else { String::new() };
+                let mut opts = if n != "post" { format!(", i64 {}, i64 {}", vs[2], vs[3]) } else { String::new() };
+                if n == "post_header" {
+                    opts.push_str(&format!(", ptr {}, ptr {}", vs[4], vs[5]));
+                }
                 self.call("ptr", &format!("pl_{}", n), &format!("ptr {}, ptr {}, i32 {}{}", body, vs[1], if atn == "Text" { 2 } else { 1 }, opts))
             }
             "wait" => {
@@ -2095,6 +2109,12 @@ impl<'a> Gen<'a> {
         }
         let fname = self.string(&basename(&self.file));
         self.emit(format!("store ptr {}, ptr @pl_file", fname));
+        if !self.types.settings.is_empty() {
+            let names: Vec<_> = self.types.settings.iter().map(|name| format!("ptr {}", self.string(name))).collect();
+            let count = names.len();
+            self.extra.push(format!("@pl.settings = private constant [{} x ptr] [{}]", count, names.join(", ")));
+            self.emit(format!("call void @pl_check_settings(ptr @pl.settings, i32 {})", count));
+        }
         for (name, _, t) in self.globals.clone() {
             let local = self.main_locals.contains(&name);
             let place = if local { format!("%m.{}", san(&name)) } else { format!("@g.{}", san(&name)) };

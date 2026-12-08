@@ -1347,6 +1347,17 @@ impl<'a> Parser<'a> {
                 return Ok(vec![(builtin("request_header", vec![text(&name.value)]), i + 2)]);
             }
         }
+        if t.is_word(&["setting"]) {
+            if let Some(name) = toks.get(i + 1).filter(|t| t.kind == "STR") {
+                let mut chars = name.value.bytes();
+                if !chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == b'_')
+                    || !chars.all(|c| c.is_ascii_alphanumeric() || c == b'_')
+                {
+                    return self.err("A setting needs an environment variable name, like the setting \"API_KEY\".");
+                }
+                return Ok(vec![(builtin("setting", vec![text(&name.value)]), i + 2)]);
+            }
+        }
         match k {
             "NUM" => return one(num(t.num)),
             "DEC" => return one(ex(Ex::Dec(t.dec))),
@@ -3131,11 +3142,15 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn http_options<'t>(&self, toks: &'t [Tok]) -> Res<(&'t [Tok], Vec<E>)> {
-        let cut = top_positions(toks, &["COMMA"]).into_iter().find(|&i| is_word(toks.get(i + 1), &["waiting", "trying"]));
+    fn http_options<'t>(&mut self, toks: &'t [Tok]) -> Res<(&'t [Tok], Vec<E>)> {
+        let cut = top_positions(toks, &["COMMA"]).into_iter().find(|&i| {
+            is_word(toks.get(i + 1), &["waiting", "trying"]) ||
+                (is_word(toks.get(i + 1), &["with"]) && is_word(toks.get(i + 2), &["header"]))
+        });
         let Some(cut) = cut else { return Ok((toks, vec![])); };
         let mut timeout = None;
         let mut attempts = None;
+        let mut header = Vec::new();
         for clause in split_top(&toks[cut + 1..], &["COMMA"]) {
             if clause.len() == 5 && ["waiting", "at", "most"].iter().enumerate().all(|(i, word)| clause[i].is_word(&[word]))
                 && clause[3].kind == "NUM" && clause[4].is_word(&["second", "seconds"])
@@ -3149,11 +3164,25 @@ impl<'a> Parser<'a> {
                     return self.err("Write one number of attempts from 1 to 5, like trying 3 times.");
                 }
                 attempts = Some(clause[1].num);
+            } else if clause.len() >= 6 && clause[0].is_word(&["with"]) && clause[1].is_word(&["header"])
+                && clause[2].kind == "STR" && clause[3].kind == "SET" && clause[4].kind == "TO"
+            {
+                let name = &clause[2].value;
+                let reserved = ["host", "content-length", "transfer-encoding", "connection", "proxy-authorization", "content-type"];
+                if !header.is_empty() || name.is_empty() || !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    || reserved.contains(&name.to_ascii_lowercase().as_str())
+                {
+                    return self.err("Write one custom request header with a name like Authorization or X-Api-Key.");
+                }
+                header.push(text(name));
+                header.push(self.one_expr(&clause[5..], "the header value")?);
             } else {
                 return self.err("Write request options like: waiting at most 5 seconds, trying 3 times.");
             }
         }
-        Ok((&toks[..cut], vec![num(timeout.unwrap_or(60)), num(attempts.unwrap_or(1))]))
+        let mut args = vec![num(timeout.unwrap_or(60)), num(attempts.unwrap_or(1))];
+        args.extend(header);
+        Ok((&toks[..cut], args))
     }
 
     fn simple(&mut self, toks: &[Tok]) -> Res<S> {
@@ -3262,7 +3291,7 @@ impl<'a> Parser<'a> {
             }
             let url = self.one_expr(&toks[1..n - 2], "the address")?;
             let target = self.define(&toks[n - 1]);
-            let name = if options.is_empty() { "fetch" } else { "fetch_with" };
+            let name = match options.len() { 4 => "fetch_header", 2 => "fetch_with", _ => "fetch" };
             let mut args = vec![url];
             args.extend(options);
             return Ok(self.at(St::Assign { target, expr: builtin(name, args) }));
@@ -3279,7 +3308,7 @@ impl<'a> Parser<'a> {
             let t = *to.last().unwrap();
             let b = self.one_expr(sl(toks, 1, t), "what to send")?;
             let url = self.one_expr(sl(toks, t + 1, end), "the address")?;
-            let name = if options.is_empty() { "post" } else { "post_with" };
+            let name = match options.len() { 4 => "post_header", 2 => "post_with", _ => "post" };
             let mut args = vec![b, url];
             args.extend(options);
             let post = builtin(name, args);

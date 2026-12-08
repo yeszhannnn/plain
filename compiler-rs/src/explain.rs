@@ -168,5 +168,8 @@ pub fn explain(prog: &[S], types: &Types, file: &str) -> String {
             text.push(format!("{:4} | {}", line, w));
         }
     }
+    if !types.settings.is_empty() {
+        text.push(format!("Settings required: {}.", types.settings.join(", ")));
+    }
     text.join("\n")
 }

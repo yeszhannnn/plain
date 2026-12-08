@@ -372,6 +372,9 @@ say the title of copy.
 
 `fetch "https://…" into page.` reads a page; `send x to "https://…"` posts JSON.
 Either can end with `, waiting at most 5 seconds, trying 3 times`.
+Send a credential with `, with the header "Authorization" set to the setting "API_KEY"`. Set the variable in
+the process environment before running the program. The compiler allows a setting directly in a header,
+an equality comparison or a webhook signature check.
 
 JSON of an unknown shape is read by paths, without declaring a kind (items count from 1):
 
@@ -532,7 +535,7 @@ Values reach SQL only through `?` and `with …`. `rows as a list of notes` read
 your kind. `x as html` escapes text; `the file "page.html" filled with values` fills `{{name}}`.
 
 Read a webhook with `the body of the request` and `the header "X-Request-Id"`. A signed rule starts with
-`when someone posts to "/hooks" verifying the signature in "X-Signature" with webhook key`. The rule checks
+`when someone posts to "/hooks" verifying the signature in "X-Signature" with the setting "WEBHOOK_KEY"`. The rule checks
 the HMAC-SHA256 of the request bytes before running. `reply with status 202.` sets its response status.
 
 ## C and Python

@@ -518,6 +518,8 @@ class Interpreter:
 
     def compare(self, e):
         a, b = self.ev(e.left), self.ev(e.right)
+        if "Secret" in (self.T(e.left).name, self.T(e.right).name):
+            return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8")) == (e.op == "==")
         if e.op == "~=":
             return text_same(a, b)
         if e.op == "contains":
@@ -713,7 +715,6 @@ class Interpreter:
             value = found[0].strip(" \t") if len(found) == 1 else ""
             if n == "request_header":
                 return value
-            import hmac
             if not args[1]:
                 return False
             digest = hmac.digest(args[1].encode("utf-8"), self.ctx["body"], "sha256").hex()
@@ -808,7 +809,9 @@ class Interpreter:
             return json_text(a, self.T(e.args[0]))
         if n == "api_schema":
             return self.types.api_schema
-        if n in ("fetch", "post", "fetch_with", "post_with"):
+        if n == "setting":
+            return os.environ.get(a, "")
+        if n in ("fetch", "post", "fetch_with", "post_with", "fetch_header", "post_header"):
             return self.http(e, args)
         if n == "wait":
             time.sleep(max(a * args[1] / 1000, 0))
@@ -827,7 +830,12 @@ class Interpreter:
         from http.client import HTTPResponse, IncompleteRead
         import ssl
 
-        timeout, attempts = args[-2:] if e.name.endswith("_with") else (60, 1)
+        custom = e.name.endswith("_header")
+        header = args[-2:] if custom else ()
+        if custom:
+            args = args[:-2]
+        options = custom or e.name.endswith("_with")
+        timeout, attempts = args[-2:] if options else (60, 1)
         if e.name.startswith("fetch"):
             url, data, kind = args[0], None, None
         else:
@@ -836,12 +844,26 @@ class Interpreter:
             text = body if bt.name == "Text" else json_text(body, bt)
             json_like = bt.name != "Text" or text.strip().startswith(("{", "["))
             data, kind = text.encode("utf-8"), ("application/json" if json_like else "text/plain; charset=utf-8")
+        headers = {"Content-Type": kind} if kind else {}
+        open_url = urllib.request.urlopen
+        if custom:
+            if not url.startswith("https://") and not re.match(r"http://(?:localhost|127\.0\.0\.1)(?::[0-9]+)?(?:[/?#]|$)", url):
+                self.fail_as("network", "A request with a custom header needs HTTPS or a loopback HTTP address.")
+            if any(ord(c) < 32 or ord(c) > 126 for c in header[1]):
+                self.fail_as("network", "A request header value must use printable ASCII.")
+            headers[header[0]] = header[1]
+
+            class NoRedirect(urllib.request.HTTPRedirectHandler):
+                def redirect_request(self, *args, **kwargs):
+                    return None
+
+            open_url = urllib.request.build_opener(NoRedirect()).open
         for attempt in range(attempts):
             try:
-                req = urllib.request.Request(url, data=data, headers={"Content-Type": kind} if kind else {})
+                req = urllib.request.Request(url, data=data, headers=headers)
                 deadline = time.monotonic() + timeout
-                with urllib.request.urlopen(req, timeout=timeout) as r:
-                    if not e.name.endswith("_with") or not isinstance(r, HTTPResponse):
+                with open_url(req, timeout=timeout) as r:
+                    if not options or not isinstance(r, HTTPResponse):
                         return r.read().decode("utf-8", "replace")
                     data_parts = bytearray()
                     while r.fp is not None:
@@ -859,12 +881,13 @@ class Interpreter:
             except urllib.error.HTTPError as err:
                 status = err.code
                 err.close()
-                message = f"The request to {url} failed with status {status}."
+                message = (f"The request with a custom header failed with status {status}." if custom else
+                           f"The request to {url} failed with status {status}.")
                 retry = status == 429 or 500 <= status <= 599
             except (urllib.error.URLError, OSError, ValueError, IncompleteRead) as err:
                 reason = getattr(err, "reason", err)
                 retry = isinstance(reason, (OSError, IncompleteRead)) and not isinstance(reason, ssl.SSLError)
-                message = f"I couldn't reach {url}."
+                message = "I couldn't finish the request with a custom header." if custom else f"I couldn't reach {url}."
             if not retry or attempt + 1 == attempts:
                 self.fail_as("network", message)
             time.sleep((0.05 + secrets.randbelow(51) / 1000) * 2 ** attempt)
@@ -1184,6 +1207,9 @@ class Interpreter:
 
     def run(self):
         try:
+            missing = [name for name in self.types.settings if not os.environ.get(name)]
+            if missing:
+                self.fail_as("setting", "Missing settings: " + ", ".join(missing) + ".")
             self.run_block([s for s in self.prog if not isinstance(s, (Handler, FuncDef))])
             handlers = [s for s in self.prog if isinstance(s, Handler) and not is_job(s)]
             if handlers and isinstance(handlers[0].cond, Builtin) and handlers[0].cond.name == "web_is":

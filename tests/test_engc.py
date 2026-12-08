@@ -1272,8 +1272,8 @@ class Sites(unittest.TestCase):
 
         source = os.path.join(BUILD, "webhook.eng")
         with open(source, "w") as f:
-            f.write('set key to "test signing key".\n'
-                    'when someone posts to "/hooks" verifying the signature in "X-Signature" with key\n'
+            f.write('when someone posts to "/hooks" verifying the signature in "X-Signature" '
+                    'with the setting "PLAIN_TEST_WEBHOOK_KEY"\n'
                     '  set data to the body of the request.\n'
                     '  reply with status 202.\n'
                     '  reply (the text at the path "event" in data) and then (the header "X-Source").\n'
@@ -1294,7 +1294,8 @@ class Sites(unittest.TestCase):
         open_request = build_opener(ProxyHandler({})).open
         for cmd in commands:
             with self.subTest(command=cmd), subprocess.Popen(
-                    cmd, cwd=BUILD, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="3"),
+                    cmd, cwd=BUILD, env=dict(os.environ, PORT="0", PLAIN_WEB_EXIT_AFTER="3",
+                                             PLAIN_TEST_WEBHOOK_KEY="test signing key"),
                     stderr=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
                 try:
                     port = process.stderr.readline().strip().rsplit(":", 1)[-1]
@@ -1734,7 +1735,17 @@ class Web(unittest.TestCase):
                 self.wfile.write(body)
 
             def do_GET(self):
-                if self.path.startswith("/retry/"):
+                if self.path == "/setting-header":
+                    if self.headers.get("Authorization") == "test credential":
+                        self.reply(200, b"accepted")
+                    else:
+                        self.reply(401)
+                elif self.path == "/setting-redirect":
+                    self.send_response(302)
+                    self.send_header("Location", "/setting-header")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                elif self.path.startswith("/retry/"):
                     with self.server.retry_lock:
                         count = self.server.retry_counts.get(self.path, 0) + 1
                         self.server.retry_counts[self.path] = count
@@ -1758,7 +1769,7 @@ class Web(unittest.TestCase):
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-                if self.path.startswith("/retry/"):
+                if self.path.startswith(("/retry/", "/setting-")):
                     self.do_GET()
                 else:
                     self.reply(200, f"{self.headers['Content-Type']} | {body}".encode())
@@ -1859,6 +1870,46 @@ class Web(unittest.TestCase):
                     self.assertEqual((done.returncode, done.stdout, done.stderr), (0, "network\n", ""))
         finally:
             self.server.release.set()
+
+    def test_settings_and_headers_in_every_mode(self):
+        program = os.path.join(BUILD, "settings.eng")
+        with open(program, "w") as f:
+            f.write('say "started".\n'
+                    'if the setting "PLAIN_TEST_TOKEN" is the setting "PLAIN_TEST_OTHER", say "match".\n'
+                    f'fetch "{self.url}/setting-header" into page, '
+                    'with the header "Authorization" set to the setting "PLAIN_TEST_TOKEN".\n'
+                    'say page.\n'
+                    f'send "hello" to "{self.url}/setting-header" and remember the reply as page, '
+                    'with the header "Authorization" set to the setting "PLAIN_TEST_TOKEN".\n'
+                    'say page.\n'
+                    f'try to fetch "{self.url}/setting-redirect" into page, '
+                    'with the header "Authorization" set to the setting "PLAIN_TEST_TOKEN", '
+                    'and if that fails, say the error.\n')
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        commands = [[*py, "run", program]]
+        for i, compiler in enumerate((py, [PLAIN_RS])):
+            exe = os.path.join(BUILD, f"settings-{i}")
+            subprocess.run([*compiler, "build", program, "-o", exe], check=True, capture_output=True)
+            commands.append([exe])
+        for command in ("ir", "explain", "check"):
+            ref = subprocess.check_output([*py, command, program])
+            self.assertEqual(subprocess.check_output([PLAIN_RS, command, program]), ref, command)
+            if command == "explain":
+                self.assertIn(b"Settings required: PLAIN_TEST_OTHER, PLAIN_TEST_TOKEN.", ref)
+        unset = {k: v for k, v in os.environ.items() if k not in ("PLAIN_TEST_TOKEN", "PLAIN_TEST_OTHER")}
+        expected = "started\nmatch\naccepted\naccepted\nThe request with a custom header failed with status 302.\n"
+        for cmd in commands:
+            missing = subprocess.run(cmd, env=unset, capture_output=True, text=True, timeout=5)
+            self.assertEqual((missing.returncode, missing.stdout, missing.stderr),
+                             (1, "", "settings.eng:\nMissing settings: PLAIN_TEST_OTHER, PLAIN_TEST_TOKEN.\n"))
+            good = dict(unset, PLAIN_TEST_OTHER="test credential", PLAIN_TEST_TOKEN="test credential")
+            done = subprocess.run(cmd, env=good, capture_output=True, text=True, timeout=5)
+            self.assertEqual((done.returncode, done.stdout, done.stderr), (0, expected, ""))
+            unsafe = dict(good, PLAIN_TEST_TOKEN="line one\nline two")
+            rejected = subprocess.run(cmd, env=unsafe, capture_output=True, text=True, timeout=5)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertIn("A request header value must use printable ASCII.", rejected.stderr)
+            self.assertNotIn("line one", rejected.stdout + rejected.stderr)
 
 
 TEXT_GROWTH = """set first to "x".
@@ -3144,6 +3195,14 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'say the setting "TOKEN".\n',
+    'set token to the setting "TOKEN".\n',
+    'say "The key is" and then the setting "TOKEN".\n',
+    'write the setting "TOKEN" to the file "out.txt".\n',
+    'when someone opens "/", reply the setting "TOKEN".\n',
+    'fetch the setting "TOKEN" into page.\n',
+    'say the setting "BAD-NAME".\n',
+    'fetch "http://localhost" into page, with the header "Host" set to "test".\n',
     'say the body of the request.\n',
     'say the header "X-Source".\n',
     'when someone opens "/", reply with status 303.\n',

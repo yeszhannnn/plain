@@ -50,6 +50,7 @@ class Con:
 
 
 INT, FLOAT, TEXT, BOOL, NOTHING = Con("Int"), Con("Float"), Con("Text"), Con("Bool"), Con("Nothing")
+SECRET = Con("Secret")
 # what dates and times take: the date first, then a count or a second text
 DATE_BUILTINS = {"moment_now": [], "in_zone": [TEXT, TEXT], "date_format": [TEXT, TEXT], "date_read": [TEXT, TEXT]}
 for _u in TIME_UNITS:
@@ -860,6 +861,9 @@ class Checker:
         l, r = self.expr(e.left), self.expr(e.right)
         op = e.op
         bad = lambda: f'I can\'t compare {words(l)} with {words(r)} in "{english(e)}".'
+        if op in ("==", "!=") and SECRET in (con(l), con(r)):
+            self.eq(r if con(l) is SECRET else l, SECRET if con(l) is con(r) else TEXT, bad)
+            return
         if op == "password":
             self.eq(l, TEXT, f'Only text can match a password hash, in "{english(e)}".')
             self.eq(r, TEXT, bad)
@@ -1157,6 +1161,13 @@ class Checker:
             for t in ts:
                 self.numeric(t, "A random decimal needs numbers on both ends.")
             return FLOAT
+        if n == "setting":
+            return SECRET
+        if n in ("fetch_header", "post_header"):
+            self.eq(ts[0 if n == "fetch_header" else 1], TEXT, "An address must be text in quotes.")
+            if con(ts[-1]) is not SECRET:
+                self.eq(ts[-1], TEXT, "A request header value must be text or a setting.")
+            return TEXT
         if n in ("code", "env", "fetch", "fetch_with", "run_output", "run"):
             self.eq(a0, TEXT, lambda: f'"{english(e)}" needs text, but "{sub}" is {words(a0)}.')
             return INT if n in ("code", "run") else TEXT
@@ -1207,7 +1218,8 @@ class Checker:
                 self.fail(f'"{what}" works inside a site or app request.')
             self.bot_word(what)
             if n == "web_signature":
-                self.eq(ts[1], TEXT, "The signature key must be text.")
+                if con(ts[1]) is not SECRET:
+                    self.eq(ts[1], TEXT, "The signature key must be text.")
                 return BOOL
             return INT if n == "web_status" else TEXT
         if n in ("form_value", "request_path", "redirect"):
@@ -1700,6 +1712,7 @@ def find_generic(funcs):
 
 
 def check(prog, funcs):
+    names = required_settings(prog)
     kinds = getattr(funcs, "kinds", None)
     KIND_IDS.clear()
     PARENT.clear()
@@ -1724,5 +1737,27 @@ def check(prog, funcs):
         [FuncDef(i) for i in c.instances]
     from .api import openapi
     types = Types(c)
+    types.settings = names
     types.api_schema = openapi(prog, types)
     return types
+
+
+def required_settings(prog):
+    """Settings stay at their permitted uses and out of variables, formatted values and saved memory."""
+    names = set()
+    for st in walk_stmts(prog):
+        for expr in stmt_exprs(st):
+            nodes = list(walk_expr(expr))
+            allowed = set()
+            for e in nodes:
+                if isinstance(e, Cmp) and e.op in ("==", "!="):
+                    allowed.update((id(e.left), id(e.right)))
+                if isinstance(e, Builtin) and e.name in ("web_signature", "fetch_header", "post_header"):
+                    allowed.add(id(e.args[-1]))
+            for e in nodes:
+                if isinstance(e, Builtin) and e.name == "setting":
+                    if id(e) not in allowed:
+                        raise EngError("Use a setting directly in a comparison, request header or signature check.",
+                                       st.line, st.file)
+                    names.add(e.args[0].value)
+    return sorted(names)

@@ -630,6 +630,28 @@ void pl_wait(double ms) {
 static int64_t exit_code;
 
 char *pl_env(const char *name) { return pl_strdup(getenv(nz(name))); }
+
+void pl_check_settings(const char **names, int32_t count) {
+    Buf missing = {0};
+    for (int32_t i = 0; i < count; i++) {
+        const char *value = getenv(names[i]);
+        if (value && *value) continue;
+        buf_puts(&missing, missing.n ? ", " : "Missing settings: ");
+        buf_puts(&missing, names[i]);
+    }
+    if (missing.n) {
+        fprintf(stderr, "%s:\n%s.\n", pl_file, missing.p);
+        exit(1);
+    }
+}
+
+int32_t pl_secret_eq(const char *a, const char *b) {
+    size_t n = strlen(a);
+    if (n != strlen(b)) return 0;
+    unsigned mismatch = 0;
+    for (size_t i = 0; i < n; i++) mismatch |= (unsigned)(a[i] ^ b[i]);
+    return mismatch == 0;
+}
 int64_t pl_exit_code(void) { return exit_code; }
 
 #ifdef __wasi__
