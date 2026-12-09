@@ -477,6 +477,8 @@ that's all.
   They are live too: when another visitor's tap or work on a schedule changes what the app keeps for everyone, open
   screens come again by themselves (not while someone is typing there).
 - `their …` belongs to each visitor. `when someone opens the app` runs once for each visitor.
+- `their time zone` is the browser's IANA time zone, with UTC as the default.
+  Use `"2026-07-01T12:00:00Z" in their time zone` to show a date in the visitor's local time.
 - `the app keeps shards.` is one list every visitor shares (`the shards`), empty at first; sentences outside screens
   and taps run once at the start and can fill it. `their shards` then is an error.
 - `the app keeps shards in the database "ops.db".` keeps them in SQLite by themselves (a row for each `shard`, a column

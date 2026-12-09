@@ -3275,8 +3275,8 @@ const { chromium } = require("playwright");
 })();
 """
 
-    def drive(self, name, app, script):
-        """Run the app (built by plain when there is one) and the browser script against it: what the script saw."""
+    def drive(self, name, app, script, mode="default"):
+        """Run the app and the browser script against it: what the script saw."""
         program = os.path.join(BUILD, name + ".eng")
         with open(program, "w") as f:
             f.write(app)
@@ -3284,7 +3284,10 @@ const { chromium } = require("playwright");
         with open(path, "w") as f:
             f.write(script)
         command = [sys.executable, os.path.join(ROOT, "engc.py"), "run", program]
-        if os.path.exists(PLAIN_RS):
+        if mode == "native":
+            command = [os.path.join(BUILD, name)]
+            engc.build(engc.compile_file(program), command[0])
+        elif mode in ("default", "rust") and os.path.exists(PLAIN_RS):
             command = [os.path.join(BUILD, name)]
             subprocess.run([PLAIN_RS, "build", program, "-o", command[0]], check=True, capture_output=True)
         env = dict(os.environ, PORT="0", NO_PROXY="127.0.0.1,localhost", no_proxy="127.0.0.1,localhost")
@@ -3297,6 +3300,51 @@ const { chromium } = require("playwright");
             server.kill()
             server.wait()
         return json.loads(run.stdout or "null"), run.stderr
+
+    def test_visitor_time_zone_in_every_mode(self):
+        app = ('on the "Clock" screen\n  say their time zone.\n'
+               '  say "2026-07-01T12:00:00Z" in their time zone.\nthat\'s all.\n')
+        script = r"""
+const { chromium } = require("playwright");
+(async () => {
+  const base = process.argv[2], browser = await chromium.launch(), result = [];
+  try {
+    for (const timezoneId of ["America/New_York", "Asia/Tokyo"]) {
+      const context = await browser.newContext({ timezoneId }), page = await context.newPage();
+      await page.goto(base + "/clock");
+      await page.locator("main p").first().filter({ hasText: timezoneId }).waitFor();
+      result.push(await page.locator("main p").allTextContents());
+      result.push((await context.cookies()).find(c => c.name === "plain_tz").value);
+      await context.close();
+    }
+    const noScript = await browser.newContext({ javaScriptEnabled: false });
+    const page = await noScript.newPage();
+    await page.goto(base + "/clock");
+    result.push(await page.locator("main p").allTextContents());
+    for (const value of ["Asia/Unknown", "../etc/passwd", "+05:00"]) {
+      await noScript.addCookies([{ name: "plain_tz", value, url: base }]);
+      await page.reload();
+      result.push(await page.locator("main p").first().textContent());
+    }
+    process.stdout.write(JSON.stringify(result));
+  } finally { await browser.close(); }
+})().catch(err => { process.stderr.write(String(err)); process.exitCode = 1; });
+"""
+        expected = [["America/New_York", "2026-07-01T08:00:00-04:00"], "America/New_York",
+                    ["Asia/Tokyo", "2026-07-01T21:00:00+09:00"], "Asia/Tokyo",
+                    ["UTC", "2026-07-01T12:00:00Z"], "UTC", "UTC", "UTC"]
+        for mode in ("interpreter", "native", "rust"):
+            if mode == "rust" and not os.path.exists(PLAIN_RS):
+                continue
+            with self.subTest(mode=mode):
+                result, errors = self.drive("visitor-zone-" + mode, app, script, mode)
+                self.assertEqual(result, expected, errors)
+        if os.path.exists(PLAIN_RS):
+            path = os.path.join(BUILD, "visitor-zone-rust.eng")
+            py = [sys.executable, os.path.join(ROOT, "engc.py")]
+            for command in ("core", "ir", "explain", "check", "fmt"):
+                args = [command, path] + (["--check"] if command == "fmt" else [])
+                self.assertEqual(subprocess.check_output([*py, *args]), subprocess.check_output([PLAIN_RS, *args]), command)
 
     LIVE_SCRIPT = r"""
 const { chromium } = require("playwright");
@@ -3823,6 +3871,8 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'say their time zone.\n',
+    'every 5 minutes, say their time zone.\nwhen someone opens "/", reply "Hi".\n',
     'on the "Home" screen, say "Hi".\ntest "Invalid": expect the popup.\n',
     'on the "Home" screen, say "Hi".\ntest "Unfinished"\n  expect the screen to show "Hi".\n',
     'the site uses HTTPS with the certificate "cert.pem".\n',

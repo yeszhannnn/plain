@@ -812,6 +812,8 @@ class Parser:
     def word_atoms(self, toks, i):
         t = toks[i]
         k = t.kind
+        if is_word(t, USER + "time") and i + 1 < len(toks) and is_word(toks[i + 1], "zone"):
+            return [(Builtin("visitor_zone", []), i + 2)]
         if is_word(t, "form") and i + 1 < len(toks) and is_word(toks[i + 1], "token") and self.scope_of("form token") is None:
             return [(Builtin("form_token", []), i + 2)]
         if is_word(t, "header") and i + 1 < len(toks) and toks[i + 1].kind == "STR":
@@ -1254,6 +1256,8 @@ class Parser:
             return [(Builtin(name, [d, a]), m) for d, m in self.tight(toks, j + 1)]
         if k in DATE_POSTFIX:                       # x in the time zone "Asia/Almaty", x written in the format "DD.MM.YYYY"
             return [(Builtin(DATE_POSTFIX[k], [a, s]), m) for s, m in self.primaries(toks, j + 1)]
+        if is_word(t, "in") and j + 2 < len(toks) and is_word(toks[j + 1], USER + "time") and is_word(toks[j + 2], "zone"):
+            return [(Builtin("in_zone", [a, Builtin("visitor_zone", [])]), j + 3)]
         if k == "SPLIT":
             return [(Builtin("split", [a, s]), m) for s, m in self.primaries(toks, j + 1)]
         if k == "APPLY":

@@ -1342,6 +1342,9 @@ impl<'a> Parser<'a> {
         let t = &toks[i];
         let k = t.kind.as_str();
         let one = |e: E| Ok(vec![(e, i + 1)]);
+        if t.is_word(&["their.time"]) && is_word(toks.get(i + 1), &["zone"]) {
+            return Ok(vec![(builtin("visitor_zone", vec![]), i + 2)]);
+        }
         if t.is_word(&["form"]) && is_word(toks.get(i + 1), &["token"]) && self.scope_of("form token").is_none() {
             return Ok(vec![(builtin("form_token", vec![]), i + 2)]);
         }
@@ -2080,6 +2083,9 @@ impl<'a> Parser<'a> {
         };
         if let Some(name) = date_postfix {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin(name, vec![a.clone(), s]), m)).collect());
+        }
+        if t.is_word(&["in"]) && is_word(toks.get(j + 1), &["their.time"]) && is_word(toks.get(j + 2), &["zone"]) {
+            return Ok(vec![(builtin("in_zone", vec![a.clone(), builtin("visitor_zone", vec![])]), j + 3)]);
         }
         if k == "SPLIT" {
             return Ok(self.primaries(toks, j + 1)?.into_iter().map(|(s, m)| (builtin("split", vec![a.clone(), s]), m)).collect());

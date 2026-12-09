@@ -3,6 +3,17 @@
 // both without comment lines and indentation, so the interpreter and native programs send the same page.
 // Write it so that taking out comment lines and indentation changes nothing: no comment after code on a line.
 (function () {
+  var zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (zone && zone.length <= 200 && /^[A-Za-z0-9_+\/-]+$/.test(zone)) {
+    var zoneCookie = "plain_tz=" + zone;
+    if (!document.cookie.split(/;\s*/).includes(zoneCookie)) {
+      document.cookie = zoneCookie + "; Path=/; SameSite=Lax" + (location.protocol == "https:" ? "; Secure" : "");
+      if (zone != "UTC" && document.getElementById("plain-zone-needed") && document.cookie.split(/;\s*/).includes(zoneCookie)) {
+        location.reload();
+        return;
+      }
+    }
+  }
   var outside = function (d, e) {
     var r = d.getBoundingClientRect();
     return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;

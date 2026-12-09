@@ -2223,6 +2223,13 @@ impl Checker {
                 self.bot_word("the form token")?;
                 Ok(text_t())
             }
+            "visitor_zone" => {
+                if !self.site {
+                    return self.fail("\"their time zone\" works inside a site or app request.");
+                }
+                self.bot_word("their time zone")?;
+                Ok(text_t())
+            }
             "has_upload" => Ok(boolean()),
             "keep_upload" => Ok(text_t()),
             "form_choice" => {

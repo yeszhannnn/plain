@@ -1123,8 +1123,15 @@ def _load_zone(name):
                 z = c
                 break
             pos += need
+    if len(_ZONES) >= 256:
+        del _ZONES[next(iter(_ZONES))]
     _ZONES[name] = z
     return z
+
+
+def valid_visitor_zone(name):
+    return name == "UTC" or (0 < len(name) <= 200 and not name.startswith(("posix/", "right/"))
+                             and _load_zone(name) is not None)
 
 
 def _offset_in(name, t):
@@ -1737,7 +1744,7 @@ def chart(kind, parts):
 LIVE = [0]      # how many times what every visitor shares was changed (a tap, work on a schedule): pages say it
 
 
-def app_piece(kind, parts, csrf="", nonce=""):
+def app_piece(kind, parts, csrf="", nonce="", visitor_zone=False):
     e = html_escape
     nonce_attr = f' nonce="{nonce}"' if nonce else ""
     if kind == "page start":
@@ -1767,6 +1774,8 @@ def app_piece(kind, parts, csrf="", nonce=""):
             out += ('<nav class="bar" aria-label="Screens">' + (f'<b class="brand">{e(brand)}</b>' if brand else "")
                     + "".join(f'<a href="{e(p)}"{" class=\"here\" aria-current=\"page\"" if p == here else ""}>'
                               f'{icon(i)}{e(l)}</a>' for l, p, i in zip(labels, paths, icons)) + "</nav>")
+        if visitor_zone:
+            out += '<span id="plain-zone-needed" hidden></span>'
         return out + f"<script{nonce_attr}>{APP_JS}</script></body></html>"
     if kind == "table start":
         return ('<div class="table" data-table><input type="search" class="search" placeholder="Search" '

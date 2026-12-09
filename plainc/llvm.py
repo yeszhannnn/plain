@@ -803,6 +803,8 @@ class Gen:
             return self.truthy("pl_web_csrf", "")
         if n == "form_token":
             return self.call("ptr", "pl_current_form_token", "")
+        if n == "visitor_zone":
+            return self.call("ptr", "pl_visitor_zone", "")
         if n == "https":
             self.call("void", "pl_enable_https", f"ptr {a}, ptr {vs[1]}")
             return "0"

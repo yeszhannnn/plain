@@ -1216,6 +1216,11 @@ class Checker:
                 self.fail('"the form token" works inside a site or app request.')
             self.bot_word("the form token")
             return TEXT
+        if n == "visitor_zone":
+            if not self.site:
+                self.fail('"their time zone" works inside a site or app request.')
+            self.bot_word("their time zone")
+            return TEXT
         if n == "has_upload":
             return BOOL
         if n == "keep_upload":

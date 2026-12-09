@@ -1183,6 +1183,7 @@ impl<'a> Gen<'a> {
             "web_signature" => self.truthy("pl_web_signature", &format!("ptr {}, ptr {}", a, vs[1])),
             "web_csrf" => self.truthy("pl_web_csrf", ""),
             "form_token" => self.call("ptr", "pl_current_form_token", ""),
+            "visitor_zone" => self.call("ptr", "pl_visitor_zone", ""),
             "https" => {
                 self.call("void", "pl_enable_https", &format!("ptr {}, ptr {}", a, vs[1]));
                 "0".into()

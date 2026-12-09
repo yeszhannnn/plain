@@ -717,6 +717,14 @@ class Interpreter:
             return self.ctx["path"]
         if n == "form_token":
             return self.csrf()
+        if n == "visitor_zone":
+            if "visitor_zone" not in self.ctx:
+                from .values import valid_visitor_zone
+                cookies = self.ctx["headers"].get_all("Cookie", [])
+                zones = [part.strip().partition("=")[2] for part in cookies[0].split(";")
+                         if part.strip().partition("=")[0] == "plain_tz"] if len(cookies) == 1 else []
+                self.ctx["visitor_zone"] = zones[0] if len(zones) == 1 and valid_visitor_zone(zones[0]) else "UTC"
+            return self.ctx["visitor_zone"]
         if n == "https":
             import ssl
             self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -781,7 +789,7 @@ class Interpreter:
             if a == "page start":
                 self.is_app = True                    # then /events is answered (live pages)
             nonce = self.ctx.get("nonce", "")
-            return app_piece(a, args[1], self.csrf() if nonce else "", nonce)
+            return app_piece(a, args[1], self.csrf() if nonce else "", nonce, "visitor_zone" in self.ctx)
         if n == "serve_files":
             self.files_dir = a
             return 0

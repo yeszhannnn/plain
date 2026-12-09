@@ -390,6 +390,11 @@ done:
     return ok;
 }
 
+int pl_valid_visitor_zone(const char *name) {
+    Zone zone;
+    return !strcmp(name, "UTC") || (*name && strncmp(name, "posix/", 6) && strncmp(name, "right/", 6) && load_zone(name, &zone));
+}
+
 /* the zone's offset at a UTC moment; fixed offsets "+05:00" and "UTC" need no file */
 static int64_t offset_in(const char *name, int64_t t, Zone *z, int *loaded) {
     if (!strcmp(name, "UTC") || !strcmp(name, "Z")) return 0;

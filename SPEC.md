@@ -1259,6 +1259,13 @@ the app answers "/api/preferences" with their preferences as json.
 - `/api` lists the endpoints. `/openapi.json` provides an OpenAPI 3.1 document with schemas derived from the
   program's types, including the fields of its kinds. `plain explain` lists each generated GET rule.
 
+An app's browser supplies its IANA time zone in the `plain_tz` cookie. In a request,
+`their time zone` is that zone as text, or `"UTC"` when the cookie is missing or its zone is unavailable.
+A screen that uses the value reloads once after the browser first supplies a different zone. With scripts or
+cookies disabled, the first rendering uses UTC. The value is for formatting and can be supplied by the visitor.
+`"2026-07-01T12:00:00Z" in their time zone` uses the date conversion in section 11.3. The long form
+`in the time zone (their time zone)` also works. The current moment and scheduled jobs still use UTC.
+
 ### 9.7.5 Work on a schedule
 
 ```text
@@ -1610,5 +1617,4 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 - a debugger in `plain` (the reference `engc.py debug` runs a program sentence by sentence in its interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
-- a time zone for each app visitor (`the current moment` is UTC);
 - inline buttons under a message and sending a message to everyone.
