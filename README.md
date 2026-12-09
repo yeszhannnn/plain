@@ -1,26 +1,48 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/plain-dark.png">
-    <img src=".github/readme/plain-light.png" width="900" alt="Plain">
-  </picture>
-</h1>
+# Plain
 
-<p align="center"><strong>A programming language written in plain English.</strong></p>
+**Describe your web app in English, the way you’d brief a coding agent.**
 
-<p align="center">
-  Write apps, websites, and command-line tools in English sentences.<br>
-  The Plain compiler turns those sentences into native executables.
-</p>
+Write the screens, the data they work with, and what the server does when someone clicks a button. That description is your app’s source code. Plain can render the pages, handle form submissions, store records in SQLite, and serve a JSON API from one `.eng` file.
 
-<p align="center">
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#build-an-app">Build an app</a> ·
-  <a href="#tools">Tools</a> ·
-  <a href="SPEC.md">Language reference</a> ·
-  <a href="CONTRIBUTING.md">Contributing</a>
-</p>
+**[Learn to write Plain](AGENTS.md)** · [See the app source](examples/apps/budget.eng) · [Install](#install) · [Run the playground](site/README.md)
 
-## Quick start
+Plain reads a defined set of English sentence patterns. Start with the writing guide, or give it to your coding agent. Use `plain check` to check a draft and `plain explain` to see how the compiler read it.
+
+## A budget app with a real backend
+
+![December Budget running in the browser. The dashboard shows ₸275,000 spent, ₸75,000 left, seven purchases, and a breakdown by category.](.github/readme/budget-dashboard.png)
+
+The dashboard calculates totals from purchases in SQLite. Add a purchase and the overview updates. The spending list and the JSON API read the same saved records. [Mobile view](.github/readme/budget-mobile.png)
+
+This excerpt shows how the app stores records, renders the breakdown, and exposes those records over HTTP.
+
+```plain
+a purchase has a name, a category and an amount (number).
+the app keeps purchases in the database "budget.db".
+
+on the "Overview" screen
+  show a heading "December".
+  show a pie chart "By category (₸)" of the amount of p by the category of p for every p in the purchases.
+that's all.
+
+the app answers "/api/purchases" with the purchases as json.
+```
+
+The complete example includes the three screens, sample data, and the rule that saves new purchases. It uses a single shared ledger so you can see a change in one browser and read it from another. [Open `budget.eng`](examples/apps/budget.eng)
+
+### Run the demo
+
+On Linux or macOS, install Plain below, clone the repository, and run the example from its root.
+
+```bash
+git clone https://github.com/yeszhannnn/plain.git
+cd plain
+plain run examples/apps/budget.eng
+```
+
+Open [localhost:8080](http://localhost:8080) and use **Add** to save a purchase. The same server exposes [the JSON records](http://localhost:8080/api/purchases) and [the OpenAPI schema](http://localhost:8080/openapi.json).
+
+## Install
 
 Install Plain on **Linux or macOS** (x86‑64 or ARM64), or on **Windows x64** from Git Bash. The release includes a C compiler and garbage collector.
 
@@ -34,22 +56,7 @@ On **Windows x64** you can also install directly from PowerShell.
 irm https://raw.githubusercontent.com/yeszhannnn/plain/main/install.ps1 | iex
 ```
 
-The Windows release runs `plain.exe` directly. See [Windows program support](SPEC.md#121-other-platforms).
-
-Open a new terminal, then create and run your first program.
-
-```bash
-printf 'say "Hello, world".\n' > hello.eng
-plain run hello.eng
-```
-
-```text
-Hello, world
-```
-
-In PowerShell, create the file with `'say "Hello, world".' | Set-Content -Encoding Ascii hello.eng`, then use the same `plain run hello.eng` command.
-
-Use `plain build hello.eng -o hello` to keep the native executable, or `plain check hello.eng` to check it without building.
+Open a new terminal and run `plain --version`. The web app runtime is available on Linux and macOS. The native Windows release supports command-line programs. [Platform support](SPEC.md#121-other-platforms)
 
 <details>
 <summary>Update Plain or build from source</summary>
@@ -68,42 +75,11 @@ See [releases](https://github.com/yeszhannnn/plain/releases) and [other build ta
 
 </details>
 
-## Build an app
-
-Save this as `counter.eng`. Each visitor gets their own count, and a tap updates the screen.
-
-```plain
-the app is called "Counter".
-
-on the "Home" screen
-  show a heading "Counter".
-  show a stat "Count" with their count.
-  show a button "Add one".
-that's all.
-
-when someone taps "Add one", add 1 to their count.
-```
-
-Run `plain run counter.eng` and open [localhost:8080](http://localhost:8080). A Plain app serves HTML from a native program. Screens work in a browser and can be added to a phone’s home screen.
-
-<p align="center">
-  <a href="site/pictures/fitness-dashboard.png"><img src="site/pictures/fitness-dashboard.png" width="214" alt="Fit dashboard with the daily calorie progress ring and recent workouts"></a>
-  <a href="site/pictures/fitness-add.png"><img src="site/pictures/fitness-add.png" width="214" alt="Fit workout form with fields for name, category, duration, and calories"></a>
-  <a href="site/pictures/fitness-analytics.png"><img src="site/pictures/fitness-analytics.png" width="214" alt="Fit analytics screen with total workout time and time by category"></a>
-</p>
-<p align="center"><a href="examples/apps/fitness.eng">Fit</a> · A three-screen workout tracker written in Plain.</p>
-
-## How Plain reads a program
-
-- **The description is the source.** Write what a screen shows, what a tap does, or how a calculation works in the same language.
-- **The compiler checks every sentence.** It infers types from use, checks links between screens and buttons, and lists the possible readings of an ambiguous sentence. For example, `say 1 plus 2 times 3.` needs brackets to choose between the two groupings.
-- **The compiler uses fixed grammar rules.** `plain explain` shows how each sentence was read. The Rust compiler emits LLVM IR, and the independent Python interpreter checks the language’s behavior.
-
 ## What you can build
 
 | Use case | Start with | What it demonstrates |
 | --- | --- | --- |
-| Browser app | [Fit](examples/apps/fitness.eng) or [Tip](examples/apps/tip.eng) | Screens, forms, navigation, and per-visitor state |
+| Web app | [December Budget](examples/apps/budget.eng) or [Team](examples/apps/team.eng) | Screens, forms, persistence, and account roles |
 | Website or API | [Notes](examples/web/notes.eng) or [Shards API](examples/apps/api.eng) | HTTP routes, SQLite, templates, and generated OpenAPI docs |
 | Command-line tool | [Word count](examples/wordcount.eng) or [Library](examples/library.eng) | Arguments, files, records, sorting, and filtering |
 
@@ -126,7 +102,8 @@ Use [the VS Code extension](editors/vscode/) and `plain lsp` for highlighting, d
 
 - [Writing guide](AGENTS.md) and [language reference](SPEC.md) cover the syntax and behavior.
 - [Compiler blueprint](BLUEPRINT.md) covers the implementation and roadmap.
-- [Package registry](registry/README.md), [benchmarks](bench/README.md), and [playground setup](site/README.md) cover their respective tools.
+- Run the documentation site locally for the guide, reference, and browser playground. [Site setup](site/README.md)
+- Find packages and performance comparisons in the [package registry](registry/README.md) and [benchmarks](bench/README.md).
 
 To work on the compiler, start with [CONTRIBUTING.md](CONTRIBUTING.md). The test suite compares the Rust and Python implementations, including the intermediate representations, diagnostics, and program output.
 
