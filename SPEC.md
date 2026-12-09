@@ -1534,6 +1534,7 @@ with a setting is a compile error. Supply values through the process environment
 
 | Command | What it does |
 |---|---|
+| `plain update` | installs the latest stable release when using a release installed by `install.sh` |
 | `plain check FILE` | checks the program without building anything |
 | `… check FILE --json` | the same as one JSON line: `{"ok": false, "file": "a.eng", "line": 3, "message": "…", "ambiguous": true}` or `{"ok": true, "file": "a.eng"}`; exit code 0 or 1. When there are several problems, the first is given as before and `"errors"` lists all of them, each with `file`, `line`, `message` and `ambiguous` |
 | `plain explain FILE` | each sentence as the compiler read it, with its line; brackets show what goes with what: `say (price times 3) and then ((price times 0.15) rounded).` |
@@ -1550,6 +1551,16 @@ with a setting is a compile error. Supply values through the process environment
 | `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
 `check --json`, `explain`, `fmt`, `get`, the lock file and the answers of the two servers are the same for `plain` and the reference `engc.py`, whose `run` command uses its interpreter. The guide for AI agents is `AGENTS.md`. The tests check every example in it.
+
+For installations made with `install.sh`, `plain update` fetches the latest stable GitHub release for the
+computer's platform. It verifies the SHA-256 and the version printed by the staged binary before replacing
+the installation directory. The existing launcher continues to point at that directory. Users who got
+Plain through a different installation method update through that method.
+
+For these release installations, `plain run` and `plain check` share a last-attempt timestamp under
+`$XDG_CACHE_HOME/plain` or `~/.cache/plain`. They check at most once every 24 hours, with a two-second
+network limit. A notice for a newer release goes to stderr, including for `check --json`. Failed
+lookups are silent. `PLAIN_NO_UPDATE_CHECK=1` skips these lookups.
 
 ### 12.1 Other platforms
 

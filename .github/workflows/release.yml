@@ -16,6 +16,8 @@ on:
       - install.sh
       - tools/build_gc.sh
       - compiler-rs/src/llvm.rs
+      - compiler-rs/src/main.rs
+      - compiler-rs/src/update.rs
       - runtime/**
 
 permissions:
@@ -71,7 +73,7 @@ jobs:
         shell: bash
         run: |
           rustup target add ${{ matrix.rust }}
-          cargo build --release --locked --manifest-path compiler-rs/Cargo.toml --target ${{ matrix.rust }}
+          PLAIN_RELEASE_TAG="$VERSION" cargo build --release --locked --manifest-path compiler-rs/Cargo.toml --target ${{ matrix.rust }}
 
       - name: Download Zig
         shell: bash
@@ -119,7 +121,11 @@ jobs:
       - name: Build and run the examples with the plain in the archive
         if: matrix.cross != true
         shell: bash
-        run: PLAIN="$PWD/$NAME/bin/plain" python3 tools/native_examples.py
+        run: |
+          if [[ "$VERSION" == v* ]]; then
+            "$NAME/bin/plain" --version | grep -F "plain ${VERSION#v} (edition "
+          fi
+          PLAIN="$PWD/$NAME/bin/plain" python3 tools/native_examples.py
 
       - name: Build a program on a Linux with no C compiler
         if: matrix.target == 'x86_64-linux'

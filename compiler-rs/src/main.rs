@@ -15,6 +15,7 @@ mod pyfmt;
 mod servers;
 mod syntax;
 mod types;
+mod update;
 
 use std::path::PathBuf;
 use std::process::{exit, Command};
@@ -25,6 +26,7 @@ const USAGE: &str = "plain: compiler for Plain, a programming language written a
 
 Usage:
     plain --version                 the version and the edition of the vocabulary
+    plain update                    install the latest verified release
     plain run   FILE [ARGS...]      build the program and run it right away
     plain build FILE [-o OUT] [--target wasm|windows]
                                     compile to a native executable (LLVM + clang), or to WebAssembly
@@ -71,10 +73,23 @@ fn main() {
     let args: Vec<String> = all.into_iter().filter(|a| a != "--json").collect();
     if args.first().is_some_and(|a| a == "--version" || a == "version") {
         let lexicon: serde_json::Value = serde_json::from_str(syntax::LEXICON_JSON).unwrap_or_default();
-        println!("plain {} (edition {})", env!("CARGO_PKG_VERSION"), lexicon["edition"].as_str().unwrap_or("?"));
+        println!("plain {} (edition {})", update::version(), lexicon["edition"].as_str().unwrap_or("?"));
         exit(0);
     }
     match args.first().map(|a| a.as_str()) {
+        Some("update") => {
+            if args.len() != 1 || as_json {
+                eprintln!("Write it like: plain update");
+                exit(2);
+            }
+            match update::update() {
+                Ok(()) => exit(0),
+                Err(error) => {
+                    eprintln!("{error}");
+                    exit(1);
+                }
+            }
+        }
         Some("mcp") => {
             servers::mcp();
             exit(0)
@@ -128,6 +143,7 @@ fn main() {
         exit(0);
     }
     if cmd == "check" && as_json {
+        update::notify();
         let name = pyfmt::basename(path);
         match compile(path) {
             Ok(_) => {
@@ -154,6 +170,9 @@ fn main() {
                 exit(1)
             }
         }
+    }
+    if cmd == "run" || cmd == "check" {
+        update::notify();
     }
     if cmd == "test" {
         let source = std::fs::read_to_string(path)

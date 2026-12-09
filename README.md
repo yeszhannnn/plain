@@ -189,6 +189,14 @@ it into `~/.plain`, puts `plain` in `~/.local/bin` and adds that folder to `PATH
 compiler (Zig's) and garbage collector, so nothing else needs installing: no clang, no Xcode, no packages.
 Open a new terminal afterwards. To remove plain: `rm -rf ~/.plain ~/.local/bin/plain`.
 
+To update an installation that has the command, run `plain update`. It installs the latest stable GitHub
+release after checking the archive's SHA-256. If your installed version predates the command, run the
+installation command above once after a release that includes it has been published.
+
+`plain run` and `plain check` check for a newer release at most once every 24 hours and print a notice
+to stderr when one is available. An unavailable network leaves the command's normal output alone.
+Set `PLAIN_NO_UPDATE_CHECK=1` to skip the automatic check.
+
 Programs that reach the network or a database use the computer's libcurl and SQLite, which macOS and almost every
 Linux already have. On Windows use WSL. Programs can be built for Windows from Linux (`--target windows`).
 
@@ -214,6 +222,7 @@ plain build hello.eng -o hello      # build an executable
 ## Commands
 
 ```bash
+plain update                    # update an installation from a release
 plain run     FILE [ARGS...]    # build and run
 plain build   FILE -o OUT       # build an executable (add --target wasm or --target windows)
 plain deploy  FILE user@host    # build a site, install it on systemd and check its health

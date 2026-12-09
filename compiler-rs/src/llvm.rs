@@ -2562,7 +2562,11 @@ struct Toolchain {
 
 impl Toolchain {
     fn find() -> Toolchain {
-        let home = std::env::var_os("PLAIN_HOME").map(PathBuf::from).or_else(|| {
+        let home = std::env::var_os("PLAIN_HOME").filter(|p| !p.is_empty()).map(|p| {
+            let root = PathBuf::from(p);
+            let bundled = root.join("lib/plain");
+            if bundled.is_dir() { bundled } else { root }
+        }).or_else(|| {
             let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
             Some(exe.parent()?.parent()?.join("lib").join("plain"))
         });

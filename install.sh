@@ -14,6 +14,13 @@ set -eu
 REPO="yeszhannnn/plain"
 HOME_DIR="${PLAIN_HOME:-$HOME/.plain}"
 BIN="${PLAIN_INSTALL_DIR:-$HOME/.local/bin}"
+update=no
+if [ "${1:-}" = --update ]; then
+  update=yes
+  version=$2
+  HOME_DIR=$3
+  previous_version=$4
+fi
 
 case "$(uname -s)" in
   Linux) os=linux ;;
@@ -30,42 +37,104 @@ if [ "$os" = macos ] && [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_trans
   arch=aarch64
 fi
 
-if [ -n "${PLAIN_VERSION:-}" ]; then
+if [ "$update" = yes ]; then
+  :
+elif [ -n "${PLAIN_VERSION:-}" ]; then
   version="$PLAIN_VERSION"
 else
   version=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
   # The API answers 60 requests an hour for each address; past that, the release page's own address says it
   [ -n "$version" ] || version=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's|.*/releases/tag/||p')
 fi
-if [ -z "$version" ]; then
-  echo "I couldn't find a release of plain. Build it from the source: cargo install --path compiler-rs" >&2
-  exit 1
-fi
+case "$version" in
+  "" | [!a-zA-Z0-9]* | *[!a-zA-Z0-9._-]*)
+    echo "I couldn't find a release of plain. Build it from the source: cargo install --path compiler-rs" >&2
+    exit 1 ;;
+esac
 
 name="plain-$version-$arch-$os"
 url="${PLAIN_DOWNLOAD:-https://github.com/$REPO/releases/download}/$version/$name.tar.gz"
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+mkdir -p "$(dirname "$HOME_DIR")"
+work=$(mktemp -d "$(dirname "$HOME_DIR")/.plain-stage.XXXXXXXX")
+lock="$HOME_DIR.update-lock"
+locked=no
+cleanup() {
+  if [ -d "$work/previous" ] && [ ! -e "$HOME_DIR" ]; then
+    if ! mv "$work/previous" "$HOME_DIR"; then
+      echo "I couldn't restore Plain. The previous installation is in $work/previous." >&2
+      return
+    fi
+  fi
+  rm -rf "$work"
+  if [ "$locked" = yes ]; then rmdir "$lock"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+lock_install() {
+  mkdir "$lock" 2>/dev/null || {
+    echo "I couldn't lock the Plain installation at $lock. Another installer may be running." >&2
+    exit 1
+  }
+  locked=yes
+}
+if [ "$update" = yes ]; then
+  lock_install
+  active=$("$HOME_DIR/bin/plain" --version)
+  case "$active" in
+    "plain ${version#v} "*) echo "Plain ${version#v} is up to date."; exit 0 ;;
+    "plain $previous_version "*) ;;
+    *) echo "This Plain installation changed. Run plain update again." >&2; exit 1 ;;
+  esac
+fi
+
 echo "Downloading plain $version for $arch $os"
-curl -fSL --progress-bar "$url" -o "$work/$name.tar.gz" || {
+curl -fSL --progress-bar --proto '=https,file' --proto-redir '=https' --connect-timeout 10 --max-time 180 \
+  "$url" -o "$work/$name.tar.gz" || {
   echo "Release $version has no build for $arch $os." >&2
   exit 1
 }
-curl -fsSL "$url.sha256" -o "$work/$name.tar.gz.sha256"
-(cd "$work" && if command -v sha256sum >/dev/null; then sha256sum -c "$name.tar.gz.sha256"; else shasum -a 256 -c "$name.tar.gz.sha256"; fi) >/dev/null || {
+curl -fsSL --proto '=https,file' --proto-redir '=https' --connect-timeout 10 --max-time 30 \
+  --max-filesize 4096 "$url.sha256" -o "$work/$name.tar.gz.sha256"
+expected=$(awk 'NR==1 {print tolower($1)}' "$work/$name.tar.gz.sha256")
+if command -v sha256sum >/dev/null; then
+  calculated=$(sha256sum < "$work/$name.tar.gz")
+else
+  calculated=$(shasum -a 256 < "$work/$name.tar.gz")
+fi
+if [ "${#expected}" -ne 64 ] || [ "$expected" != "${calculated%% *}" ]; then
   echo "The download does not match its SHA-256, so it was not installed." >&2
   exit 1
-}
+fi
 tar xzf "$work/$name.tar.gz" -C "$work"
+replace_install() {
+  printf '%s\n' "$version" > "$work/$name/.plain-install"
+  if [ -e "$HOME_DIR" ] || [ -L "$HOME_DIR" ]; then
+    mv "$HOME_DIR" "$work/previous"
+  fi
+  mv "$work/$name" "$HOME_DIR"
+}
+
+if [ "$update" = yes ]; then
+  if [ ! -x "$work/$name/bin/plain" ] || [ ! -x "$work/$name/lib/plain/zig/zig" ] ||
+      [ ! -f "$work/$name/lib/plain/gc/lib/libgc.a" ]; then
+    echo "The release does not contain Plain and its bundled compiler." >&2
+    exit 1
+  fi
+  staged=$("$work/$name/bin/plain" --version)
+  case "$staged" in
+    "plain ${version#v} "*) ;;
+    *) echo "The downloaded Plain does not report version $version." >&2; exit 1 ;;
+  esac
+  replace_install
+  echo "Updated to $staged."
+  exit 0
+fi
+
 mkdir -p "$BIN"
 
 if [ -x "$work/$name/bin/plain" ]; then
-  # plain with its own C compiler and GC: the folder replaces the one installed before, all at once
-  rm -rf "$HOME_DIR.new"
-  mkdir -p "$(dirname "$HOME_DIR")"
-  mv "$work/$name" "$HOME_DIR.new"
-  rm -rf "$HOME_DIR"
-  mv "$HOME_DIR.new" "$HOME_DIR"
+  lock_install
+  replace_install
   ln -sf "$HOME_DIR/bin/plain" "$BIN/plain"
   own_compiler=yes
 else
