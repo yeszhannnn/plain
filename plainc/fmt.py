@@ -56,10 +56,17 @@ def layout(src, prog, file, lx_path):
     words_of = lambda kw: sorted((f.split() for f in data["words"][kw]), key=len, reverse=True)
     ends, elses, errors = words_of("END"), words_of("OTHERWISE"), words_of("ON_ERROR")
     contractions = data["contractions"]
-    from .syntax import continues, is_comment, normalize_quotes
+    from .syntax import continues, is_comment, normalize_quotes, split_sentences
+    from .app_tests import split_tests
 
     raw = [l.replace("\t", "    ").rstrip() for l in normalize_quotes(src).split("\n")]
     found, links = depths(prog, file, lambda n: 0 < n <= len(raw) and starts_with(first_words(raw[n - 1], contractions), elses))
+    for case in split_tests(split_sentences(src, file))[1]:
+        for step in case.steps:
+            found[step.line] = 1
+        found[case.line] = 0
+        if case.end:
+            found[case.end] = 0
     stmt_lines = sorted(found)
     depth = {}
     last_code, last_depth, start_depth = None, 0, 0

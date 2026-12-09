@@ -10,6 +10,7 @@ Usage:
     engc.py explain FILE              show how each sentence was read, with brackets
     engc.py fmt   FILE [--check]      lay the program out the one standard way (the words stay)
     engc.py check FILE [--json]       only check the program
+    engc.py test  FILE                run the app's tests with fresh state for each case
     engc.py get   FILE                download the packages FILE uses; write plain.lock
     engc.py search WORD               find packages in the registry
     engc.py publish FILE --name N --version V --url U
@@ -152,6 +153,10 @@ def main(argv):
             print(check_report(path, EngError(f"I can't find the file {path}.", 0, path)))
         return 1
     try:
+        if cmd == "test":
+            from plainc.app_tests import run_tests
+            with open(path, encoding="utf-8") as f:
+                return run_tests(f.read(), path, compile_source)
         program = compile_file(path)
         if cmd == "run":
             run(program, argv[2:])

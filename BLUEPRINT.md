@@ -490,6 +490,8 @@ Correctness and tools (M19):
 
 32. Tests in Plain: `test "a shard with no id is refused": tap "Commit" with their inputShardId "" and expect the
     popup "…"`.
+    (done: isolated app scenarios driving the interpreter and built native app through their rules,
+    with screen, popup and value expectations)
 33. Each visitor's time zone in apps (`the current moment` is UTC now).
 34. A debugger in `plain` (now only the reference `engc.py debug` has one).
 

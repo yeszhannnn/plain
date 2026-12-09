@@ -543,6 +543,11 @@ Sites serve `/health` and protected `/metrics`. Set `PLAIN_LOG_FORMAT=json` for 
 logs and `PLAIN_LOG_LEVEL` to filter them. SIGTERM or SIGINT drains active requests before exiting.
 Use `plain deploy app.eng user@host` to build a site and install it as a Linux systemd service over SSH.
 
+Run scenarios with `plain test app.eng`. For example,
+`test "The empty entry is refused": tap "Save" with their entry "" and expect the popup "Write an entry.".`
+For a multiline test, use `open the "Home" screen`, `fill their entry with "milk"`, `tap "Save"`,
+`expect the screen to show "milk"` and `expect their entry to be "milk"`, then `that's all.`
+
 Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
 `if the form field "password" matches the password hash stored, set their user to name.`
 (see `examples/web/accounts.eng`). Never store or print the password itself.

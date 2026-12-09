@@ -2262,9 +2262,10 @@ def load_sentences(src, file, seen, lx, main=None, url=None):
     """All sentences of a file, with "use" lines replaced by the used file's sentences.
     main: the program's own file (packages live next to it); url: where this file was downloaded from."""
     from .packages import is_address, joined, open_package, locked_address
+    from .app_tests import split_tests
     main = main or file
     out = []
-    for s in split_sentences(src, file):
+    for s in split_tests(split_sentences(src, file))[0]:
         target = use_target(s, lx)
         if target is None:
             out.append(s)

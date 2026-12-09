@@ -1,6 +1,7 @@
 //! plain: compiler for Plain, a programming language written as plain English.
 
 mod api;
+mod app_tests;
 mod core;
 mod dates;
 mod deploy;
@@ -28,6 +29,7 @@ Usage:
     plain build FILE [-o OUT] [--target wasm|windows]
                                     compile to a native executable (LLVM + clang), or to WebAssembly
     plain deploy FILE user@host     install a site as a systemd service and check its health
+    plain test  FILE                run the app's tests with fresh state for each case
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
@@ -100,7 +102,7 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "deploy", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
+    if !["run", "build", "deploy", "test", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
     }
@@ -151,6 +153,12 @@ fn main() {
                 exit(1)
             }
         }
+    }
+    if cmd == "test" {
+        let source = std::fs::read_to_string(path)
+            .unwrap_or_else(|_| report(EngError::new(format!("I can't find the file {}.", path), 0, "")));
+        let passed = app_tests::run_tests(&source, path).unwrap_or_else(|e| report(e));
+        exit(if passed { 0 } else { 1 });
     }
     let program = compile(path).unwrap_or_else(|e| report(e));
     match cmd {

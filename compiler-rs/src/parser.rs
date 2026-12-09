@@ -3973,7 +3973,7 @@ fn accounts_source(text: &str) -> Option<String> {
 fn load_sentences(src: &str, file: &str, seen: &mut HashSet<String>, lx: &Lexicon, main: &str, url: Option<&str>) -> Res<Vec<Sentence>> {
     use crate::packages::{is_address, joined, locked_address, open_package};
     let mut out = Vec::new();
-    for s in split_sentences(src, file)? {
+    for s in crate::app_tests::split_tests(split_sentences(src, file)?)?.0 {
         let mut target = match use_target(&s, lx)? {
             Some(t) => t,
             None => {

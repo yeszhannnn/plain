@@ -217,6 +217,7 @@ plain build hello.eng -o hello      # build an executable
 plain run     FILE [ARGS...]    # build and run
 plain build   FILE -o OUT       # build an executable (add --target wasm or --target windows)
 plain deploy  FILE user@host    # build a site, install it on systemd and check its health
+plain test    FILE              # run the app's tests with fresh state
 plain check   FILE [--json]     # check only
 plain explain FILE              # each sentence as the compiler read it
 plain fmt     FILE [--check]    # the standard layout; words and meaning never change

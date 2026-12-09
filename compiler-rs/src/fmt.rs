@@ -82,6 +82,13 @@ pub fn layout(src: &str, prog: &[S], file: &str) -> String {
     let chained = |n: u32| n > 0 && (n as usize) <= raw.len() && starts_with(&first_words(&raw[n as usize - 1], &contractions), &elses);
     let mut w = Walk { file, chained: &chained, found: HashMap::new(), links: HashSet::new() };
     w.walk(prog, 0);
+    if let Ok(cases) = crate::syntax::split_sentences(src, file).and_then(crate::app_tests::split_tests) {
+        for case in cases.1 {
+            for step in case.steps { w.found.insert(step.line, 1); }
+            w.found.insert(case.line, 0);
+            if case.end > 0 { w.found.insert(case.end, 0); }
+        }
+    }
     let (found, links) = (w.found, w.links);
     let mut stmt_lines: Vec<u32> = found.keys().cloned().collect();
     stmt_lines.sort();

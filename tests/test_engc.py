@@ -608,6 +608,74 @@ int main(void) { return SQLITE_TRANSIENT == ((void (*)(void *)) - 1) ? 0 : 1; }
 
 
 class Apps(unittest.TestCase):
+    def test_plain_app_tests_in_interpreter_and_native(self):
+        source = '''set total to 0.
+remember everything in "tests-state.json".
+on the "Home" screen
+  show a text box "Entry" as their entry.
+  show a button "Commit".
+  say their entry.
+  say total.
+that's all.
+when someone taps "Commit"
+  if their entry is ""
+    show a popup "Write an entry.".
+  otherwise
+    add 1 to total.
+    show a popup "Saved.".
+  that's all.
+that's all.
+
+test "empty is refused": tap "Commit" with their entry "" and expect the popup "Write an entry.".
+
+test "entry is saved"
+  open the "Home" screen.
+  fill their entry with "milk & honey".
+  tap "Commit".
+  expect the popup "Saved.".
+  expect the screen to show "milk & honey".
+  expect total to be 1.
+that's all.
+
+test "a fresh visitor"
+  expect total to be 0.
+  expect their entry to be "".
+that's all.
+'''
+        py = [sys.executable, os.path.join(ROOT, "engc.py")]
+        tools = [py] + ([[PLAIN_RS]] if os.path.exists(PLAIN_RS) else [])
+        with tempfile.TemporaryDirectory(dir=BUILD) as cwd:
+            filename = os.path.join(cwd, "test-sites.eng")
+            with open(filename, "w") as f:
+                f.write(source)
+            passing = "PASS empty is refused\nPASS entry is saved\nPASS a fresh visitor\n3 tests, 3 passed, 0 failed.\n"
+            for tool in tools:
+                result = subprocess.run([*tool, "test", filename], cwd=cwd, text=True, capture_output=True, timeout=60)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, passing, ""))
+                subprocess.run([*tool, "fmt", filename, "--check"], cwd=cwd, check=True, capture_output=True)
+            self.assertFalse(os.path.exists(os.path.join(cwd, "tests-state.json")))
+            for command in ("core", "ir", "explain", "check"):
+                expected = subprocess.check_output([*py, command, filename], cwd=cwd)
+                for tool in tools[1:]:
+                    self.assertEqual(subprocess.check_output([*tool, command, filename], cwd=cwd), expected, command)
+            line = next(i for i, s in enumerate(source.splitlines(), 1) if "expect total to be 1." in s)
+            with open(filename, "w") as f:
+                f.write(source.replace("expect total to be 1.", "expect total to be 9."))
+            failure = (f"PASS empty is refused\nFAIL entry is saved\n  line {line}: Expected 9, got 1.\n"
+                       "PASS a fresh visitor\n3 tests, 2 passed, 1 failed.\n")
+            for tool in tools:
+                result = subprocess.run([*tool, "test", filename], cwd=cwd, text=True, capture_output=True, timeout=60)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1, failure, ""))
+            with open(filename, "w") as f:
+                f.write(source.replace("expect total to be 1.", 'expect total to be (the form token plus 1).'))
+            diagnostics = []
+            for tool in tools:
+                result = subprocess.run([*tool, "test", filename], cwd=cwd, text=True, capture_output=True, timeout=60)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(f"test-sites.eng, line {line}:", result.stderr)
+                diagnostics.append(result.stderr)
+            self.assertTrue(all(text == diagnostics[0] for text in diagnostics))
+
     """An app is written as what it is: screens, their parts and what a tap does. It runs as a site."""
     STEPS = [("GET", "/", {}), ("GET", "/dashboard", {}), ("GET", "/add-workout", {}),
              ("POST", "/tap/save-workout", {"_back": "/add-workout", "f-entry": "", "f-category": "Cardio",
@@ -3755,6 +3823,8 @@ APP_ERRORS = [
 
 
 BAD_PROGRAMS = [
+    'on the "Home" screen, say "Hi".\ntest "Invalid": expect the popup.\n',
+    'on the "Home" screen, say "Hi".\ntest "Unfinished"\n  expect the screen to show "Hi".\n',
     'the site uses HTTPS with the certificate "cert.pem".\n',
     'the site uses HTTPS with the certificate "cert.pem" and the key "key.pem".\n',
     'the site uses HTTPS with the certificate "cert.pem" and the key "key.pem".\n'

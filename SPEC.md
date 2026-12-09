@@ -1535,6 +1535,7 @@ with a setting is a compile error. Supply values through the process environment
 | `plain search WORD`, `plain publish FILE …` | the package registry (section 7.2) |
 | `plain build FILE --target wasm\|windows` | builds for another platform (section 12.1) |
 | `plain deploy FILE user@host` | builds, installs and checks a site on a systemd server (section 12.2) |
+| `plain test FILE`, `engc.py test FILE` | run an app's test scenarios and report each result (section 12.3) |
 | `plain mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
 | `plain lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
 | `tools/playground.py` | the language's site with a playground: the server checks and compiles to WebAssembly, the program runs in the browser in a worker with no network and no files (`site/README.md`) |
@@ -1564,6 +1565,34 @@ Place assets and HTTPS credentials required by the app where its service can rea
 uses the configured port and the loopback interface. For a site with built-in TLS, this local check
 accepts a certificate issued for its public hostname. If the service fails to start or pass its check,
 the installer restores the previous executable and unit when they exist.
+
+### 12.3 Tests in Plain
+
+Write a group `test "A visitor can save"` with action and expectation sentences, followed by
+`that's all.`. A test on one line starts with `test "Empty is refused":`.
+
+```text
+test "A visitor can save"
+  open the "Home" screen.
+  fill their name with "Ana".
+  tap "Save".
+  expect the popup "Saved.".
+  expect the screen to show "Ana".
+  expect their name to be "Ana".
+that's all.
+```
+
+`tap "Save" with their name "Ana"` combines a fill and a tap. Follow an action with
+`and expect the popup "Saved."` to put both on the same line. `expect the popup "…"` compares the entire
+message. `expect the screen to show "…"` looks for text in the screen's main content.
+`expect x to be y` compares the JSON values of two Plain expressions in visitor context. The compiler
+checks these expressions for the `test` command. Each case starts at the app's home address with a new
+visitor and an empty working directory. App setup runs again, including setup for relative database and
+memory paths. Test cases use loopback HTTP in both execution modes. Their forms go through the
+ordinary site routes. Use test settings when the app calls external services or uses absolute paths.
+
+The commands report every case in source order and identify a failed expectation by its source line,
+expected value and actual value. A failure makes the command exit 1. `run` and `build` leave out test actions.
 
 ## 13. The vocabulary
 
