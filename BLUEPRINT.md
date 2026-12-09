@@ -494,7 +494,8 @@ Correctness and tools (M19):
     with screen, popup and value expectations)
 33. Each visitor's time zone in apps (`the current moment` is UTC now).
     (done: browser time-zone cookie, validated `their time zone` with a UTC default and date conversion)
-34. A debugger in `plain` (now only the reference `engc.py debug` has one).
+34. A debugger in `plain`. (done: native sentence hooks, stepping, breakpoints, names, call stacks and
+    compiler readings with the same terminal commands as the reference debugger. Editor DAP support is future work.)
 
 What is missing now is listed in section 14 of [SPEC.md](SPEC.md). Plain will not replace the ecosystems
 of Python or Java with their hundreds of thousands of libraries: that takes years of a community. The

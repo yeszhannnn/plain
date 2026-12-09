@@ -38,6 +38,8 @@ void pl_random_bytes(void *p, size_t n);
 
 extern _Thread_local int pl_line;
 extern _Thread_local const char *pl_file;
+extern void (*pl_debug_finished)(void), (*pl_debug_failed)(void), (*pl_debug_unwind)(int);
+extern int (*pl_debug_depth)(void);
 
 void *pl_alloc(int64_t n);
 char *pl_alloc_text(size_t n);

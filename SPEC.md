@@ -1543,12 +1543,13 @@ with a setting is a compile error. Supply values through the process environment
 | `plain build FILE --target wasm\|windows` | builds for another platform (section 12.1) |
 | `plain deploy FILE user@host` | builds, installs and checks a site on a systemd server (section 12.2) |
 | `plain test FILE`, `engc.py test FILE` | run an app's test scenarios and report each result (section 12.3) |
+| `plain debug FILE [ARGS...]`, `engc.py debug FILE [ARGS...]` | step through a program sentence by sentence (section 12.4) |
 | `plain mcp` | a Model Context Protocol server (stdio) for AI agents, with the tools `plain_check`, `plain_explain`, `plain_run` (with input, arguments and a time limit) and `plain_guide` |
 | `plain lsp` | a Language Server Protocol server for editors: problems as you type, completion, and hovering shows how a sentence was read |
 | `tools/playground.py` | the language's site with a playground: the server checks and compiles to WebAssembly, the program runs in the browser in a worker with no network and no files (`site/README.md`) |
 | `editors/vscode` | the VS Code extension: highlighting from a TextMate grammar made from `lexicon.json` by `tools/make_grammar.py` (a test checks it is up to date), and the language server for problems, hover and completion (the program's own names, commands, functions and kinds, then the language's phrases) |
 
-`check --json`, `explain`, `fmt`, `get`, the lock file and the answers of the two servers are the same for `plain` and the reference `engc.py`, which also has `run` without building (in its interpreter) and `debug`, which runs a program sentence by sentence. The guide for AI agents is `AGENTS.md`; the tests check every example in it.
+`check --json`, `explain`, `fmt`, `get`, the lock file and the answers of the two servers are the same for `plain` and the reference `engc.py`, whose `run` command uses its interpreter. The guide for AI agents is `AGENTS.md`. The tests check every example in it.
 
 ### 12.1 Other platforms
 
@@ -1601,6 +1602,28 @@ ordinary site routes. Use test settings when the app calls external services or 
 The commands report every case in source order and identify a failed expectation by its source line,
 expected value and actual value. A failure makes the command exit 1. `run` and `build` leave out test actions.
 
+### 12.4 Debug a program
+
+`plain debug program.eng` builds a temporary native executable with a stop before each sentence.
+`engc.py debug program.eng` uses the same command prompt in the interpreter. Pass the program's
+arguments after the file name. The debugger writes to stderr, leaving the program's output on stdout.
+Both the prompt and the program's `ask` sentences read from stdin.
+
+| Debugger command | What it does |
+|---|---|
+| `step` (`s`) | Runs the current sentence and stops at the next one, including in a called command or function. |
+| `next` (`n`) | Steps over calls unless a breakpoint is reached. |
+| `continue` (`c`) | Runs until a breakpoint or the end. |
+| `break N` (`b N`), `delete N` (`d N`) | Adds or removes a breakpoint at line N of the main file. |
+| `show NAME` (also `print`, `p`), `names` | Prints one visible name or every visible name. |
+| `where` (also `bt`) | Shows the source line and the active calls. |
+| `explain` | Shows the compiler's reading of the current line. |
+| `help` (`h`), `quit` (`q`) | Lists commands or stops the program. |
+
+The debugger stops for an uncaught runtime error and allows inspecting globals. It executes parallel
+expressions and background work in interpreter order while debugging so calls can be followed in order.
+Site rule bodies run one at a time in a debug build. Regular builds leave out the debugger hooks.
+
 ## 13. The vocabulary
 
 Every synonym is listed in `lexicon.json`; the edition is in its field `edition` (now 2026).
@@ -1614,7 +1637,6 @@ The snapshot of the edition is `editions/2026.json`; the `Editions` test checks 
 
 ## 14. What is not there yet
 
-- a debugger in `plain` (the reference `engc.py debug` runs a program sentence by sentence in its interpreter, which behaves the same);
 - sites, the network, databases and Python in WebAssembly and Windows programs (12.1);
 - native mobile apps: a site or an app can be installed on a phone's home screen (9.7.2, 9.7.4), but there is no build for the app stores;
 - inline buttons under a message and sending a message to everyone.

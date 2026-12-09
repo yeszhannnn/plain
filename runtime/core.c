@@ -32,6 +32,8 @@ static long CORES(void) {
 /* Each thread has its own place in the program, its own "try" blocks and its own last error. */
 _Thread_local int pl_line;
 _Thread_local const char *pl_file = "";
+void (*pl_debug_finished)(void), (*pl_debug_failed)(void), (*pl_debug_unwind)(int);
+int (*pl_debug_depth)(void);
 
 static int g_argc;
 static char **g_argv;
@@ -51,6 +53,7 @@ void pl_init(int argc, char **argv) {
 
 void pl_exit(void) {
     fflush(stdout);
+    if (pl_debug_finished) pl_debug_finished();
     exit(0);
 }
 
@@ -58,6 +61,7 @@ void pl_exit(void) {
 typedef struct Trap {
     jmp_buf jb;
     struct Trap *prev;
+    int debug_depth;
 } Trap;
 
 static _Thread_local Trap *traps;
@@ -71,6 +75,7 @@ static _Thread_local char **error_cell;
 void *pl_try_push(void) {
     Trap *t = GC_MALLOC(sizeof *t);
     t->prev = traps;
+    t->debug_depth = pl_debug_depth ? pl_debug_depth() : 0;
     traps = t;
     return t->jb;
 }
@@ -91,10 +96,12 @@ static void fail_with(const char *kind, const char *fmt, va_list ap) {
         traps = t->prev;
         last_error = pl_strdup(msg);
         error_kind = kind;
+        if (pl_debug_unwind) pl_debug_unwind(t->debug_depth);
         longjmp(t->jb, 1);
     }
     fflush(stdout);
     fprintf(stderr, "%s, line %d:\n%s\n", pl_file, pl_line, msg);
+    if (pl_debug_failed) pl_debug_failed();
     exit(1);
 }
 
@@ -651,6 +658,7 @@ void pl_check_settings(const char **names, int32_t count) {
     }
     if (missing.n) {
         fprintf(stderr, "%s:\n%s.\n", pl_file, missing.p);
+        if (pl_debug_failed) pl_debug_failed();
         exit(1);
     }
 }
@@ -769,6 +777,7 @@ static void *par_worker(void *arg) {
         pl_file = j->file;
         Trap t;
         t.prev = NULL;
+        t.debug_depth = 0;
         traps = &t;
         if (setjmp(t.jb) == 0) {
             int64_t item = j->items->items[i];
@@ -796,6 +805,17 @@ static void *par_worker(void *arg) {
 }
 
 List *pl_par_map(List *items, void *venv, SlotFn vfn, void *kenv, SlotFn kfn, const char *out_desc) {
+    if (pl_debug_depth) {
+        /* Keep the same order as the reference interpreter while stepping through calls. */
+        List *out = pl_list_of(out_desc);
+        int64_t count = items->len;
+        for (int64_t i = 0; i < count; i++) {
+            int64_t item = items->items[i];
+            if (!kfn || (kfn(kenv, item) & 1))
+                pl_list_add(out, vfn ? vfn(venv, item) : item);
+        }
+        return out;
+    }
     Job *j = GC_MALLOC(sizeof *j);
     j->items = items;
     j->n = items->len;
@@ -846,16 +866,12 @@ typedef struct {
     pthread_mutex_t mu;
 } BgJob;
 
-static void *job_worker(void *arg) {
-    BgJob *j = arg;
-    cat_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
-    error_cell = GC_MALLOC_UNCOLLECTABLE(sizeof(char *));
-    *error_cell = "";
-    rng_state = j->seed ^ (unsigned long long)(uintptr_t)cat_buf;
-    pl_line = j->line;
-    pl_file = j->file;
+static void run_job(BgJob *j) {
+    int line = pl_line;
+    const char *file = pl_file;
     Trap t;
-    t.prev = NULL;
+    t.prev = traps;
+    t.debug_depth = pl_debug_depth ? pl_debug_depth() : 0;
     traps = &t;
     if (setjmp(t.jb) == 0) {
         j->value = j->fn(j->env);
@@ -866,7 +882,20 @@ static void *job_worker(void *arg) {
         j->err_line = pl_line;
         j->err_file = pl_file;
     }
-    traps = NULL;
+    traps = t.prev;
+    pl_line = line;
+    pl_file = file;
+}
+
+static void *job_worker(void *arg) {
+    BgJob *j = arg;
+    cat_buf = GC_MALLOC_UNCOLLECTABLE(sizeof(Buf));
+    error_cell = GC_MALLOC_UNCOLLECTABLE(sizeof(char *));
+    *error_cell = "";
+    rng_state = j->seed ^ (unsigned long long)(uintptr_t)cat_buf;
+    pl_line = j->line;
+    pl_file = j->file;
+    run_job(j);
     GC_FREE(cat_buf);
     GC_FREE(error_cell);
     cat_buf = NULL;
@@ -882,8 +911,11 @@ void *pl_job_start(JobFn fn, void *env) {
     j->file = pl_file;
     j->seed = rng_state ^ 0xD1B54A32D192ED03ULL;
     pthread_mutex_init(&j->mu, NULL);
-    j->started = pthread_create(&j->thread, NULL, job_worker, j) == 0;
-    if (!j->started) job_worker(j);                  /* no thread to be had: do the work now */
+    if (pl_debug_depth) run_job(j);
+    else {
+        j->started = pthread_create(&j->thread, NULL, job_worker, j) == 0;
+        if (!j->started) job_worker(j);                  /* no thread to be had: do the work now */
+    }
     return j;
 }
 

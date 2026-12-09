@@ -550,6 +550,9 @@ Run scenarios with `plain test app.eng`. For example,
 For a multiline test, use `open the "Home" screen`, `fill their entry with "milk"`, `tap "Save"`,
 `expect the screen to show "milk"` and `expect their entry to be "milk"`, then `that's all.`
 
+Use `plain debug file.eng` to step through a native program. The debugger understands `break N`, `step`,
+`next`, `continue`, `show NAME`, `names`, `where`, `explain` and `quit`.
+
 Accounts: keep `password hashed as a password` (PBKDF2-SHA256, random salt), check with
 `if the form field "password" matches the password hash stored, set their user to name.`
 (see `examples/web/accounts.eng`). Never store or print the password itself.

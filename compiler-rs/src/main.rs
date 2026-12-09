@@ -30,6 +30,7 @@ Usage:
                                     compile to a native executable (LLVM + clang), or to WebAssembly
     plain deploy FILE user@host     install a site as a systemd service and check its health
     plain test  FILE                run the app's tests with fresh state for each case
+    plain debug FILE [ARGS...]      build and step through the program sentence by sentence
     plain check FILE [--json]       only check the program, build nothing
     plain ir    FILE                print the LLVM IR
     plain core  FILE                print the Core IR
@@ -102,7 +103,7 @@ fn main() {
         }
         exit(1)
     };
-    if !["run", "build", "deploy", "test", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
+    if !["run", "build", "deploy", "test", "debug", "check", "ir", "core", "explain", "fmt", "get", "search", "publish"].contains(&cmd) {
         println!("unknown command {}\n\n{}", cmd, USAGE);
         exit(2);
     }
@@ -224,7 +225,17 @@ fn main() {
             // run: build into a temporary folder and start it, like "go run"
             let dir = llvm::temp_dir("run");
             let exe = dir.join(pyfmt::basename(path.strip_suffix(".eng").unwrap_or(path)));
-            llvm::build(&program.prog, &program.types, &program.file, &exe).unwrap_or_else(|e| report(e));
+            let built = if cmd == "debug" {
+                let source = std::fs::read_to_string(path)
+                    .map_err(|_| EngError::new(format!("I can't find the file {}.", path), 0, ""));
+                source.and_then(|source| llvm::build_debug(&program.prog, &program.types, &program.file, &source, &exe))
+            } else {
+                llvm::build(&program.prog, &program.types, &program.file, &exe)
+            };
+            if let Err(err) = built {
+                let _ = std::fs::remove_dir_all(&dir);
+                report(err);
+            }
             let mut child = Command::new(&exe);
             child.args(&args[2..]);
             #[cfg(unix)]

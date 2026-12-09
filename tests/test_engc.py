@@ -2649,6 +2649,43 @@ class Tools(unittest.TestCase):
                      "dbg.eng, line 12:\nThere is no item 5: the list has 2 items.", "names: Ana and Bob"):
             self.assertIn(part, talk)
         self.assertEqual(p.returncode, 1)
+        if os.path.exists(PLAIN_RS):
+            compiled = subprocess.run([PLAIN_RS, "debug", path], input=commands, capture_output=True, text=True, timeout=60)
+            self.assertEqual((compiled.stdout, compiled.stderr, compiled.returncode), (p.stdout, p.stderr, p.returncode))
+
+    def test_debugger_next_imported_calls_and_caught_errors(self):
+        if not os.path.exists(PLAIN_RS):
+            self.skipTest("needs the Rust compiler")
+        with tempfile.TemporaryDirectory(dir=BUILD) as folder:
+            with open(os.path.join(folder, "work.eng"), "w") as f:
+                f.write('to measure a number\n  set label to "count".\n'
+                        '  say label and then the number.\nthat\'s all.\n'
+                        'to reject the reading\n  fail with "broken".\nthat\'s all.\n')
+            path = os.path.join(folder, "main.eng")
+            with open(path, "w") as f:
+                f.write('use "work.eng".\nset amount to 4.\nmeasure amount.\n'
+                        'try the following\n  reject the reading.\n'
+                        'if something goes wrong\n  say the error.\nthat\'s all.\n'
+                        'say the arguments.\n')
+            reference = [sys.executable, os.path.join(ROOT, "engc.py"), "debug", path, "sample"]
+            built = [PLAIN_RS, "debug", path, "sample"]
+            cases = [
+                ("help\nnames\nstep\nexplain\nnext\nwhere\nbreak 7\ncontinue\nshow amount\nwhere\n"
+                 "delete 7\ncontinue\n", "count 4\nbroken\nsample\n",
+                 ["line 3: measure amount.", "line 4: try the following", "I will not stop at line 7."]),
+                ("next\nstep\nwhere\nnames\nnext\nshow label\ncontinue\n", "count 4\nbroken\nsample\n",
+                 ["work.eng, line 2: ", 'in "measure a number", called on line 3', "label: count"]),
+                ("step\nquit\n", "", ["The program has finished."]),
+            ]
+            for commands, expected, parts in cases:
+                with self.subTest(commands=commands):
+                    options = dict(input=commands, cwd=folder, capture_output=True, text=True, timeout=60)
+                    a = subprocess.run(reference, **options)
+                    b = subprocess.run(built, **options)
+                    self.assertEqual((a.stdout, a.returncode), (expected, 0), a.stderr)
+                    self.assertEqual((b.stdout, b.stderr, b.returncode), (a.stdout, a.stderr, a.returncode))
+                    for part in parts:
+                        self.assertIn(part, b.stderr)
 
     def test_check_json(self):
         import json

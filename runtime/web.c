@@ -1252,7 +1252,7 @@ static int take_request(void) {
    own values, 2 what visitors share. Only 2 holds the lock alone. */
 void pl_rules_lock(int32_t kind) {
     rq->rule_line = pl_line;
-    if (kind == 2) {
+    if (kind == 2 || pl_debug_depth) {
         pthread_rwlock_wrlock(&rules_lock);
     } else pthread_rwlock_rdlock(&rules_lock);
     rq->lock = kind;

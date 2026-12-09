@@ -14,7 +14,7 @@ use crate::types::{float, ratio_t, text_t, Ty, Types};
 
 const DECLS: &str = include_str!("../../runtime/declarations.llvm"); // shared with plainc
 
-pub const RUNTIME: [(&str, &str); 22] = [
+pub const RUNTIME: [(&str, &str); 23] = [
     ("python.c", include_str!("../../runtime/python.c")),
     ("crypto.c", include_str!("../../runtime/crypto.c")),
     ("wasm/sjlj.c", include_str!("../../runtime/wasm/sjlj.c")),
@@ -24,6 +24,7 @@ pub const RUNTIME: [(&str, &str); 22] = [
     ("web.c", include_str!("../../runtime/web.c")),
     ("db.c", include_str!("../../runtime/db.c")),
     ("core.c", include_str!("../../runtime/core.c")),
+    ("debug.c", include_str!("../../runtime/debug.c")),
     ("text.c", include_str!("../../runtime/text.c")),
     ("pattern.c", include_str!("../../runtime/pattern.c")),
     ("time.c", include_str!("../../runtime/time.c")),
@@ -116,6 +117,7 @@ struct Gen<'a> {
     kinds: Vec<i32>,                  // what each rule of a site may change (core::rule_kinds)
     temps: Vec<(String, String, Ty)>, // each request's own names: locals of the rules
     temp_names: HashSet<String>,
+    debug: Option<Vec<(String, String)>>,
 }
 
 impl<'a> Gen<'a> {
@@ -159,6 +161,7 @@ impl<'a> Gen<'a> {
             kinds,
             temps,
             temp_names,
+            debug: None,
         };
         g.main_locals = g.private_globals();
         g
@@ -177,6 +180,54 @@ impl<'a> Gen<'a> {
             }
         }
         self.globals.iter().map(|g| g.0.clone()).filter(|n| !used.contains(n)).collect()
+    }
+
+    fn debug_setup(&mut self) {
+        let Some(lines) = self.debug.clone() else { return };
+        let mut readings = Vec::new();
+        for (source, reading) in lines {
+            let source = self.string(&source);
+            let reading = self.string(&reading);
+            readings.push(format!("{{ptr, ptr}} {{ptr {source}, ptr {reading}}}"));
+        }
+        let mut names = Vec::new();
+        for (name, _, ty) in self.globals.clone() {
+            let slot = format!("@g.{}", san(&name));
+            let desc = self.desc(&ty);
+            let name = self.string(&name);
+            names.push(format!("{{ptr, ptr, ptr}} {{ptr {name}, ptr {desc}, ptr {slot}}}"));
+        }
+        self.extra.push(format!("@pl.debug.lines = private constant [{} x {{ptr, ptr}}] [{}]",
+                                readings.len(), readings.join(", ")));
+        self.extra.push(format!("@pl.debug.globals = private constant [{} x {{ptr, ptr, ptr}}] [{}]",
+                                names.len(), names.join(", ")));
+        self.call("void", "pl_debug_begin", &format!("ptr @pl.debug.lines, i32 {}, ptr @pl.debug.globals, i32 {}",
+                                                    readings.len(), names.len()));
+    }
+
+    fn debug_frame(&mut self, sig: &Sig, locals: &IndexMap<String, Ty>) {
+        if self.debug.is_none() { return; }
+        let row = "{ptr, ptr, ptr}";
+        let ty = format!("[{} x {row}]", locals.len());
+        self.alloca("%debug.locals", &ty);
+        for (i, (name, t)) in locals.iter().enumerate() {
+            let address = format!("%l.{}", san(name));
+            let label = self.string(name);
+            let desc = self.desc(t);
+            for (j, ptr) in [label, desc, address].iter().enumerate() {
+                let field = self.t();
+                self.emit(format!("{field} = getelementptr {ty}, ptr %debug.locals, i32 0, i32 {i}, i32 {j}"));
+                self.emit(format!("store ptr {ptr}, ptr {field}"));
+            }
+        }
+        let function = self.string(&sig.display);
+        self.call("void", "pl_debug_enter", &format!("ptr {function}, ptr %debug.locals, i32 {}", locals.len()));
+    }
+
+    fn debug_leave(&mut self) {
+        if self.debug.is_some() {
+            self.call("void", "pl_debug_leave", "");
+        }
     }
 
     // ── emitting ──
@@ -341,7 +392,7 @@ impl<'a> Gen<'a> {
 
     fn addr(&mut self, v: &VarRef) -> String {
         match v.scope.as_str() {
-            "global" if self.temp_names.contains(&v.name) => format!("%r.{}", san(&v.name)),
+            "global" if self.debug.is_none() && self.temp_names.contains(&v.name) => format!("%r.{}", san(&v.name)),
             "global" => {
                 if self.main_locals.contains(&v.name) {
                     format!("%m.{}", san(&v.name))
@@ -1469,7 +1520,9 @@ impl<'a> Gen<'a> {
 
     fn block(&mut self, body: &[S]) -> Res<()> {
         for s in body {
-            if matches!(s.k, St::FuncDef(_) | St::Handler { .. } | St::Persist(_)) {
+            if matches!(s.k, St::FuncDef(_) | St::Handler { .. })
+                || (self.debug.is_none() && matches!(s.k, St::Persist(_)))
+            {
                 continue;
             }
             if s.line > 0 {
@@ -1478,6 +1531,12 @@ impl<'a> Gen<'a> {
                     let f = basename(if s.file.is_empty() { &self.file } else { &s.file });
                     let g = self.string(&f);
                     self.emit(format!("store ptr {}, ptr @pl_file", g));
+                }
+                if self.debug.is_some() {
+                    let file = basename(if s.file.is_empty() { &self.file } else { &s.file });
+                    let file = self.string(&file);
+                    let ours = s.file.is_empty() || s.file == self.file;
+                    self.call("void", "pl_debug_at", &format!("i32 {}, ptr {file}, i32 {}", s.line, i32::from(ours)));
                 }
             }
             self.stmt(s)?;
@@ -1825,6 +1884,7 @@ impl<'a> Gen<'a> {
                     rt = Some(r);
                 }
                 self.leave_tries(0);
+                self.debug_leave();
                 match value {
                     None => self.term("ret void"),
                     Some(v) => self.term(format!("ret {} {}", llt(rt.as_ref().unwrap()), v)),
@@ -1925,8 +1985,10 @@ impl<'a> Gen<'a> {
                 self.emit(format!("store {} {}, ptr %l.{}", llt(t), z, san(name)));
             }
         }
+        self.debug_frame(sig, &local_types);
         let b = sig.body.borrow().clone();
         self.block(&b)?;
+        self.debug_leave();
         match &ret {
             None => self.term("ret void"),
             Some(ret) => {
@@ -2132,11 +2194,8 @@ impl<'a> Gen<'a> {
         }
         let fname = self.string(&basename(&self.file));
         self.emit(format!("store ptr {}, ptr @pl_file", fname));
-        if !self.types.settings.is_empty() {
-            let names: Vec<_> = self.types.settings.iter().map(|name| format!("ptr {}", self.string(name))).collect();
-            let count = names.len();
-            self.extra.push(format!("@pl.settings = private constant [{} x ptr] [{}]", count, names.join(", ")));
-            self.emit(format!("call void @pl_check_settings(ptr @pl.settings, i32 {})", count));
+        if self.debug.is_none() {
+            self.check_settings();
         }
         for (name, _, t) in self.globals.clone() {
             let local = self.main_locals.contains(&name);
@@ -2147,14 +2206,29 @@ impl<'a> Gen<'a> {
             let z = self.zero(&t);
             self.emit(format!("store {} {}, ptr {}", llt(&t), z, place));
         }
+        if self.debug.is_some() {
+            self.debug_setup();
+            self.check_settings();
+        }
         let setup: Vec<S> = self.prog.iter().filter(|s| !matches!(s.k, St::Handler { .. } | St::FuncDef(_))).cloned().collect();
         self.block(&setup)?;
         let handlers: Vec<S> = self.prog.iter().filter(|s| matches!(s.k, St::Handler { .. }) && !is_job(s)).cloned().collect();
         if !handlers.is_empty() {
             self.bot_loop(&handlers)?;
         }
+        if self.debug.is_some() {
+            self.call("void", "pl_debug_end", "");
+        }
         self.term("ret i32 0");
         Ok(self.f.text())
+    }
+
+    fn check_settings(&mut self) {
+        if self.types.settings.is_empty() { return; }
+        let names: Vec<_> = self.types.settings.iter().map(|name| format!("ptr {}", self.string(name))).collect();
+        let count = names.len();
+        self.extra.push(format!("@pl.settings = private constant [{} x ptr] [{}]", count, names.join(", ")));
+        self.emit(format!("call void @pl_check_settings(ptr @pl.settings, i32 {})", count));
     }
 
     /// A site: rule threads work on requests (runtime/web.c), job threads on the schedule; main waits.
@@ -2247,7 +2321,7 @@ impl<'a> Gen<'a> {
             let mut rows = Vec::new();
             let stored = stored_lists(&self.prog);
             for (name, _, t) in self.globals.clone() {
-                if stored.contains(&name) {
+                if stored.contains(&name) || self.temp_names.contains(&name) {
                     continue;
                 }
                 let s = self.string(&name);
@@ -2355,6 +2429,13 @@ impl<'a> Gen<'a> {
         out.extend(self.extra.iter().cloned());
         out.push(String::new());
         out.push(DECLS.trim_end_matches('\n').to_string());
+        if self.debug.is_some() {
+            out.extend(["declare void @pl_debug_begin(ptr, i32, ptr, i32)",
+                        "declare void @pl_debug_enter(ptr, ptr, i32)",
+                        "declare void @pl_debug_leave()",
+                        "declare void @pl_debug_at(i32, ptr, i32)",
+                        "declare void @pl_debug_end()"].map(String::from));
+        }
         out.extend(self.cdecls.values().cloned());
         out.push(String::new());
         out.extend(fns);
@@ -2539,7 +2620,7 @@ fn is_web(prog: &[S]) -> bool {
     prog.iter().any(|s| crate::parser::is_web_rule(s))
 }
 
-fn runtime_objects(tc: &Toolchain, bot: bool, net: bool, web: bool, db: bool, py: bool, lto: bool) -> Res<Vec<PathBuf>> {
+fn runtime_objects(tc: &Toolchain, bot: bool, net: bool, web: bool, db: bool, py: bool, debug: bool, lto: bool) -> Res<Vec<PathBuf>> {
     let mut parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
     if lto {
         parts.push("-flto");
@@ -2572,6 +2653,9 @@ fn runtime_objects(tc: &Toolchain, bot: bool, net: bool, web: bool, db: bool, py
     }
     if py {
         sources.push("python.c");
+    }
+    if debug {
+        sources.push("debug.c");
     }
     let mut objs = Vec::new();
     for name in sources {
@@ -2766,6 +2850,37 @@ pub fn build_target(prog: &[S], types: &Types, file: &str, output: &Path, target
 
 pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let ir = emit(prog, types, file)?;
+    build_native(prog, &ir, output, false)
+}
+
+pub fn build_debug(prog: &[S], types: &Types, file: &str, source: &str, output: &Path) -> Res<()> {
+    let mut lines: Vec<_> = source.split('\n').map(|s| (s.trim().to_string(), String::new())).collect();
+    let mut here = true;
+    let main = format!("{}:", basename(file));
+    for row in crate::explain::explain(prog, types, file).lines() {
+        if let Some((line, reading)) = row.split_once(" | ") {
+            if !here { continue; }
+            let n = line.trim().parse::<usize>().unwrap_or(0);
+            if let Some((_, text)) = n.checked_sub(1).and_then(|i| lines.get_mut(i)) {
+                if !text.is_empty() { text.push('\n'); }
+                text.push_str(reading);
+            }
+        } else {
+            here = row == main;
+        }
+    }
+    let mut gen = Gen::new(prog, types, file);
+    gen.debug = Some(lines);
+    gen.main_locals.clear();
+    // The reference debugger can see the most recent values of rule temporaries. In this build
+    // rule bodies are serialized by the runtime, so those names can use regular global storage.
+    gen.globals = types.variables("global");
+    gen.temps.clear();
+    let ir = gen.module()?;
+    build_native(prog, &ir, output, true)
+}
+
+fn build_native(prog: &[S], ir: &str, output: &Path, debug: bool) -> Res<()> {
     let bot = is_bot(prog);
     let tc = Toolchain::find();
     let lto = tc.gc.is_none() && which("ld.lld");
@@ -2776,7 +2891,7 @@ pub fn build(prog: &[S], types: &Types, file: &str, output: &Path) -> Res<()> {
     let web = is_web(prog);
     let db = ir.contains("call ptr @pl_db_query(") || ir.contains("call ptr @pl_db_rows(");
     let py = ir.contains("call i64 @pl_py_call(");
-    let objs = runtime_objects(&tc, bot && !web, net, web, db, py, lto)?;
+    let objs = runtime_objects(&tc, bot && !web, net, web, db, py, debug, lto)?;
     let mut cmd = tc.command();
     cmd.arg("-O3");
     if lto {

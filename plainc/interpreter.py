@@ -1503,6 +1503,10 @@ class Interpreter:
                     try:
                         status, headers, text = interp.web_request(method, self.path, body, self.headers.get("Cookie", ""),
                                                                    self.headers, self.client_address[0])
+                    except ExitSignal:
+                        self.close_connection = True
+                        done.set()
+                        return
                     finally:
                         with ops.lock:
                             ops.busy -= 1
@@ -1657,6 +1661,9 @@ class Interpreter:
                             "text": "", "name": ""}
                 try:
                     self.run_block(job.body)
+                except ExitSignal:
+                    done.set()
+                    return
                 except EngError as err:
                     print(err.report(), file=sys.stderr, flush=True)
                     with self.operations.lock:
