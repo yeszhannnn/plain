@@ -1552,7 +1552,7 @@ with a setting is a compile error. Supply values through the process environment
 
 `check --json`, `explain`, `fmt`, `get`, the lock file and the answers of the two servers are the same for `plain` and the reference `engc.py`, whose `run` command uses its interpreter. The guide for AI agents is `AGENTS.md`. The tests check every example in it.
 
-For installations made with `install.sh`, `plain update` fetches the latest stable GitHub release for the
+On Linux and macOS, `plain update` fetches the latest stable GitHub release for an installation made with `install.sh` on the
 computer's platform. It verifies the SHA-256 and the version printed by the staged binary before replacing
 the installation directory. The existing launcher continues to point at that directory. Users who got
 Plain through a different installation method update through that method.
@@ -1569,7 +1569,11 @@ lookups are silent. `PLAIN_NO_UPDATE_CHECK=1` skips these lookups.
 - `try` works (setjmp/longjmp become WebAssembly exceptions). Work `at the same time` and `in the background` is done one item after another, which gives the same results; there is no garbage collector, so memory is given back when the program ends.
 - A program that fetches pages, serves a site, answers messages, uses a database, calls Python or C libraries, or runs other programs is refused with the reason.
 
-`plain build program.eng --target windows` makes `program.exe` for 64-bit Windows, cross-compiled with MinGW-w64 (`apt install mingw-w64`). It needs the Boehm GC built for MinGW: set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a` (build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`). The same limits as for WebAssembly apply for now. Thread-local memory is emulated (`-femulated-tls`, as GCC does on MinGW). CI builds every example this way and runs it on Windows, where all of them print the same as on Linux, except `dates`: Windows has no time zone database, so there only `"UTC"` and offsets like `"+05:00"` work.
+On Windows x64, install the native `plain.exe` with `install.ps1` in PowerShell or `install.sh` in Git Bash. The installation bundles Zig and Boehm GC. `plain run program.eng` runs the compiled program and `plain build program.eng` keeps `program.exe`. Rerun the installer to update.
+
+The current Windows runtime supports command-line programs. Sites, network access, databases, Python and C bindings, and launching other programs are outside its current support. Date conversions support UTC and numeric offsets on Windows.
+
+On Linux, `plain build program.eng --target windows` cross-compiles with MinGW-w64 (`apt install mingw-w64`). Set `PLAIN_WINDOWS_GC` to a folder with `include/gc.h` and `lib/libgc.a`. Build bdwgc with `./configure --host=x86_64-w64-mingw32 --enable-threads=posix --disable-shared --with-libatomic-ops=none`. The cross toolchain uses emulated thread-local storage. The native Windows release uses Zig and the Windows C runtime.
 
 ### 12.2 Deploy a site
 

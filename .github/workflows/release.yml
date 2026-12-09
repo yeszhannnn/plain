@@ -14,9 +14,12 @@ on:
     paths:
       - .github/workflows/release.yml
       - install.sh
+      - install.ps1
       - tools/build_gc.sh
       - compiler-rs/src/llvm.rs
       - compiler-rs/src/main.rs
+      - compiler-rs/src/parser.rs
+      - compiler-rs/src/pyfmt.rs
       - compiler-rs/src/update.rs
       - runtime/**
 
@@ -156,8 +159,86 @@ jobs:
           name: ${{ matrix.target }}
           path: plain-*.tar.gz*
 
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Build plain.exe
+        run: |
+          PLAIN_RELEASE_TAG="$VERSION" RUSTFLAGS="-C target-feature=+crt-static" \
+            cargo build --release --locked --manifest-path compiler-rs/Cargo.toml --target x86_64-pc-windows-msvc
+
+      - name: Prepare Zig and the GC
+        run: |
+          printf '%s\n' 'ziglang==0.14.1 --hash=sha256:e4f7e089a44d5ce34181853a90cdb8456e63c6640f5d44b844a117055326c375' > zig-requirements.txt
+          python -m pip install --only-binary=:all: --no-deps --require-hashes --target zig-wheel -r zig-requirements.txt
+          mv zig-wheel/ziglang zig
+          rm -rf zig/lib/libcxx zig/lib/libcxxabi zig/lib/tsan
+          curl -fsSL "https://github.com/ivmai/bdwgc/releases/download/v$GC_VERSION/gc-$GC_VERSION.tar.gz" -o gc.tar.gz
+          echo "$GC_SHA256  gc.tar.gz" | sha256sum -c -
+          tar xzf gc.tar.gz
+          sh tools/build_gc.sh --windows "gc-$GC_VERSION" gc ./zig/zig.exe cc -target x86_64-windows-gnu
+
+      - name: Pack the Windows release
+        run: |
+          name="plain-$VERSION-x86_64-windows"
+          mkdir -p "$name/bin" "$name/lib/plain" "dist/$VERSION"
+          cp compiler-rs/target/x86_64-pc-windows-msvc/release/plain.exe "$name/bin/"
+          mv zig "$name/lib/plain/zig"
+          mv gc "$name/lib/plain/gc"
+          cp README.md AGENTS.md SPEC.md LICENSE-MIT LICENSE-APACHE "$name/"
+          tar czf "dist/$VERSION/$name.tar.gz" "$name"
+          (cd "dist/$VERSION" && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+
+      - name: Install and exercise Plain on Windows
+        shell: powershell
+        run: |
+          $env:PLAIN_VERSION = $env:VERSION
+          $env:PLAIN_DOWNLOAD = ([Uri](Join-Path $PWD.Path 'dist')).AbsoluteUri
+          $env:PLAIN_HOME = Join-Path $env:RUNNER_TEMP 'Plain test install'
+          . ./install.ps1
+          $reported = plain --version
+          if ($LASTEXITCODE -ne 0) { throw 'Plain is not available on PATH' }
+          if ($env:VERSION -ne 'dev' -and $reported -notlike "plain $($env:VERSION.Substring(1)) *") {
+            throw 'The installed executable reports the wrong version.'
+          }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            New-Item -ItemType Directory -Path 'Plain sample app' | Out-Null
+            Set-Content -Encoding Ascii -Path 'Plain sample app/helpers.eng' -Value 'to greet a name, say "Hello," and then the name.'
+            Set-Content -Encoding Ascii -Path 'Plain sample app/hello.eng' -Value @'
+          use "helpers.eng".
+          try the following
+            greet "Windows".
+            fail with "Caught on Windows.".
+          if something goes wrong
+            say the error.
+          that's all.
+          '@
+            $example = Join-Path $PWD.Path 'Plain sample app\hello.eng'
+            $output = plain run $example
+            $expected = "Hello, Windows`nCaught on Windows."
+            if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -ne $expected) { throw 'plain run failed' }
+            plain build $example
+            if ($LASTEXITCODE -ne 0) { throw 'plain build failed' }
+            $output = & '.\Plain sample app\hello.exe'
+            if ($LASTEXITCODE -ne 0 -or ($output -join "`n") -ne $expected) { throw 'The native executable failed' }
+          } finally { Pop-Location }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: x86_64-windows
+          path: dist/${{ env.VERSION }}/*.tar.gz*
+
   publish:
-    needs: build
+    needs: [build, build-windows]
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-24.04
     steps:
@@ -170,10 +251,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "Plain $GITHUB_REF_NAME" \
-            --notes "Install with one command (Linux and macOS):
+            --notes "Install on Linux, macOS or Windows with Git Bash:
 
           \`\`\`
           curl -fsSL https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.sh | sh
           \`\`\`
 
-          Each archive holds plain with its own C compiler (Zig $ZIG_VERSION) and garbage collector (bdwgc $GC_VERSION), so nothing else needs installing."
+          On Windows x64 with PowerShell, run:
+
+          \`\`\`powershell
+          irm https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/install.ps1 | iex
+          \`\`\`
+
+          Each archive includes its own C compiler (Zig $ZIG_VERSION) and garbage collector (bdwgc $GC_VERSION). See the language reference for Windows program support."

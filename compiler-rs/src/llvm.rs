@@ -2708,14 +2708,14 @@ fn platform_ir(ir: &str, target: &str) -> Res<String> {
     for (call, what) in PLATFORM_LIMITS {
         if ir.contains(call) {
             let name = if target == "windows" { "Windows" } else { "WebAssembly" };
-            return Err(EngError::new(
-                format!(
-                    "This program can't be built for {}: it would {}, and {} programs can't. Build it without --target to run it on this computer.",
-                    name, what, name
-                ),
-                0,
-                "",
-            ));
+            let hint = if target == "windows" && cfg!(windows) {
+                " Build this program on Linux or macOS."
+            } else {
+                " Build it without --target to run it on this computer."
+            };
+            return Err(EngError::new(format!(
+                "This program can't be built for {name}: it would {what}, and {name} programs can't.{hint}"
+            ), 0, ""));
         }
     }
     if target == "windows" {
@@ -2740,18 +2740,26 @@ fn platform_ir(ir: &str, target: &str) -> Res<String> {
 
 const WINDOWS_SOURCES: [&str; 10] = ["core.c", "text.c", "list.c", "map.c", "files.c", "json.c", "crypto.c", "pattern.c", "time.c", "jsonpath.c"];
 
-/// A Windows program, cross-compiled with MinGW-w64 and the Boehm GC built for it (PLAIN_WINDOWS_GC).
-fn build_windows(ir: &str, output: &Path) -> Res<()> {
-    let gc = std::env::var("PLAIN_WINDOWS_GC").unwrap_or_default();
-    if gc.is_empty() || !Path::new(&gc).join("lib").join("libgc.a").exists() {
+/// Use the bundled Zig and GC on Windows, or the existing MinGW cross toolchain.
+fn build_windows(ir: &str, output: &Path, debug: bool) -> Res<()> {
+    let tc = if cfg!(windows) { Toolchain::find() } else {
+        Toolchain { cc: vec!["clang".into()], gc: None }
+    };
+    let bundled = tc.gc.is_some();
+    let gc = tc.gc.clone().or_else(|| std::env::var_os("PLAIN_WINDOWS_GC").map(PathBuf::from))
+        .filter(|p| p.join("lib/libgc.a").is_file());
+    let Some(gc) = gc else {
         return Err(EngError::new(
             "To build for Windows I need the Boehm GC built for MinGW-w64: set PLAIN_WINDOWS_GC to the folder that has include/gc.h and lib/libgc.a (see SPEC section 12).",
             0,
             "",
         ));
-    }
-    // the objects are built with -femulated-tls (see below), so a cache made without it is not used
-    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).chain([gc.as_str(), "-femulated-tls"]).collect();
+    };
+    let toolchain = tc.key();
+    let gc_path = gc.to_string_lossy();
+    let tls = if bundled { "-fno-emulated-tls" } else { "-femulated-tls" };
+    let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s])
+        .chain([gc_path.as_ref(), &toolchain, tls]).collect();
     let cache = std::env::temp_dir().join(format!("plain-runtime-rs-windows-{}", hash(&parts)));
     for (name, src) in RUNTIME {
         let p = cache.join(name);
@@ -2762,29 +2770,33 @@ fn build_windows(ir: &str, output: &Path) -> Res<()> {
             std::fs::write(&p, src).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
         }
     }
-    let inc = format!("{}/include", gc);
-    // thread-local memory is emulated, as GCC does on MinGW: clang's own kind, linked by GNU ld, crashes on Windows
-    let flags = ["--target=x86_64-w64-mingw32", "-femulated-tls", "-D__USE_MINGW_ANSI_STDIO=1", "-I", inc.as_str(), "-O2"];
+    // The cross toolchain uses emulated TLS with GNU ld. Zig supplies native TLS and UCRT's setjmp.
+    let target = if bundled { ["-target", "x86_64-windows-gnu"].as_slice() } else { ["--target=x86_64-w64-mingw32"].as_slice() };
+    let flags = [tls, "-D__USE_MINGW_ANSI_STDIO=1", "-DGC_WIN32_PTHREADS", "-O2"];
     let mut objs = Vec::new();
-    for name in WINDOWS_SOURCES {
+    for name in WINDOWS_SOURCES.into_iter().chain(debug.then_some("debug.c")) {
         let obj = cache.join(format!("{}.o", &name[..name.len() - 2]));
         if !obj.exists() {
             let tmp = cache.join(format!("{}.{}.tmp", name, std::process::id()));
-            run(Command::new("clang").args(flags).arg("-I").arg(&cache).arg("-c").arg(cache.join(name)).arg("-o").arg(&tmp))?;
+            run(tc.command().args(target).args(flags).arg("-I").arg(gc.join("include"))
+                .arg("-I").arg(&cache).arg("-c").arg(cache.join(name)).arg("-o").arg(&tmp))?;
             std::fs::rename(&tmp, &obj).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
         }
         objs.push(obj);
     }
     let dir = temp_dir("build");
     let ll = dir.join("out.ll");
-    std::fs::write(&ll, ir).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
-    let r = run(Command::new("clang")
+    let ir = if bundled { std::borrow::Cow::Owned(ir.replace("@_setjmp(", "@__intrinsic_setjmpex(")) }
+        else { std::borrow::Cow::Borrowed(ir) };
+    std::fs::write(&ll, ir.as_bytes()).map_err(|e| EngError::new(e.to_string(), 0, ""))?;
+    let r = run(tc.command()
+        .args(target)
         .args(flags)
         .arg("-Wno-override-module")
         .arg(&ll)
         .args(&objs)
         .arg("-L")
-        .arg(format!("{}/lib", gc))
+        .arg(gc.join("lib"))
         .args(["-static", "-lgc", "-lbcrypt", "-lpthread", "-lm", "-o"])
         .arg(output));
     let _ = std::fs::remove_dir_all(&dir);
@@ -2795,7 +2807,7 @@ fn build_windows(ir: &str, output: &Path) -> Res<()> {
 fn build_for(ir: &str, target: &str, output: &Path) -> Res<()> {
     let ir = platform_ir(ir, target)?;
     if target == "windows" {
-        return build_windows(&ir, output);
+        return build_windows(&ir, output, false);
     }
     let parts: Vec<&str> = RUNTIME.iter().flat_map(|(n, s)| [*n, *s]).collect();
     let cache = std::env::temp_dir().join(format!("plain-runtime-rs-{}-{}", target, hash(&parts)));
@@ -2885,6 +2897,9 @@ pub fn build_debug(prog: &[S], types: &Types, file: &str, source: &str, output: 
 }
 
 fn build_native(prog: &[S], ir: &str, output: &Path, debug: bool) -> Res<()> {
+    if cfg!(windows) {
+        return build_windows(&platform_ir(ir, "windows")?, output, debug);
+    }
     let bot = is_bot(prog);
     let tc = Toolchain::find();
     let lto = tc.gc.is_none() && which("ld.lld");

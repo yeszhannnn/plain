@@ -22,11 +22,19 @@
 
 ## Quick start
 
-Install Plain on **Linux or macOS** (x86‑64 or ARM64). The release includes a C compiler and garbage collector. On Windows, use [WSL](https://learn.microsoft.com/windows/wsl/install).
+Install Plain on **Linux or macOS** (x86‑64 or ARM64), or on **Windows x64** from Git Bash. The release includes a C compiler and garbage collector.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh
 ```
+
+On **Windows x64** you can also install directly from PowerShell.
+
+```powershell
+irm https://raw.githubusercontent.com/yeszhannnn/plain/main/install.ps1 | iex
+```
+
+The Windows release runs `plain.exe` directly. See [Windows program support](SPEC.md#121-other-platforms).
 
 Open a new terminal, then create and run your first program.
 
@@ -39,12 +47,14 @@ plain run hello.eng
 Hello, world
 ```
 
+In PowerShell, create the file with `'say "Hello, world".' | Set-Content -Encoding Ascii hello.eng`, then use the same `plain run hello.eng` command.
+
 Use `plain build hello.eng -o hello` to keep the native executable, or `plain check hello.eng` to check it without building.
 
 <details>
 <summary>Update Plain or build from source</summary>
 
-Release installations that include the updater can run `plain update`. If your version predates the command, repeat the install command after a release that includes it is published. `plain run` and `plain check` can show a release notice at most once every 24 hours. Set `PLAIN_NO_UPDATE_CHECK=1` to disable it.
+On Linux and macOS, release installations that include the updater can run `plain update`. If your version predates the command, repeat the install command after a release that includes it is published. `plain run` and `plain check` can show a release notice at most once every 24 hours. Set `PLAIN_NO_UPDATE_CHECK=1` to disable it. On Windows, rerun the installer to update.
 
 For the source build, install Rust. For native programs also install Clang, LLD, and Boehm GC. On Ubuntu or Debian use `sudo apt install clang lld libgc-dev`. On macOS install the Xcode command-line tools and `brew install bdw-gc`, then set `CPATH="$(brew --prefix)/include"` and `LIBRARY_PATH="$(brew --prefix)/lib"`.
 

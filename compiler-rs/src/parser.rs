@@ -3819,6 +3819,9 @@ pub fn starts_with_word(text: &str, words: &[&str]) -> bool {
 }
 
 pub fn dirname(path: &str) -> String {
+    if cfg!(windows) {
+        return std::path::Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+    }
     match path.rfind('/') {
         Some(0) => "/".into(),
         Some(i) => path[..i].to_string(),
@@ -3827,6 +3830,9 @@ pub fn dirname(path: &str) -> String {
 }
 
 pub fn join_path(dir: &str, name: &str) -> String {
+    if cfg!(windows) {
+        return std::path::Path::new(dir).join(name).to_string_lossy().into_owned();
+    }
     if name.starts_with('/') || dir.is_empty() {
         name.to_string()
     } else if dir.ends_with('/') {
@@ -3838,6 +3844,9 @@ pub fn join_path(dir: &str, name: &str) -> String {
 
 /// os.path.abspath: absolute, with "." and ".." folded away (symbolic links are not followed).
 pub fn abspath(path: &str) -> String {
+    if cfg!(windows) {
+        return std::path::absolute(path).map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| path.into());
+    }
     let full = if path.starts_with('/') {
         path.to_string()
     } else {

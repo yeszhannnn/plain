@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install plain with one command (Linux or macOS):
+# Install plain with one command (Linux, macOS, or Windows with Git Bash):
 #
 #   curl -fsSL https://raw.githubusercontent.com/yeszhannnn/plain/main/install.sh | sh
 #
@@ -25,7 +25,11 @@ fi
 case "$(uname -s)" in
   Linux) os=linux ;;
   Darwin) os=macos ;;
-  *) echo "plain has builds for Linux and macOS. On Windows use WSL." >&2; exit 1 ;;
+  MINGW* | MSYS* | CYGWIN*)
+    exec powershell.exe -NoProfile -NonInteractive -Command \
+      '$ErrorActionPreference = "Stop"; Invoke-Expression ((Invoke-WebRequest -UseBasicParsing "https://raw.githubusercontent.com/yeszhannnn/plain/main/install.ps1").Content)'
+    ;;
+  *) echo "Plain has builds for Linux, macOS, and 64-bit Windows." >&2; exit 1 ;;
 esac
 case "$(uname -m)" in
   x86_64 | amd64) arch=x86_64 ;;

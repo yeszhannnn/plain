@@ -230,6 +230,7 @@ fn main() {
                 _ => match target.as_deref() {
                     Some("wasm") => format!("{}.wasm", base),
                     Some(_) => format!("{}.exe", base),
+                    None if cfg!(windows) => format!("{}.exe", base),
                     None => base,
                 },
             };
@@ -243,7 +244,8 @@ fn main() {
         _ => {
             // run: build into a temporary folder and start it, like "go run"
             let dir = llvm::temp_dir("run");
-            let exe = dir.join(pyfmt::basename(path.strip_suffix(".eng").unwrap_or(path)));
+            let name = pyfmt::basename(path.strip_suffix(".eng").unwrap_or(path));
+            let exe = if cfg!(windows) { dir.join(format!("{name}.exe")) } else { dir.join(name) };
             let built = if cmd == "debug" {
                 let source = std::fs::read_to_string(path)
                     .map_err(|_| EngError::new(format!("I can't find the file {}.", path), 0, ""));

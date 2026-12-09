@@ -142,5 +142,8 @@ pub fn close_match(word: &str, pool: &[String], cutoff: f64) -> Option<String> {
 
 /// os.path.basename
 pub fn basename(path: &str) -> String {
+    #[cfg(windows)]
+    return path.rsplit(['/', '\\']).next().unwrap_or("").to_string();
+    #[cfg(not(windows))]
     path.rsplit('/').next().unwrap_or("").to_string()
 }
