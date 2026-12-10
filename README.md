@@ -29,13 +29,14 @@
 <p align="center">
   <strong><a href="AGENTS.md">Learn to write Plain</a></strong> ·
   <a href="#dispatch">Dispatch demo</a> ·
+  <a href="#more-examples">More examples</a> ·
   <a href="#install">Install</a> ·
   <a href="site/README.md">Docs &amp; playground</a>
 </p>
 
 ## Dispatch
 
-Dispatch is a delivery operations console for a local fleet. Dispatchers create jobs, assign couriers by zone, and track each delivery through to completion. Read-only observers see the same board update as jobs move.
+Dispatch is a delivery operations console for a local fleet. Dispatchers create jobs, assign couriers by zone, and track each delivery through to completion. The Plain server saves deliveries in SQLite and pushes updates to open boards, including those of read-only observers.
 
 <p align="center">
   <a href=".github/readme/dispatch-board.png"><img alt="Dispatch board with four status counts and the active deliveries, including customer, zone, time window, courier, and status" src=".github/readme/dispatch-board.png" width="936"></a>
@@ -88,6 +89,16 @@ Create an account on a fresh database to become the dispatcher. Open **New deliv
 
 Plain uses defined English sentence patterns. Use `plain check` to check a draft and `plain explain` to see how the compiler interprets each sentence. [Writing guide](AGENTS.md)
 
+## More examples
+
+**Budget** calculates December spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
+
+<p align="center">
+  <img alt="Budget on mobile at left and the Habits desktop dashboard at right" src=".github/readme/budget-habits.png" width="860">
+</p>
+
+[Budget source](examples/apps/budget.eng) · [Full mobile screenshot](.github/readme/budget-mobile.png) · [Habits source](examples/apps/habits.eng) · [Full desktop screenshot](.github/readme/habits.png)
+
 ## Install
 
 Install Plain on **Linux or macOS** (x86‑64 or ARM64), or on **Windows x64** from Git Bash. The release includes a C compiler and garbage collector.
@@ -132,15 +143,7 @@ See [releases](https://github.com/yeszhannnn/plain/releases) and [other build ta
 The language also includes [exact money](examples/money.eng), [date and time conversions](examples/dates.eng), [parallel work](examples/parallel.eng), and [calls into C and Python](examples/bridge.eng). Browse the [examples](examples/) or jump to the [app reference](SPEC.md#974-apps).
 
 <details>
-<summary>More web app examples</summary>
-
-**Budget** calculates December spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
-
-<p align="center">
-  <img alt="Budget on mobile at left and the Habits desktop dashboard at right" src=".github/readme/budget-habits.png" width="860">
-</p>
-
-[Budget source](examples/apps/budget.eng) · [Full mobile screenshot](.github/readme/budget-mobile.png) · [Habits source](examples/apps/habits.eng) · [Full desktop screenshot](.github/readme/habits.png)
+<summary>Studio scheduling demo</summary>
 
 **Studio** shows class availability and lets visitors book a spot. Each booking updates the availability shown to other visitors.
 
