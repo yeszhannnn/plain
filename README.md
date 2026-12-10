@@ -33,51 +33,57 @@
   <a href="site/README.md">Docs &amp; playground</a>
 </p>
 
-## From an English description to a web app
+## Build a shared reading list
 
-This small version of December Budget defines two screens and what happens when you save a purchase. The server writes the purchase to SQLite and makes it available as JSON.
+Add a book and it appears on the same page. Plain stores the list in SQLite and serves it as JSON at `/api/books`.
 
 ```plain
-the app is called "December Budget".
-the app uses a dark theme with the accent color amber.
-the navigation bar has "Overview" and "Add".
+the app is called "Reading List".
+the app uses a light theme with the accent color violet.
 
-a purchase has a name and an amount (number).
-the app keeps purchases in the database "budget.db".
+a book has a title.
+the app keeps books in the database "reading-list.db".
+add a new book with title "The Hobbit" to the books.
+add a new book with title "Piranesi" to the books.
 
-on the "Overview" screen
-  show a heading "December".
-  show a stat "Purchases" with the number of items in the purchases.
-  show a table of the purchases with the columns name and amount.
+on the "Books" screen
+  show a heading "Reading List".
+  show a text box "Book title" as their draft, required.
+  show a button "Add book".
+  for every book in the books, show a card with the title of book.
 that's all.
 
-on the "Add" screen
-  show a heading "Add a purchase".
-  show a text box "Purchase" as their entry, required.
-  show a number box "Amount (₸)" as their amount, required.
-  show a button "Save purchase".
+when someone taps "Add book"
+  add a new book with title their draft to the books.
+  set their draft to "".
 that's all.
 
-when someone taps "Save purchase"
-  add a new purchase with name their entry and amount their amount to the purchases.
-  go to the "Overview" screen.
-that's all.
-
-the app answers "/api/purchases" with the purchases as json.
+the app answers "/api/books" with the books as json.
 ```
 
 Plain supports defined English sentence patterns. Follow the writing guide or share it with your coding agent. Use `plain check` to catch syntax and wiring problems and `plain explain` to see how Plain read a sentence. [Writing guide](AGENTS.md)
+
+### Run the example
+
+On Linux or macOS, install Plain below, clone the repository, and run the example.
+
+```bash
+git clone https://github.com/yeszhannnn/plain.git
+cd plain
+plain run examples/apps/reading-list.eng
+```
+
+Open the app and add a title. The books stay in the list after you restart the server. [App](http://localhost:8080) · [JSON API](http://localhost:8080/api/books) · [Source](examples/apps/reading-list.eng)
 
 ## Examples
 
 **December Budget** calculates monthly spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
 
 <p align="center">
-  <a href=".github/readme/budget-mobile.png"><img alt="December Budget on mobile with spending totals, a category chart, and bottom navigation" src=".github/readme/budget-mobile.png" width="218"></a>
-  <a href=".github/readme/habits.png"><img alt="Habits dashboard showing two of four habits complete, with a progress ring and habit cards" src=".github/readme/habits.png" width="646"></a>
+  <img alt="December Budget on mobile at left and the Habits desktop dashboard at right" src=".github/readme/budget-habits.png" width="860">
 </p>
 
-[December Budget source](examples/apps/budget.eng) · [Habits source](examples/apps/habits.eng)
+[December Budget source](examples/apps/budget.eng) · [Full mobile screenshot](.github/readme/budget-mobile.png) · [Habits source](examples/apps/habits.eng) · [Full desktop screenshot](.github/readme/habits.png)
 
 **Studio** shows class availability and lets visitors book a spot. Each booking updates the availability shown to other visitors.
 
@@ -86,18 +92,6 @@ Plain supports defined English sentence patterns. Follow the writing guide or sh
 </p>
 
 [Studio source](examples/apps/studio.eng)
-
-### Run December Budget
-
-On Linux or macOS, install Plain below, then run the full example with sample purchases and a spending chart.
-
-```bash
-git clone https://github.com/yeszhannnn/plain.git
-cd plain
-plain run examples/apps/budget.eng
-```
-
-Open the dashboard and use **Add** to save a purchase. The same server publishes the saved records and an OpenAPI schema. [Dashboard](http://localhost:8080) · [JSON records](http://localhost:8080/api/purchases) · [OpenAPI schema](http://localhost:8080/openapi.json)
 
 ## Install
 
@@ -136,7 +130,7 @@ See [releases](https://github.com/yeszhannnn/plain/releases) and [other build ta
 
 | Use case | Start with | What it demonstrates |
 | --- | --- | --- |
-| Web app | [December Budget](examples/apps/budget.eng) or [Team](examples/apps/team.eng) | Screens, forms, persistence, and account roles |
+| Web app | [Reading List](examples/apps/reading-list.eng) or [Team](examples/apps/team.eng) | Screens, forms, persistence, and account roles |
 | Website or API | [Notes](examples/web/notes.eng) or [Shards API](examples/apps/api.eng) | HTTP routes, SQLite, templates, and generated OpenAPI docs |
 | Command-line tool | [Word count](examples/wordcount.eng) or [Library](examples/library.eng) | Arguments, files, records, sorting, and filtering |
 

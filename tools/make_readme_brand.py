@@ -56,14 +56,22 @@ def line(draw, points, color, width=1):
     draw.line([px(*point) for point in points], fill=color, width=width * SCALE)
 
 
-def label(draw, x, y, value, size, color, style="regular"):
+def font(size, style):
     face = {
         "regular": "open-sans/OpenSans-Regular.ttf",
         "bold": "open-sans/OpenSans-Bold.ttf",
         "mono": "dejavu/DejaVuSansMono.ttf",
     }[style]
-    font = ImageFont.truetype(FONTS / face, size * SCALE)
-    draw.text(px(x, y), value, font=font, fill=color, anchor="lt")
+    return ImageFont.truetype(FONTS / face, size * SCALE)
+
+
+def text_height(value, size, style):
+    _, top, _, bottom = font(size, style).getbbox(value, anchor="lt")
+    return (bottom - top) / SCALE
+
+
+def label(draw, x, y, value, size, color, style="regular"):
+    draw.text(px(x, y), value, font=font(size, style), fill=color, anchor="lt")
 
 
 def logo(size):
@@ -93,8 +101,10 @@ def banner(theme):
     draw = ImageDraw.Draw(image)
     panel(draw, (0, 0, width - 1, height - 1), 21, None, theme["border"])
 
-    image.alpha_composite(logo(82), px(54, 49))
-    label(draw, 152, 51, "Plain", 77, theme["ink"], "bold")
+    logo_y, logo_size = 49, 82
+    image.alpha_composite(logo(logo_size), px(54, logo_y))
+    wordmark_y = logo_y + (logo_size - text_height("Plain", 77, "bold")) / 2
+    label(draw, 152, wordmark_y, "Plain", 77, theme["ink"], "bold")
     label(draw, 57, 154, "Build full-stack apps in English.", 22, theme["muted"])
 
     for y in range(28, 207, 13):
@@ -106,21 +116,24 @@ def banner(theme):
     draw.rectangle(px(673, 63, 883, 64), fill=theme["border"])
     for x in (685, 696, 707):
         draw.ellipse(px(x, 47, x + 5, 52), fill=theme["border"])
-    panel(draw, (714, 103, 865, 127), 5, theme["subtle"])
-    panel(draw, (714, 135, 865, 173), 5, theme["subtle"])
-    label(draw, 713, 78, "December Budget", 14, theme["ink"], "bold")
-    label(draw, 726, 110, "Spent", 9, theme["muted"], "bold")
-    label(draw, 801, 109, "275,000", 9, theme["ink"], "bold")
-    for y, bar_width in [(142, 79), (152, 46), (162, 29)]:
-        panel(draw, (737, y, 848, y + 4), 2, theme["border"])
-        panel(draw, (737, y, 737 + bar_width, y + 4), 2, theme["violet"])
+    label(draw, 713, 78, "Reading List", 14, theme["ink"], "bold")
+    panel(draw, (714, 103, 804, 124), 4, theme["surface"], theme["border"])
+    label(draw, 721, 109, "Book title", 9, theme["muted"])
+    panel(draw, (809, 103, 865, 124), 4, theme["violet_surface"])
+    label(draw, 817, 109, "Add book", 9, theme["violet"], "bold")
+    for y, book in ((133, "The Hobbit"), (156, "Piranesi")):
+        panel(draw, (714, y, 865, y + 19), 4, theme["subtle"])
+        panel(draw, (721, y + 5, 728, y + 14), 2, theme["violet"])
+        label(draw, 735, y + 5, book, 9, theme["ink"], "bold")
 
-    panel(draw, (434, 73, 690, 188), 12, theme["surface"], theme["border"])
-    label(draw, 452, 86, "budget.eng", 10, theme["muted"], "mono")
-    line(draw, ((435, 106), (689, 106)), theme["border"])
-    label(draw, 452, 119, 'the app is called "December Budget".', 10, theme["violet"], "mono")
-    label(draw, 452, 141, 'on the "Overview" screen', 10, theme["ink"], "mono")
-    label(draw, 465, 161, 'show a heading "December".', 10, theme["ink"], "mono")
+    panel(draw, (434, 56, 690, 188), 12, theme["surface"], theme["border"])
+    label(draw, 452, 69, "reading-list.eng", 10, theme["muted"], "mono")
+    line(draw, ((435, 89), (689, 89)), theme["border"])
+    label(draw, 452, 101, 'the app is called "Reading List".', 10, theme["violet"], "mono")
+    label(draw, 452, 120, 'on the "Books" screen', 10, theme["ink"], "mono")
+    label(draw, 465, 135, 'show a heading "Reading List".', 10, theme["ink"], "mono")
+    label(draw, 465, 150, 'show a button "Add book".', 10, theme["ink"], "mono")
+    label(draw, 452, 165, "that's all.", 10, theme["ink"], "mono")
     panel(draw, (682, 126, 707, 150), 6, theme["violet_surface"], theme["border"])
     line(draw, ((688, 138), (701, 138)), theme["violet"], 2)
     line(draw, ((697, 134), (701, 138), (697, 142)), theme["violet"], 2)
@@ -133,10 +146,15 @@ def capability(theme, accent, title, detail, icon):
     draw = ImageDraw.Draw(image)
     color = theme[accent]
     panel(draw, (0, 2, width - 1, height - 3), 10, theme["surface"], theme["border"])
-    panel(draw, (9, 8, 42, 41), 7, theme[f"{accent}_surface"])
+    icon_top, icon_bottom = 8, 41
+    panel(draw, (9, icon_top, 42, icon_bottom), 7, theme[f"{accent}_surface"])
     icon(draw, color)
-    label(draw, 51, 8, title, 10, color, "bold")
-    label(draw, 51, 22, detail, 14, theme["ink"], "bold")
+    title_height = text_height(title, 10, "bold")
+    detail_height = text_height(detail, 14, "bold")
+    gap = 5
+    title_y = (icon_top + icon_bottom - title_height - gap - detail_height) / 2
+    label(draw, 51, title_y, title, 10, color, "bold")
+    label(draw, 51, title_y + title_height + gap, detail, 14, theme["ink"], "bold")
     return image
 
 
@@ -159,9 +177,24 @@ def check_icon(draw, color):
     line(draw, ((23, 23), (27, 27), (35, 18)), color, 2)
 
 
+def gallery_pair():
+    height, gutter = px(385, 10)
+    screenshots = []
+    for name in ("budget-mobile.png", "habits.png"):
+        with Image.open(ASSETS / name) as original:
+            width = round(original.width * height / original.height)
+            screenshots.append(original.resize((width, height), Image.Resampling.LANCZOS))
+    phone, desktop = screenshots
+    pair = Image.new("RGBA", (phone.width + gutter + desktop.width, height))
+    pair.paste(phone, (0, 0))
+    pair.paste(desktop, (phone.width + gutter, 0))
+    return pair
+
+
 if __name__ == "__main__":
     ASSETS.mkdir(parents=True, exist_ok=True)
     logo(120).save(ASSETS / "plain-logo.png", optimize=True)
+    gallery_pair().save(ASSETS / "budget-habits.png", optimize=True)
     for mode, theme in THEMES.items():
         banner(theme).save(ASSETS / f"plain-{mode}.png", optimize=True)
         for slug, accent, title, detail, icon in (
