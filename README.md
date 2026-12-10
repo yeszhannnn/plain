@@ -28,70 +28,65 @@
 
 <p align="center">
   <strong><a href="AGENTS.md">Learn to write Plain</a></strong> ·
-  <a href="#examples">Examples</a> ·
+  <a href="#dispatch">Dispatch demo</a> ·
   <a href="#install">Install</a> ·
   <a href="site/README.md">Docs &amp; playground</a>
 </p>
 
-## Build a shared reading list
+## Dispatch
 
-Add a book and it appears on the same page. Plain stores the list in SQLite and serves it as JSON at `/api/books`.
+Dispatch is a delivery operations console for a local fleet. Dispatchers create jobs, assign couriers by zone, and track each delivery through to completion. Read-only observers see the same board update as jobs move.
+
+<p align="center">
+  <a href=".github/readme/dispatch-board.png"><img alt="Dispatch board with four status counts and the active deliveries, including customer, zone, time window, courier, and status" src=".github/readme/dispatch-board.png" width="936"></a>
+</p>
+
+### Assigning a courier in Plain
+
+This excerpt defines who can assign a courier, where the delivery is stored, and what happens when the dispatcher clicks **Assign courier**. The server checks the zone and current status before saving. [Full Dispatch source](examples/apps/dispatch.eng)
 
 ```plain
-the app is called "Reading List".
-the app uses a light theme with the accent color violet.
+the app is called "Dispatch".
 
-a book has a title.
-the app keeps books in the database "reading-list.db".
-add a new book with title "The Hobbit" to the books.
-add a new book with title "Piranesi" to the books.
+the app has accounts with the roles "dispatcher" and "observer".
+only someone whose role is "dispatcher" can tap "Assign courier".
 
-on the "Books" screen
-  show a heading "Reading List".
-  show a text box "Book title" as their draft, required.
-  show a button "Add book".
-  for every book in the books, show a card with the title of book.
+a delivery has a reference, a customer, a zone, a time window, parcels (number), a courier and a status.
+the app keeps deliveries in the database "dispatch.db".
+
+when someone taps "Assign courier"
+  set selected to their central.
+  if the zone of delivery is "North", set selected to their north.
+  if the zone of delivery is "South", set selected to their south.
+  set matches to every candidate in drivers where the name of candidate is selected and
+    the zone of candidate is the zone of delivery.
+  if the status of delivery is "Unassigned" and matches is not empty
+    set the courier of delivery to selected.
+    set the status of delivery to "Assigned".
+    show a popup "Courier assigned".
+  otherwise
+    show a popup "This delivery must be unassigned and the courier must cover its zone.".
+  that's all.
 that's all.
-
-when someone taps "Add book"
-  add a new book with title their draft to the books.
-  set their draft to "".
-that's all.
-
-the app answers "/api/books" with the books as json.
 ```
 
-Plain supports defined English sentence patterns. Follow the writing guide or share it with your coding agent. Use `plain check` to catch syntax and wiring problems and `plain explain` to see how Plain read a sentence. [Writing guide](AGENTS.md)
+<p align="center">
+  <a href=".github/readme/dispatch-delivery.png"><img alt="Dispatch delivery detail for Fable Pharmacy with its time window, parcel count, and courier assignment form" src=".github/readme/dispatch-delivery.png" width="936"></a>
+</p>
 
-### Run the example
+### Run Dispatch
 
-On Linux or macOS, install Plain below, clone the repository, and run the example.
+On Linux or macOS, install Plain below, then run the example.
 
 ```bash
 git clone https://github.com/yeszhannnn/plain.git
 cd plain
-plain run examples/apps/reading-list.eng
+plain run examples/apps/dispatch.eng
 ```
 
-Open the app and add a title. The books stay in the list after you restart the server. [App](http://localhost:8080) · [JSON API](http://localhost:8080/api/books) · [Source](examples/apps/reading-list.eng)
+Create an account on a fresh database to become the dispatcher. Open **New delivery**, fill in the job, then open it from the board and assign a courier. Later sign-ups get the observer role. [Open Dispatch](http://localhost:8080)
 
-## Examples
-
-**December Budget** calculates monthly spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
-
-<p align="center">
-  <img alt="December Budget on mobile at left and the Habits desktop dashboard at right" src=".github/readme/budget-habits.png" width="860">
-</p>
-
-[December Budget source](examples/apps/budget.eng) · [Full mobile screenshot](.github/readme/budget-mobile.png) · [Habits source](examples/apps/habits.eng) · [Full desktop screenshot](.github/readme/habits.png)
-
-**Studio** shows class availability and lets visitors book a spot. Each booking updates the availability shown to other visitors.
-
-<p align="center">
-  <a href=".github/readme/studio.png"><img alt="Studio class schedule with four classes labeled Open, Few spots, or Full" src=".github/readme/studio.png" width="868"></a>
-</p>
-
-[Studio source](examples/apps/studio.eng)
+Plain uses defined English sentence patterns. Use `plain check` to check a draft and `plain explain` to see how the compiler interprets each sentence. [Writing guide](AGENTS.md)
 
 ## Install
 
@@ -130,11 +125,32 @@ See [releases](https://github.com/yeszhannnn/plain/releases) and [other build ta
 
 | Use case | Start with | What it demonstrates |
 | --- | --- | --- |
-| Web app | [Reading List](examples/apps/reading-list.eng) or [Team](examples/apps/team.eng) | Screens, forms, persistence, and account roles |
+| Web app | [Dispatch](examples/apps/dispatch.eng) or [Stratus](examples/apps/stratus.eng) | Live dashboards, record workflows, SQLite, and account roles |
 | Website or API | [Notes](examples/web/notes.eng) or [Shards API](examples/apps/api.eng) | HTTP routes, SQLite, templates, and generated OpenAPI docs |
 | Command-line tool | [Word count](examples/wordcount.eng) or [Library](examples/library.eng) | Arguments, files, records, sorting, and filtering |
 
 The language also includes [exact money](examples/money.eng), [date and time conversions](examples/dates.eng), [parallel work](examples/parallel.eng), and [calls into C and Python](examples/bridge.eng). Browse the [examples](examples/) or jump to the [app reference](SPEC.md#974-apps).
+
+<details>
+<summary>More web app examples</summary>
+
+**Budget** calculates December spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
+
+<p align="center">
+  <img alt="Budget on mobile at left and the Habits desktop dashboard at right" src=".github/readme/budget-habits.png" width="860">
+</p>
+
+[Budget source](examples/apps/budget.eng) · [Full mobile screenshot](.github/readme/budget-mobile.png) · [Habits source](examples/apps/habits.eng) · [Full desktop screenshot](.github/readme/habits.png)
+
+**Studio** shows class availability and lets visitors book a spot. Each booking updates the availability shown to other visitors.
+
+<p align="center">
+  <a href=".github/readme/studio.png"><img alt="Studio class schedule with four classes labeled Open, Few spots, or Full" src=".github/readme/studio.png" width="868"></a>
+</p>
+
+[Studio source](examples/apps/studio.eng)
+
+</details>
 
 ## Tools
 

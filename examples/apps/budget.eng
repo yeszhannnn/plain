@@ -1,6 +1,6 @@
 Note: A shared December budget with example purchases. Run this app in a folder where it can create budget.db.
 
-the app is called "December Budget".
+the app is called "Budget".
 the app uses a dark theme with the accent color amber.
 the app uses outlined cards.
 the navigation bar has "Overview" with the icon "wallet", "Spending" with the icon "list" and "Add" with the icon "plus".
