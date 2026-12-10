@@ -1,12 +1,53 @@
 # Contributing to Plain
 
-Thank you for helping. Plain has one promise that every change must keep: **a sentence means exactly
-one thing, and that thing does not change within an edition.**
+You can help by writing a Plain app, improving an example or the guide, or working on the compiler.
 
-## The quickest useful contribution
+## Find a contribution
 
-Write a sentence that sounds like normal English, see the compiler not understand it, and open an issue
-with the sentence and what you meant. The vocabulary grows from these.
+- Pick a small task from the [good first issues](https://github.com/yeszhannnn/plain/labels/good%20first%20issue)
+  or browse [issues that need help](https://github.com/yeszhannnn/plain/labels/help%20wanted).
+- Try a sentence in a Plain program. If the compiler reads it differently from what you expect,
+  share the sentence, your intended meaning, and the output of `plain check` or `plain explain`.
+  [Open an issue](https://github.com/yeszhannnn/plain/issues/new/choose)
+- Improve a tutorial or contribute a runnable `.eng` example. Include how to run it and what
+  the reader should see. [Browse the examples](examples/)
+
+## Open your first pull request
+
+1. Click **Fork** on the [Plain repository](https://github.com/yeszhannnn/plain), then clone your fork.
+   Replace `YOUR-USERNAME` with your GitHub username.
+
+   ```bash
+   git clone https://github.com/YOUR-USERNAME/plain.git
+   cd plain
+   git switch -c improve-example
+   ```
+
+2. Make a focused change and run the relevant checks. Commit it and push the branch to your fork
+   with `git push -u origin improve-example`.
+3. Open a pull request from your fork branch into `yeszhannnn/plain:main`. Describe the change, how
+   you verified it, and the issue number if there is one.
+4. GitHub Actions runs the project's checks. A maintainer reviews the change and merges it when it
+   is ready. Push any review fixes to the same branch to update the pull request.
+
+Use an issue to discuss larger changes to the language or compiler. Small examples and documentation
+fixes can go straight to a pull request.
+
+## Run checks
+
+For a Plain example, run `plain check examples/path.eng` and try the example with
+`plain run examples/path.eng`. Include the commands and what happened in your pull request.
+
+For compiler work, install Python, Rust, and the native build dependencies for your platform. On
+Ubuntu or Debian, install `clang lld libgc-dev libcurl4-openssl-dev libsqlite3-dev`.
+
+```bash
+cargo build --release --manifest-path compiler-rs/Cargo.toml
+python3 -m unittest discover tests
+```
+
+GitHub Actions also checks Windows and WebAssembly builds. The workflow shows the full CI setup.
+[CI configuration](.github/workflows/ci.yml)
 
 ## How the project is built
 
@@ -19,6 +60,9 @@ with the sentence and what you meant. The vocabulary grows from these.
 - `AGENTS.md`: how an AI agent should write Plain. Its examples are tests.
 
 ## Changing the language
+
+Every change to the language must keep one promise. A sentence has exactly one meaning, and that
+meaning stays the same within an edition.
 
 1. Make the change in `plainc/` (parser, types, interpreter, LLVM) and add tests in `tests/test_engc.py`:
    what the program prints in the interpreter and in a native binary, and the errors a wrong program

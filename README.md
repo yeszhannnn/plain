@@ -31,6 +31,7 @@
   <a href="#dispatch">Dispatch demo</a> ·
   <a href="#more-examples">More examples</a> ·
   <a href="#install">Install</a> ·
+  <a href="#contribute">Contribute</a> ·
   <a href="site/README.md">Docs &amp; playground</a>
 </p>
 
@@ -168,19 +169,16 @@ The language also includes [exact money](examples/money.eng), [date and time con
 
 Use [the VS Code extension](editors/vscode/) and `plain lsp` for highlighting, diagnostics, and completion. `plain mcp` gives agents access to checking, explaining, running, and the [Plain writing guide](AGENTS.md). See the [full command reference](SPEC.md#12-tools).
 
-## Documentation and contributing
+## Documentation
 
 - [Writing guide](AGENTS.md) and [language reference](SPEC.md) cover the syntax and behavior.
 - [Compiler blueprint](BLUEPRINT.md) covers the implementation and roadmap.
 - Run the documentation site locally for the guide, reference, and browser playground. [Site setup](site/README.md)
 - Find packages and performance comparisons in the [package registry](registry/README.md) and [benchmarks](bench/README.md).
 
-To work on the compiler, start with [CONTRIBUTING.md](CONTRIBUTING.md). The test suite compares the Rust and Python implementations, including the intermediate representations, diagnostics, and program output.
+## Contribute
 
-```bash
-cargo build --release --manifest-path compiler-rs/Cargo.toml
-python3 -m unittest discover tests
-```
+Share a sentence the compiler should understand, contribute a runnable Plain app, or pick up a compiler issue. Fork the repo to open a pull request from your own branch. [Contribution guide](CONTRIBUTING.md) · [Good first issues](https://github.com/yeszhannnn/plain/labels/good%20first%20issue) · [Report an issue](https://github.com/yeszhannnn/plain/issues/new/choose)
 
 ## License
 
