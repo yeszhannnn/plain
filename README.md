@@ -1,38 +1,95 @@
-# Plain
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/plain-dark.png">
+    <img alt="Plain — Build full-stack apps in English" src=".github/readme/plain-light.png" width="936">
+  </picture>
+</h1>
 
-**Describe your web app in English, the way you’d brief a coding agent.**
+<p align="center">
+  <strong>Describe your web app the way you’d brief a coding agent.</strong><br>
+  Write the screens, the data, and what happens when someone clicks.<br>
+  Those sentences run the pages, the database, and the API.
+</p>
 
-Write the screens, the data they work with, and what the server does when someone clicks a button. That description is your app’s source code. Plain can render the pages, handle form submissions, store records in SQLite, and serve a JSON API from one `.eng` file.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/interface-dark.png">
+    <img alt="Interface · Screens, forms and charts" src=".github/readme/interface-light.png" width="223" height="53">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/backend-dark.png">
+    <img alt="Backend · SQLite and JSON APIs" src=".github/readme/backend-light.png" width="223" height="53">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/readme/tooling-dark.png">
+    <img alt="Tooling · Check, explain and run" src=".github/readme/tooling-light.png" width="223" height="53">
+  </picture>
+</p>
 
-**[Learn to write Plain](AGENTS.md)** · [See the app source](examples/apps/budget.eng) · [Install](#install) · [Run the playground](site/README.md)
+<p align="center">
+  <strong><a href="AGENTS.md">Learn to write Plain</a></strong> ·
+  <a href="#examples">Examples</a> ·
+  <a href="#install">Install</a> ·
+  <a href="site/README.md">Docs &amp; playground</a>
+</p>
 
-Plain reads a defined set of English sentence patterns. Start with the writing guide, or give it to your coding agent. Use `plain check` to check a draft and `plain explain` to see how the compiler read it.
+## From an English description to a web app
 
-## A budget app with a real backend
-
-![December Budget running in the browser. The dashboard shows ₸275,000 spent, ₸75,000 left, seven purchases, and a breakdown by category.](.github/readme/budget-dashboard.png)
-
-The dashboard calculates totals from purchases in SQLite. Add a purchase and the overview updates. The spending list and the JSON API read the same saved records. [Mobile view](.github/readme/budget-mobile.png)
-
-This excerpt shows how the app stores records, renders the breakdown, and exposes those records over HTTP.
+This small version of December Budget defines two screens and what happens when you save a purchase. The server writes the purchase to SQLite and makes it available as JSON.
 
 ```plain
-a purchase has a name, a category and an amount (number).
+the app is called "December Budget".
+the app uses a dark theme with the accent color amber.
+the navigation bar has "Overview" and "Add".
+
+a purchase has a name and an amount (number).
 the app keeps purchases in the database "budget.db".
 
 on the "Overview" screen
   show a heading "December".
-  show a pie chart "By category (₸)" of the amount of p by the category of p for every p in the purchases.
+  show a stat "Purchases" with the number of items in the purchases.
+  show a table of the purchases with the columns name and amount.
+that's all.
+
+on the "Add" screen
+  show a heading "Add a purchase".
+  show a text box "Purchase" as their entry, required.
+  show a number box "Amount (₸)" as their amount, required.
+  show a button "Save purchase".
+that's all.
+
+when someone taps "Save purchase"
+  add a new purchase with name their entry and amount their amount to the purchases.
+  go to the "Overview" screen.
 that's all.
 
 the app answers "/api/purchases" with the purchases as json.
 ```
 
-The complete example includes the three screens, sample data, and the rule that saves new purchases. It uses a single shared ledger so you can see a change in one browser and read it from another. [Open `budget.eng`](examples/apps/budget.eng)
+Plain supports defined English sentence patterns. Follow the writing guide or share it with your coding agent. Use `plain check` to catch syntax and wiring problems and `plain explain` to see how Plain read a sentence. [Writing guide](AGENTS.md)
 
-### Run the demo
+## Examples
 
-On Linux or macOS, install Plain below, clone the repository, and run the example from its root.
+**December Budget** calculates monthly spending from a shared SQLite ledger. **Habits** tracks progress and saves changes for each visitor.
+
+<p align="center">
+  <a href=".github/readme/budget-mobile.png"><img alt="December Budget on mobile with spending totals, a category chart, and bottom navigation" src=".github/readme/budget-mobile.png" width="218"></a>
+  <a href=".github/readme/habits.png"><img alt="Habits dashboard showing two of four habits complete, with a progress ring and habit cards" src=".github/readme/habits.png" width="646"></a>
+</p>
+
+[December Budget source](examples/apps/budget.eng) · [Habits source](examples/apps/habits.eng)
+
+**Studio** shows class availability and lets visitors book a spot. Each booking updates the availability shown to other visitors.
+
+<p align="center">
+  <a href=".github/readme/studio.png"><img alt="Studio class schedule with four classes labeled Open, Few spots, or Full" src=".github/readme/studio.png" width="868"></a>
+</p>
+
+[Studio source](examples/apps/studio.eng)
+
+### Run December Budget
+
+On Linux or macOS, install Plain below, then run the full example with sample purchases and a spending chart.
 
 ```bash
 git clone https://github.com/yeszhannnn/plain.git
@@ -40,7 +97,7 @@ cd plain
 plain run examples/apps/budget.eng
 ```
 
-Open [localhost:8080](http://localhost:8080) and use **Add** to save a purchase. The same server exposes [the JSON records](http://localhost:8080/api/purchases) and [the OpenAPI schema](http://localhost:8080/openapi.json).
+Open the dashboard and use **Add** to save a purchase. The same server publishes the saved records and an OpenAPI schema. [Dashboard](http://localhost:8080) · [JSON records](http://localhost:8080/api/purchases) · [OpenAPI schema](http://localhost:8080/openapi.json)
 
 ## Install
 
